@@ -187,6 +187,66 @@ const MENU_POSITIONS: [(MenuPosition, &str); 3] = [
 const MODIFIERS: [(&str, i32); 4] = [("ctrl", IDC_HK_CTRL), ("shift", IDC_HK_SHIFT), ("alt", IDC_HK_ALT), ("win", IDC_HK_WIN)];
 const ACTIONS: [(FilterAction, &str); 2] = [(FilterAction::Add, "取り込む"), (FilterAction::Ignore, "無視")];
 
+/// チェックボックスと、設定の真偽値の項目の対応（`load` が画面へ入れ、`read_draft` が読み戻す）。欄（ページと ID）は
+/// 表の中で重ならず、`get` と `set` は同じ項目を指す（テストで確かめる）。
+struct CheckField {
+    page: usize,
+    ctl: i32,
+    get: fn(&Config) -> bool,
+    set: fn(&mut Config, bool),
+}
+
+const CHECKS: [CheckField; 17] = [
+    CheckField { page: PAGE_GENERAL, ctl: IDC_GEN_WATCH, get: |c| c.general.clipboard_watch, set: |c, v| c.general.clipboard_watch = v },
+    CheckField { page: PAGE_GENERAL, ctl: IDC_GEN_TRAY, get: |c| c.general.show_trayicon, set: |c, v| c.general.show_trayicon = v },
+    CheckField { page: PAGE_GENERAL, ctl: IDC_GEN_START_HIDDEN, get: |c| c.general.start_hidden, set: |c, v| c.general.start_hidden = v },
+    CheckField { page: PAGE_GENERAL, ctl: IDC_GEN_SYNC, get: |c| c.general.startup_clipboard_sync, set: |c, v| c.general.startup_clipboard_sync = v },
+    CheckField { page: PAGE_GENERAL, ctl: IDC_GEN_NOTIFY, get: |c| c.general.notify_action_errors, set: |c, v| c.general.notify_action_errors = v },
+    CheckField { page: PAGE_GENERAL, ctl: IDC_GEN_FOLDER_CHECK, get: |c| c.general.check_folder_permissions, set: |c, v| c.general.check_folder_permissions = v },
+    CheckField { page: PAGE_HISTORY, ctl: IDC_HIS_GROUP, get: |c| c.history.grouping.enabled, set: |c, v| c.history.grouping.enabled = v },
+    CheckField { page: PAGE_HISTORY, ctl: IDC_HIS_SAVE_EXIT, get: |c| c.history.save_on_exit, set: |c, v| c.history.save_on_exit = v },
+    CheckField { page: PAGE_HISTORY, ctl: IDC_HIS_SAVE_CHANGE, get: |c| c.history.save_on_change, set: |c, v| c.history.save_on_change = v },
+    CheckField { page: PAGE_HISTORY, ctl: IDC_HIS_DELETE_ON_SEND, get: |c| c.history.delete_on_send, set: |c, v| c.history.delete_on_send = v },
+    CheckField { page: PAGE_HISTORY, ctl: IDC_HIS_SOUND, get: |c| c.history.sound_on_add, set: |c, v| c.history.sound_on_add = v },
+    CheckField { page: PAGE_HOTKEY, ctl: IDC_HK_POPUP, get: |c| c.hotkey.popup_menu.enabled, set: |c, v| c.hotkey.popup_menu.enabled = v },
+    CheckField { page: PAGE_HOTKEY, ctl: IDC_HK_AUTOPASTE, get: |c| c.hotkey.auto_paste, set: |c, v| c.hotkey.auto_paste = v },
+    CheckField { page: PAGE_HOTKEY, ctl: IDC_HK_PINNED_FIRST, get: |c| c.hotkey.menu_pinned_first, set: |c, v| c.hotkey.menu_pinned_first = v },
+    CheckField { page: PAGE_HOTKEY, ctl: IDC_HK_TOOLTIP, get: |c| c.hotkey.tooltip.enabled, set: |c, v| c.hotkey.tooltip.enabled = v },
+    CheckField { page: PAGE_TEXT, ctl: IDC_TX_TRIM, get: |c| c.tools.text.delete_crlf_trim_leading, set: |c, v| c.tools.text.delete_crlf_trim_leading = v },
+    CheckField { page: PAGE_TEXT, ctl: IDC_TX_DATE, get: |c| c.tools.text.convert_date_on_send, set: |c, v| c.tools.text.convert_date_on_send = v },
+];
+
+/// 文字の入力欄と、設定の文字列の項目の対応（`load` が画面へ入れ、`read_draft` が読み戻す）。欄（ページと ID）は
+/// 表の中で重ならず、`get` と `set` は同じ項目を指す（テストで確かめる）。
+struct TextField {
+    page: usize,
+    ctl: i32,
+    get: fn(&Config) -> &str,
+    set: fn(&mut Config, String),
+}
+
+const TEXTS: [TextField; 8] = [
+    TextField { page: PAGE_HISTORY, ctl: IDC_HIS_FORMAT, get: |c| c.history.grouping.folder_name_format.as_str(), set: |c, v| c.history.grouping.folder_name_format = v },
+    TextField { page: PAGE_HISTORY, ctl: IDC_HIS_SOUND_FILE, get: |c| c.history.sound_file.as_str(), set: |c, v| c.history.sound_file = v },
+    TextField { page: PAGE_HOTKEY, ctl: IDC_HK_KEY, get: |c| c.hotkey.popup_menu.key.as_str(), set: |c, v| c.hotkey.popup_menu.key = v },
+    TextField { page: PAGE_TEXT, ctl: IDC_TX_QUOTE, get: |c| c.tools.text.quote_char.as_str(), set: |c, v| c.tools.text.quote_char = v },
+    TextField { page: PAGE_TEXT, ctl: IDC_TX_OPEN, get: |c| c.tools.text.put_text_open.as_str(), set: |c, v| c.tools.text.put_text_open = v },
+    TextField { page: PAGE_TEXT, ctl: IDC_TX_CLOSE, get: |c| c.tools.text.put_text_close.as_str(), set: |c, v| c.tools.text.put_text_close = v },
+    TextField { page: PAGE_TEXT, ctl: IDC_TX_DATE_FMT, get: |c| c.tools.text.date_format.as_str(), set: |c, v| c.tools.text.date_format = v },
+    TextField { page: PAGE_TEXT, ctl: IDC_TX_TIME_FMT, get: |c| c.tools.text.time_format.as_str(), set: |c, v| c.tools.text.time_format = v },
+];
+
+/// 選択肢の表（値と見出し）で `value` が何番目か。表に無ければ先頭（0）。
+fn choice_index<T: PartialEq>(choices: &[(T, &str)], value: &T) -> usize {
+    choices.iter().position(|(v, _)| v == value).unwrap_or(0)
+}
+
+/// 選択肢の表の `index` 番目の値。表より先の番号は最後の値にする。`choices` が空なら panic する。
+fn choice_at<T: Copy>(choices: &[(T, &str)], index: usize) -> T {
+    assert!(!choices.is_empty(), "選択肢の表が空");
+    choices[index.min(choices.len() - 1)].0
+}
+
 // --- フィルタの行 ---
 //
 // 行の値の正は `Ctx` の Vec で、一覧（ListView）は表示だけ。開いたときに `base` から作り、利用者が触ったときだけ
@@ -595,19 +655,30 @@ fn combo_index(page: HWND, id: i32) -> usize {
     item(page, id).map_or(0, |ctl| unsafe { SendMessageW(ctl, CB_GETCURSEL, None, None) }.0.max(0) as usize)
 }
 
+/// 選択肢の表の見出しでコンボボックスを埋め、`value` の行を選ぶ（表に無い値は先頭）。
+fn fill_choices<T: PartialEq>(page: HWND, id: i32, choices: &[(T, &str)], value: &T) {
+    let labels: Vec<&str> = choices.iter().map(|(_, label)| *label).collect();
+    fill_combo(page, id, &labels, choice_index(choices, value));
+}
+
+/// コンボボックスで選んでいる選択肢の値（何も選んでいなければ先頭。`choice_at`）。
+fn combo_choice<T: Copy>(page: HWND, id: i32, choices: &[(T, &str)]) -> T {
+    choice_at(choices, combo_index(page, id))
+}
+
 /// 設定を画面へ入れる（開いたとき）。上下のボタンの範囲も入れる。フィルタの一覧はコンテキストの行から作り、
 /// どの行も選ばない。
 fn load(ctx: &Ctx) {
     let (pages, c) = (&ctx.pages[..], &ctx.base);
-    let [general, history, hotkey, text] = [pages[PAGE_GENERAL], pages[PAGE_HISTORY], pages[PAGE_HOTKEY], pages[PAGE_TEXT]];
-    set_check(general, IDC_GEN_WATCH, c.general.clipboard_watch);
-    set_check(general, IDC_GEN_TRAY, c.general.show_trayicon);
-    set_check(general, IDC_GEN_START_HIDDEN, c.general.start_hidden);
-    set_check(general, IDC_GEN_SYNC, c.general.startup_clipboard_sync);
-    set_check(general, IDC_GEN_NOTIFY, c.general.notify_action_errors);
-    set_check(general, IDC_GEN_FOLDER_CHECK, c.general.check_folder_permissions);
+    let (history, hotkey) = (pages[PAGE_HISTORY], pages[PAGE_HOTKEY]);
+    // 入れる順は途中の表示（`sync_page`）にだけ関わる。最後に全ページの `sync_page` で合わせる
+    for f in &CHECKS {
+        set_check(pages[f.page], f.ctl, (f.get)(c));
+    }
+    for f in &TEXTS {
+        set_text(pages[f.page], f.ctl, (f.get)(c));
+    }
 
-    let h = &c.history;
     for num in &NUMS {
         if let Some(spin) = item(pages[num.page], num.spin) {
             let (min, max) = (num.number.min, num.number.max);
@@ -618,43 +689,18 @@ fn load(ctx: &Ctx) {
         // 範囲外の値（手で書き換えた設定ファイル）もそのまま出す（OK で誤りとして知らせる）
         set_text(pages[num.page], num.ctl, &(num.number.get)(c).to_string());
     }
-    set_check(history, IDC_HIS_GROUP, h.grouping.enabled);
-    set_text(history, IDC_HIS_FORMAT, &h.grouping.folder_name_format);
-    let overlap = OVERLAPS.iter().position(|(v, _)| *v == h.overlap_check).unwrap_or(0);
-    fill_combo(history, IDC_HIS_OVERLAP, &OVERLAPS.map(|(_, l)| l), overlap);
-    set_check(history, IDC_HIS_SAVE_EXIT, h.save_on_exit);
-    set_check(history, IDC_HIS_SAVE_CHANGE, h.save_on_change);
-    set_check(history, IDC_HIS_DELETE_ON_SEND, h.delete_on_send);
-    set_check(history, IDC_HIS_SOUND, h.sound_on_add);
-    set_text(history, IDC_HIS_SOUND_FILE, &h.sound_file);
+    fill_choices(history, IDC_HIS_OVERLAP, &OVERLAPS, &c.history.overlap_check);
 
     let k = &c.hotkey;
-    set_check(hotkey, IDC_HK_POPUP, k.popup_menu.enabled);
     for (name, id) in MODIFIERS {
         set_check(hotkey, id, k.popup_menu.modifiers.iter().any(|m| m.eq_ignore_ascii_case(name)));
     }
-    set_text(hotkey, IDC_HK_KEY, &k.popup_menu.key);
-    set_check(hotkey, IDC_HK_AUTOPASTE, k.auto_paste);
-    set_check(hotkey, IDC_HK_PINNED_FIRST, k.menu_pinned_first);
-    let position = MENU_POSITIONS.iter().position(|(v, _)| *v == k.menu_position).unwrap_or(0);
-    fill_combo(hotkey, IDC_HK_MENU_POS, &MENU_POSITIONS.map(|(_, l)| l), position);
-    set_check(hotkey, IDC_HK_TOOLTIP, k.tooltip.enabled);
+    fill_choices(hotkey, IDC_HK_MENU_POS, &MENU_POSITIONS, &k.menu_position);
     for (id, value) in [(IDC_HK_DP_CTRL, k.double_press_ctrl), (IDC_HK_DP_SHIFT, k.double_press_shift), (IDC_HK_DP_ALT, k.double_press_alt)] {
-        let index = DOUBLE_PRESSES.iter().position(|(v, _)| *v == value).unwrap_or(0);
-        fill_combo(hotkey, id, &DOUBLE_PRESSES.map(|(_, l)| l), index);
+        fill_choices(hotkey, id, &DOUBLE_PRESSES, &value);
     }
 
-    let t = &c.tools.text;
-    set_text(text, IDC_TX_QUOTE, &t.quote_char);
-    set_text(text, IDC_TX_OPEN, &t.put_text_open);
-    set_text(text, IDC_TX_CLOSE, &t.put_text_close);
-    set_check(text, IDC_TX_TRIM, t.delete_crlf_trim_leading);
-    set_check(text, IDC_TX_DATE, t.convert_date_on_send);
-    set_text(text, IDC_TX_DATE_FMT, &t.date_format);
-    set_text(text, IDC_TX_TIME_FMT, &t.time_format);
-
-    let default = ACTIONS.iter().position(|(a, _)| *a == c.format_filter_default).unwrap_or(0);
-    fill_combo(pages[PAGE_FORMAT], IDC_FMT_DEFAULT, &ACTIONS.map(|(_, l)| l), default);
+    fill_choices(pages[PAGE_FORMAT], IDC_FMT_DEFAULT, &ACTIONS, &c.format_filter_default);
     fill_combo(pages[PAGE_FORMAT], IDC_FMT_ACTION, &ACTIONS.map(|(_, l)| l), 0);
     // 読みやすい大きさは、下の `sync_page` が出す
     set_text(pages[PAGE_FORMAT], IDC_FMT_TOTAL, &c.capture_total_limit.to_string());
@@ -788,7 +834,7 @@ fn fill_editor(ctx: &Ctx, rl: &RowList) {
             let row = row.unwrap_or_else(|| FormatRow { limit_text: String::new(), ..FormatRow::new() });
             set_text(page, IDC_FMT_NAME, &row.name);
             if let Some(combo) = item(page, IDC_FMT_ACTION) {
-                let index = ACTIONS.iter().position(|(a, _)| *a == row.action).unwrap_or(0);
+                let index = choice_index(&ACTIONS, &row.action);
                 unsafe {
                     SendMessageW(combo, CB_SETCURSEL, Some(WPARAM(index)), None);
                 }
@@ -825,7 +871,7 @@ fn store_field(ctx: &Ctx, rl: &RowList, id: i32) {
     // 入力欄を読んでから借用する（読むのは同期の通知を起こさないが、借用の間は UI を呼ばない）
     let cells = match rl.page {
         PAGE_FORMAT => {
-            let (name, action) = (get_text(page, IDC_FMT_NAME), ACTIONS[combo_index(page, IDC_FMT_ACTION).min(ACTIONS.len() - 1)].0);
+            let (name, action) = (get_text(page, IDC_FMT_NAME), combo_choice(page, IDC_FMT_ACTION, &ACTIONS));
             let (save, limit_text) = (get_check(page, IDC_FMT_SAVE), get_text(page, IDC_FMT_LIMIT));
             let mut rows = ctx.formats.borrow_mut();
             let Some(row) = rows.get_mut(index) else {
@@ -962,30 +1008,22 @@ fn read_num(pages: &[HWND], num: &NumField, draft: &mut Config, issues: &mut Vec
 /// その項目の誤りとして返す（範囲は返さない。`Config::validate` が確かめる）。フィルタは `formats`・`windows`
 /// （コンテキストの行のコピー）から作る。触っていなければ `base` と同じになる（上限は `to_string` から読み戻す）。
 fn read_draft(pages: &[HWND], base: &Config, formats: &[FormatRow], windows: &[WindowFilter]) -> Result<Config, Vec<ConfigIssue>> {
-    let [general, history, hotkey, text] = [pages[PAGE_GENERAL], pages[PAGE_HISTORY], pages[PAGE_HOTKEY], pages[PAGE_TEXT]];
+    let hotkey = pages[PAGE_HOTKEY];
     let mut c = base.clone();
     let mut issues = Vec::new();
-    c.general.clipboard_watch = get_check(general, IDC_GEN_WATCH);
-    c.general.show_trayicon = get_check(general, IDC_GEN_TRAY);
-    c.general.start_hidden = get_check(general, IDC_GEN_START_HIDDEN);
-    c.general.startup_clipboard_sync = get_check(general, IDC_GEN_SYNC);
-    c.general.notify_action_errors = get_check(general, IDC_GEN_NOTIFY);
-    c.general.check_folder_permissions = get_check(general, IDC_GEN_FOLDER_CHECK);
+    for f in &CHECKS {
+        (f.set)(&mut c, get_check(pages[f.page], f.ctl));
+    }
+    for f in &TEXTS {
+        (f.set)(&mut c, get_text(pages[f.page], f.ctl));
+    }
 
     for num in &NUMS {
         read_num(pages, num, &mut c, &mut issues);
     }
 
-    c.history.grouping.enabled = get_check(history, IDC_HIS_GROUP);
-    c.history.grouping.folder_name_format = get_text(history, IDC_HIS_FORMAT);
-    c.history.overlap_check = OVERLAPS[combo_index(history, IDC_HIS_OVERLAP).min(OVERLAPS.len() - 1)].0;
-    c.history.save_on_exit = get_check(history, IDC_HIS_SAVE_EXIT);
-    c.history.save_on_change = get_check(history, IDC_HIS_SAVE_CHANGE);
-    c.history.delete_on_send = get_check(history, IDC_HIS_DELETE_ON_SEND);
-    c.history.sound_on_add = get_check(history, IDC_HIS_SOUND);
-    c.history.sound_file = get_text(history, IDC_HIS_SOUND_FILE);
+    c.history.overlap_check = combo_choice(pages[PAGE_HISTORY], IDC_HIS_OVERLAP, &OVERLAPS);
 
-    c.hotkey.popup_menu.enabled = get_check(hotkey, IDC_HK_POPUP);
     // 修飾キーは、チェックの集合が開いたときと同じなら開いたときの並びのまま（並びの違いで「変えた」と
     // 見なされ、合わせ方で今の値を上書きしないため）。違えば ctrl・shift・alt・win の順
     let chosen: Vec<String> = MODIFIERS.iter().filter(|(_, id)| get_check(hotkey, *id)).map(|(n, _)| n.to_string()).collect();
@@ -995,25 +1033,12 @@ fn read_draft(pages: &[HWND], base: &Config, formats: &[FormatRow], windows: &[W
     if !same {
         c.hotkey.popup_menu.modifiers = chosen;
     }
-    c.hotkey.popup_menu.key = get_text(hotkey, IDC_HK_KEY);
-    c.hotkey.auto_paste = get_check(hotkey, IDC_HK_AUTOPASTE);
-    c.hotkey.menu_pinned_first = get_check(hotkey, IDC_HK_PINNED_FIRST);
-    c.hotkey.menu_position = MENU_POSITIONS[combo_index(hotkey, IDC_HK_MENU_POS).min(MENU_POSITIONS.len() - 1)].0;
-    c.hotkey.tooltip.enabled = get_check(hotkey, IDC_HK_TOOLTIP);
-    let dp = |id| DOUBLE_PRESSES[combo_index(hotkey, id).min(DOUBLE_PRESSES.len() - 1)].0;
-    c.hotkey.double_press_ctrl = dp(IDC_HK_DP_CTRL);
-    c.hotkey.double_press_shift = dp(IDC_HK_DP_SHIFT);
-    c.hotkey.double_press_alt = dp(IDC_HK_DP_ALT);
+    c.hotkey.menu_position = combo_choice(hotkey, IDC_HK_MENU_POS, &MENU_POSITIONS);
+    c.hotkey.double_press_ctrl = combo_choice(hotkey, IDC_HK_DP_CTRL, &DOUBLE_PRESSES);
+    c.hotkey.double_press_shift = combo_choice(hotkey, IDC_HK_DP_SHIFT, &DOUBLE_PRESSES);
+    c.hotkey.double_press_alt = combo_choice(hotkey, IDC_HK_DP_ALT, &DOUBLE_PRESSES);
 
-    c.tools.text.quote_char = get_text(text, IDC_TX_QUOTE);
-    c.tools.text.put_text_open = get_text(text, IDC_TX_OPEN);
-    c.tools.text.put_text_close = get_text(text, IDC_TX_CLOSE);
-    c.tools.text.delete_crlf_trim_leading = get_check(text, IDC_TX_TRIM);
-    c.tools.text.convert_date_on_send = get_check(text, IDC_TX_DATE);
-    c.tools.text.date_format = get_text(text, IDC_TX_DATE_FMT);
-    c.tools.text.time_format = get_text(text, IDC_TX_TIME_FMT);
-
-    c.format_filter_default = ACTIONS[combo_index(pages[PAGE_FORMAT], IDC_FMT_DEFAULT).min(ACTIONS.len() - 1)].0;
+    c.format_filter_default = combo_choice(pages[PAGE_FORMAT], IDC_FMT_DEFAULT, &ACTIONS);
     c.capture_total_limit = parse_limit(&get_text(pages[PAGE_FORMAT], IDC_FMT_TOTAL)).unwrap_or_else(|| {
         issues.push(ConfigIssue {
             field: "capture_total_limit",
@@ -1715,6 +1740,53 @@ mod tests {
         let mut info = DllVersionInfo { cb_size: std::mem::size_of::<DllVersionInfo>() as u32, major: 0, minor: 0, build: 0, platform_id: 0 };
         unsafe { dll_get_version(&mut info) }.unwrap();
         assert_eq!(info.major, 6, "Common Controls が v6 でない（{}.{}）", info.major, info.minor);
+    }
+
+    /// チェックボックスと文字の欄の表: 欄（ページと ID）は2つの表を通して重ならず、各行の `get` と `set` は同じ項目を
+    /// 指す（1つの行の `set` で値を変えると、変わるのはその行の `get` だけ）。
+    #[test]
+    fn check_and_text_tables_map_each_field_once() {
+        let mut seen = std::collections::HashSet::new();
+        for place in CHECKS.iter().map(|f| (f.page, f.ctl)).chain(TEXTS.iter().map(|f| (f.page, f.ctl))) {
+            assert!(seen.insert(place), "欄が重なっている: {place:?}");
+        }
+        let base = Config::default();
+        for (i, f) in CHECKS.iter().enumerate() {
+            let mut c = base.clone();
+            (f.set)(&mut c, !(f.get)(&base));
+            for (j, g) in CHECKS.iter().enumerate() {
+                assert_eq!((g.get)(&c) != (g.get)(&base), i == j, "CHECKS の {i} 行目の set と {j} 行目の get");
+            }
+        }
+        for (i, f) in TEXTS.iter().enumerate() {
+            let mut c = base.clone();
+            let marker = format!("<{i}>");
+            (f.set)(&mut c, marker.clone());
+            for (j, g) in TEXTS.iter().enumerate() {
+                assert_eq!((g.get)(&c) == marker, i == j, "TEXTS の {i} 行目の set と {j} 行目の get");
+            }
+        }
+    }
+
+    /// 選択肢の表: 表に無い値の位置は先頭。番号から値を引くときは、表より先の番号を最後の値にする（境界: 0・最後・
+    /// 最後の次・usize::MAX）。
+    #[test]
+    fn choice_index_and_choice_at_handle_boundaries() {
+        assert_eq!(choice_index(&MENU_POSITIONS, &MenuPosition::Mouse), 2);
+        let choices: [(u8, &str); 2] = [(1, "a"), (2, "b")];
+        assert_eq!(choice_index(&choices, &9), 0);
+        assert_eq!(choice_at(&choices, 0), 1);
+        assert_eq!(choice_at(&choices, 1), 2);
+        assert_eq!(choice_at(&choices, 2), 2);
+        assert_eq!(choice_at(&choices, usize::MAX), 2);
+    }
+
+    /// 選択肢の表が空なら、番号から値を引かずに止める（事前条件）。
+    #[test]
+    #[should_panic(expected = "選択肢の表が空")]
+    fn choice_at_rejects_empty_table() {
+        let choices: [(u8, &str); 0] = [];
+        choice_at(&choices, 0);
     }
 
     /// 画面へ入れて読み戻すと、設定画面にある項目は変わらない（既定と既定でない値。修飾キーの並びも開いたときの
