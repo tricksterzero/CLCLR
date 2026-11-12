@@ -21,7 +21,7 @@ use std::cell::{Cell, RefCell};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::mpsc::Sender;
 use std::sync::Arc;
-use std::thread::{self, JoinHandle};
+use std::thread::JoinHandle;
 
 use windows::core::{w, Error as WinError, BOOL, PCWSTR, Result as WinResult};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
@@ -34,11 +34,11 @@ use windows::Win32::UI::Shell::{
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, CreateIconIndirect, DefWindowProcW,
-    DestroyIcon, DestroyWindow, DispatchMessageW, EndMenu, GetCursorPos, GetMessageW,
+    DestroyIcon, DestroyWindow, EndMenu, GetCursorPos,
     KillTimer, PostMessageW, PostQuitMessage, RegisterClassW, RegisterWindowMessageW, SetForegroundWindow,
-    SetTimer, SetWindowLongPtrW, TrackPopupMenu, TranslateMessage, CW_USEDEFAULT, GWLP_USERDATA,
+    SetTimer, SetWindowLongPtrW, TrackPopupMenu, CW_USEDEFAULT, GWLP_USERDATA,
     GetWindowLongPtrW, HICON, ICONINFO, MF_CHECKED,
-    MF_UNCHECKED, MSG, TPM_BOTTOMALIGN, TPM_RETURNCMD, TPM_RIGHTBUTTON, WM_CLOSE, WM_DESTROY,
+    MF_UNCHECKED, TPM_BOTTOMALIGN, TPM_RETURNCMD, TPM_RIGHTBUTTON, WM_CLOSE, WM_DESTROY,
     WM_DRAWITEM, WM_LBUTTONUP, WM_MEASUREITEM, WM_MENUCHAR, WM_NCCREATE, WM_RBUTTONUP, WM_TIMER, WM_USER,
     WNDCLASSW, WS_OVERLAPPED,
 };
@@ -478,10 +478,6 @@ fn finish_window_creation(
 
 // --- Public handle ---
 
-/// HWNDをスレッド間で受け渡すためのラッパー（clipboard.rsのSendHwndと同趣旨）。
-struct SendHwnd(HWND);
-unsafe impl Send for SendHwnd {}
-
 /// トレイの起動ハンドル。Drop時にアイコン・ウィンドウ・スレッドを片付ける。
 pub struct Tray {
     hwnd: HWND,
@@ -498,14 +494,13 @@ impl Tray {
         repaint: impl Fn() + Send + 'static,
     ) -> Result<Self> {
         let watch = watch_state.load(Ordering::SeqCst);
-        let (hwnd_tx, hwnd_rx) = std::sync::mpsc::channel::<WinResult<SendHwnd>>();
         let icon_shown = Arc::new(AtomicBool::new(false));
         let ctx_icon_shown = Arc::clone(&icon_shown);
         if TASKBAR_CREATED.load(Ordering::SeqCst) == 0 {
             TASKBAR_CREATED.store(unsafe { RegisterWindowMessageW(w!("TaskbarCreated")) }, Ordering::SeqCst);
         }
 
-        let thread = thread::spawn(move || {
+        let (hwnd, (), thread) = crate::ui_thread::spawn_window_thread(move || {
             let create = || -> WinResult<HWND> {
                 unsafe {
                     let hinstance = GetModuleHandleW(None)?.into();
@@ -554,31 +549,8 @@ impl Tray {
                     finish_window_creation(create_result, ctx, icon)
                 }
             };
-            match create() {
-                Ok(hwnd) => {
-                    let _ = hwnd_tx.send(Ok(SendHwnd(hwnd)));
-                    let mut msg = MSG::default();
-                    loop {
-                        let ret = unsafe { GetMessageW(&mut msg, None, 0, 0) };
-                        if ret.0 <= 0 {
-                            break;
-                        }
-                        unsafe {
-                            let _ = TranslateMessage(&msg);
-                            DispatchMessageW(&msg);
-                        }
-                    }
-                }
-                Err(e) => {
-                    let _ = hwnd_tx.send(Err(e));
-                }
-            }
-        });
-
-        let hwnd = hwnd_rx
-            .recv()
-            .map_err(|_| WinError::from_hresult(windows::Win32::Foundation::E_FAIL))??
-            .0;
+            create().map(|hwnd| (hwnd, ()))
+        })?;
 
         Ok(Self {
             hwnd,

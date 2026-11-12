@@ -27,9 +27,9 @@ use windows::Win32::System::Memory::{
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     CREATESTRUCTW, CW_USEDEFAULT, CreateWindowExW, DefWindowProcW, DestroyWindow,
-    DispatchMessageW, GWLP_USERDATA, GetClassNameW, GetForegroundWindow, GetMessageW,
-    GetWindowLongPtrW, GetWindowTextW, HWND_MESSAGE, MSG, PostQuitMessage,
-    RegisterClassW, SetWindowLongPtrW, TranslateMessage, WM_CLIPBOARDUPDATE, WM_DESTROY,
+    GWLP_USERDATA, GetClassNameW, GetForegroundWindow,
+    GetWindowLongPtrW, GetWindowTextW, HWND_MESSAGE, PostQuitMessage,
+    RegisterClassW, SetWindowLongPtrW, WM_CLIPBOARDUPDATE, WM_DESTROY,
     WM_NCCREATE, WM_USER, WNDCLASSW, WS_OVERLAPPED,
 };
 
@@ -912,26 +912,6 @@ fn create_message_window(changed_tx: Sender<Changed>) -> WinResult<HWND> {
     }
 }
 
-fn run_message_loop() {
-    let mut msg = MSG::default();
-    loop {
-        let ret = unsafe { GetMessageW(&mut msg, None, 0, 0) };
-        if ret.0 <= 0 {
-            break;
-        }
-        unsafe {
-            let _ = TranslateMessage(&msg);
-            DispatchMessageW(&msg);
-        }
-    }
-}
-
-/// HWNDはハンドル（不透明な識別子）であり生ポインタとしての参照外しは行わないため、
-/// スレッド間でやり取りしても安全。windows-rsのHWNDは`*mut c_void`を包むだけで
-/// 自動ではSendにならないため、起動時の受け渡し用に明示的に許可する。
-struct SendHwnd(HWND);
-unsafe impl Send for SendHwnd {}
-
 /// メッセージウィンドウへシャットダウン要求を送り、そのスレッドの終了を待つ（`spawn`の登録失敗時と`Drop`の
 /// 後片付け）。投稿に失敗しても（投稿の列が満杯など）止まらないよう、投げ直しながら待つ（ホットキー・トレイと
 /// 同じ `ui_thread::stop_ui_thread`）。
@@ -990,23 +970,11 @@ impl ClipboardWatcher {
         on_outcome: impl Fn(Outcome) + Send + 'static,
     ) -> Result<Self> {
         let (changed_tx, changed_rx) = mpsc::channel::<Changed>();
-        let (hwnd_tx, hwnd_rx) = mpsc::channel::<WinResult<SendHwnd>>();
 
         let window_changed_tx = changed_tx.clone();
-        let window_thread = thread::spawn(move || match create_message_window(window_changed_tx) {
-            Ok(hwnd) => {
-                let _ = hwnd_tx.send(Ok(SendHwnd(hwnd)));
-                run_message_loop();
-            }
-            Err(e) => {
-                let _ = hwnd_tx.send(Err(e));
-            }
-        });
-
-        let hwnd = hwnd_rx
-            .recv()
-            .map_err(|_| ClipboardError::Win32(WinError::from_hresult(windows::Win32::Foundation::E_FAIL)))??
-            .0;
+        let (hwnd, (), window_thread) = crate::ui_thread::spawn_window_thread(move || {
+            create_message_window(window_changed_tx).map(|hwnd| (hwnd, ()))
+        })?;
 
         let watch = config.read().unwrap_or_else(|p| p.into_inner()).general.clipboard_watch;
         if watch {
@@ -1213,17 +1181,11 @@ mod tests {
         let _clipboard = lock_clipboard_tests();
         let _gui = crate::tray::lock_gui_resource_tests();
         let (changed_tx, _changed_rx) = mpsc::channel::<Changed>();
-        let (hwnd_tx, hwnd_rx) = mpsc::channel::<WinResult<SendHwnd>>();
-        let window_thread = thread::spawn(move || match create_message_window(changed_tx) {
-            Ok(hwnd) => {
-                let _ = hwnd_tx.send(Ok(SendHwnd(hwnd)));
-                run_message_loop();
-            }
-            Err(e) => {
-                let _ = hwnd_tx.send(Err(e));
-            }
-        });
-        let hwnd = SendHwnd(hwnd_rx.recv().unwrap().unwrap().0);
+        let (hwnd, (), window_thread) = crate::ui_thread::spawn_window_thread(move || {
+            create_message_window(changed_tx).map(|hwnd| (hwnd, ()))
+        })
+        .unwrap();
+        let hwnd = crate::ui_thread::SendHwnd(hwnd);
 
         let (done_tx, done_rx) = mpsc::channel();
         let handle = thread::spawn(move || {
@@ -1275,7 +1237,7 @@ mod tests {
                 )
                 .unwrap();
                 tx.send((hwnd.0 as isize, GetCurrentThreadId())).unwrap();
-                run_message_loop();
+                crate::ui_thread::run_message_loop();
                 let _ = DestroyWindow(hwnd);
             });
             let (hwnd, thread_id) = rx.recv().unwrap();
@@ -1679,7 +1641,7 @@ mod tests {
                 let _ = SetClipboardData(15, None);
                 let _ = CloseClipboard();
                 tx.send(GetCurrentThreadId()).unwrap();
-                run_message_loop();
+                crate::ui_thread::run_message_loop();
                 let _ = DestroyWindow(hwnd);
             });
             let thread_id = rx.recv().unwrap();

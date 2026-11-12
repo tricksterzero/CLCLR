@@ -33,7 +33,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     DestroyWindow, DispatchMessageW, EndMenu, GetMessageW, GetWindowLongPtrW,
     KillTimer, PeekMessageW, PostMessageW, PostQuitMessage, PostThreadMessageW, RegisterClassW,
     SetTimer, SetWindowLongPtrW, SetWindowsHookExW,
-    TrackPopupMenu, TranslateMessage, UnhookWindowsHookEx, CREATESTRUCTW, CW_USEDEFAULT,
+    TrackPopupMenu, UnhookWindowsHookEx, CREATESTRUCTW, CW_USEDEFAULT,
     GWLP_USERDATA, HMENU, KBDLLHOOKSTRUCT, LLKHF_INJECTED, MENU_ITEM_FLAGS, MF_GRAYED, MSG, PM_NOREMOVE, WM_QUIT,
     TPM_LEFTALIGN, TPM_RETURNCMD, TPM_TOPALIGN, WH_KEYBOARD_LL, WM_CLOSE, WM_DESTROY, WM_DRAWITEM, WM_HOTKEY,
     WM_KEYUP, WM_MEASUREITEM, WM_MENUCHAR,
@@ -1104,9 +1104,6 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
 
 // --- Public handle ---
 
-struct SendHwnd(HWND);
-unsafe impl Send for SendHwnd {}
-
 pub struct Hotkeys {
     hwnd: HWND,
     thread: Option<JoinHandle<()>>,
@@ -1121,9 +1118,7 @@ impl Hotkeys {
         events: Sender<HotkeyEvent>,
         repaint: impl Fn() + Send + 'static,
     ) -> Result<Self> {
-        let (hwnd_tx, hwnd_rx) = std::sync::mpsc::channel::<WinResult<(SendHwnd, Vec<String>)>>();
-
-        let thread = thread::spawn(move || {
+        let (hwnd, startup_problems, thread) = crate::ui_thread::spawn_window_thread(move || {
             let create = || -> WinResult<(HWND, Vec<String>)> {
                 unsafe {
                     let hinstance = GetModuleHandleW(None)?.into();
@@ -1178,33 +1173,11 @@ impl Hotkeys {
                     Ok((hwnd, problems))
                 }
             };
-            match create() {
-                Ok((hwnd, problems)) => {
-                    let _ = hwnd_tx.send(Ok((SendHwnd(hwnd), problems)));
-                    let mut msg = MSG::default();
-                    loop {
-                        let ret = unsafe { GetMessageW(&mut msg, None, 0, 0) };
-                        if ret.0 <= 0 {
-                            break;
-                        }
-                        unsafe {
-                            let _ = TranslateMessage(&msg);
-                            DispatchMessageW(&msg);
-                        }
-                    }
-                }
-                Err(e) => {
-                    let _ = hwnd_tx.send(Err(e));
-                }
-            }
-        });
-
-        let (hwnd, startup_problems) = hwnd_rx
-            .recv()
-            .map_err(|_| WinError::from_hresult(windows::Win32::Foundation::E_FAIL))??;
+            create()
+        })?;
 
         Ok(Self {
-            hwnd: hwnd.0,
+            hwnd,
             thread: Some(thread),
             startup_problems,
         })

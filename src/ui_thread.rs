@@ -1,4 +1,7 @@
-//! UI スレッド（自分のウィンドウとメッセージループを持つスレッド。ホットキー・トレイ）の止め方。
+//! UI スレッド（自分のウィンドウとメッセージループを持つスレッド。ホットキー・トレイ・クリップボードの監視）の
+//! 起動と止め方。
+//!
+//! 起動（`spawn_window_thread`）は、新しいスレッドでウィンドウを作り、作れたかが分かるまで待つ。
 //!
 //! 止める側（メインスレッド。ビューアのウィンドウの所有者）が `join` でただ待つと、止めようとしている
 //! スレッドがメインスレッドのウィンドウへメッセージを送った（`SendMessage` の類）ときに、互いに待って
@@ -8,16 +11,62 @@
 //! 待つ。
 
 use std::os::windows::io::AsRawHandle;
-use std::thread::JoinHandle;
+use std::sync::mpsc;
+use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
-use windows::Win32::Foundation::{GetLastError, HANDLE, HWND, LPARAM, WAIT_OBJECT_0, WAIT_TIMEOUT, WPARAM};
+use windows::core::{Error as WinError, Result as WinResult};
+use windows::Win32::Foundation::{GetLastError, E_FAIL, HANDLE, HWND, LPARAM, WAIT_OBJECT_0, WAIT_TIMEOUT, WPARAM};
 use windows::Win32::UI::WindowsAndMessaging::{
-    MsgWaitForMultipleObjects, PeekMessageW, PostMessageW, MSG, PM_NOREMOVE, QS_SENDMESSAGE,
+    DispatchMessageW, GetMessageW, MsgWaitForMultipleObjects, PeekMessageW, PostMessageW, TranslateMessage, MSG,
+    PM_NOREMOVE, QS_SENDMESSAGE,
 };
 
 /// 止める依頼を投げ直す間隔。
 pub(crate) const REPOST_INTERVAL: Duration = Duration::from_millis(500);
+
+/// HWND をスレッドの間で受け渡すための包み。HWND はハンドル（不透明な識別子）で、参照外しはしないので、
+/// スレッドの間でやり取りしても安全。windows crate の HWND は `*mut c_void` を包むだけで、自動では Send に
+/// ならないため、明示的に許可する。
+pub(crate) struct SendHwnd(pub(crate) HWND);
+unsafe impl Send for SendHwnd {}
+
+/// 新しいスレッドで `create` を呼んでウィンドウを作り、作れたらそのスレッドでメッセージループ
+/// （`run_message_loop`）を回す。作れたかが分かるまで待ち、ウィンドウ・`create` が返した値・スレッドを返す。
+///
+/// `create` の失敗はそのまま返す（そのスレッドはすぐ終わる）。`create` が値を返す前にパニックしたら `E_FAIL`。
+/// どちらの場合も、スレッドは join しない。
+pub(crate) fn spawn_window_thread<T: Send + 'static>(
+    create: impl FnOnce() -> WinResult<(HWND, T)> + Send + 'static,
+) -> WinResult<(HWND, T, JoinHandle<()>)> {
+    let (created_tx, created_rx) = mpsc::channel::<WinResult<(SendHwnd, T)>>();
+    let thread = thread::spawn(move || match create() {
+        Ok((hwnd, value)) => {
+            let _ = created_tx.send(Ok((SendHwnd(hwnd), value)));
+            run_message_loop();
+        }
+        Err(e) => {
+            let _ = created_tx.send(Err(e));
+        }
+    });
+    let (hwnd, value) = created_rx.recv().map_err(|_| WinError::from_hresult(E_FAIL))??;
+    Ok((hwnd.0, value, thread))
+}
+
+/// このスレッドのメッセージループ。`GetMessageW` が `WM_QUIT`（0）かエラー（-1）を返したら抜ける。
+pub(crate) fn run_message_loop() {
+    let mut msg = MSG::default();
+    loop {
+        let ret = unsafe { GetMessageW(&mut msg, None, 0, 0) };
+        if ret.0 <= 0 {
+            break;
+        }
+        unsafe {
+            let _ = TranslateMessage(&msg);
+            DispatchMessageW(&msg);
+        }
+    }
+}
 
 /// `hwnd` へ `shutdown_msg` を投げ、`thread` が終わるまで待って join する（上限なし）。
 ///
