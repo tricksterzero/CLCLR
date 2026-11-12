@@ -21,6 +21,8 @@ mod service;
 mod sound;
 mod storage;
 mod store;
+#[cfg(test)]
+mod test_dir;
 mod tools;
 mod tray;
 mod uia_caret;
@@ -514,13 +516,12 @@ mod tests {
         use crate::ops::tests::{temp_core, text_entry};
         // クリップボードを開けない port（開こうとするとデバッグビルドで止まる = 触れないことも見る）
         let port = crate::clipboard::ClipboardPort::unopenable();
-        let (dir, core) = temp_core(crate::config::Config::default());
+        let (_dir, core) = temp_core(crate::config::Config::default());
         assert!(!super::restore_latest_entry(&core, &port), "空の履歴で書いた");
         core.capture(text_entry("new")).unwrap();
         core.shutdown(None).unwrap();
         assert!(!super::restore_latest_entry(&core, &port), "終了処理の後に書いた");
         assert_eq!(port.suppressed_seq(), 0);
-        let _ = std::fs::remove_dir_all(dir);
     }
 
     /// 起動時のホットキーの問題は、1行目に何が起きたか・この後どうなるか、空行の後に詳細。
@@ -539,7 +540,7 @@ mod tests {
     /// （書式の誤りなら位置も）・直し方を出す。
     #[test]
     fn config_load_failure_message_explains_stop_and_fix() {
-        let dir = std::env::temp_dir().join(format!("clclr-main-test-{}", uuid::Uuid::new_v4()));
+        let dir = crate::test_dir::TempDir::unique("clclr-main-test");
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("config.toml");
         std::fs::write(&path, "[general\n").unwrap();
@@ -549,7 +550,6 @@ mod tests {
         assert!(message.contains(&path.display().to_string()), "{message}");
         assert!(message.contains("1 行目"), "書式の誤りの位置が無い: {message}");
         assert!(message.contains("名前を変えてから（既定の設定で起動します）"), "{message}");
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

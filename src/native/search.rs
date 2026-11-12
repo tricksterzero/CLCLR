@@ -199,7 +199,7 @@ mod tests {
     use std::time::Duration;
 
     /// 一時フォルダの `Core`。`memory_only` なら何もディスクに書かない（全文は resident）。
-    fn temp_service(memory_only: bool) -> (std::path::PathBuf, Core) {
+    fn temp_service(memory_only: bool) -> (crate::test_dir::TempDir, Core) {
         temp_core(if memory_only { memory_only_config() } else { Config::default() })
     }
 
@@ -240,7 +240,7 @@ mod tests {
     #[test]
     fn matches_full_text_from_blob_and_resident_case_insensitively() {
         for memory_only in [false, true] {
-            let (dir, service) = temp_service(memory_only);
+            let (_dir, service) = temp_service(memory_only);
             for text in ["Alpha one", "beta TWO", "gamma alpha"] {
                 service.capture(text_entry(text)).unwrap();
             }
@@ -255,14 +255,13 @@ mod tests {
             // 履歴は新しい順: gamma alpha, beta TWO, Alpha one
             assert_eq!(run_search(&mut w, "alpha", cands.clone()), vec![ids[0], ids[2]]);
             assert_eq!(run_search(&mut w, "two", cands), vec![ids[1]]);
-            let _ = std::fs::remove_dir_all(dir);
         }
     }
 
     /// 全文のキャッシュは今の候補の分だけ持ち、候補から外れた項目の分は次の検索で捨てる。
     #[test]
     fn cache_keeps_only_current_candidates() {
-        let (dir, service) = temp_service(false);
+        let (_dir, service) = temp_service(false);
         for text in ["one", "two", "three"] {
             service.capture(text_entry(text)).unwrap();
         }
@@ -275,14 +274,13 @@ mod tests {
         assert_eq!(run_search(&mut w, "o", cands[1..].to_vec()).len(), 2);
         assert_eq!(w.cache.len(), 2);
         assert!(!w.cache.contains_key(&gone));
-        let _ = std::fs::remove_dir_all(dir);
     }
 
     /// メモリだけに持つ全文はキャッシュに写さずに照合する（写すと全文の分のメモリが倍になる）。
     /// 語末のシグマも、検索文字列の σ で見つかる（ディスクの全文と同じ規則）。
     #[test]
     fn resident_text_is_matched_without_caching() {
-        let (dir, service) = temp_service(true);
+        let (_dir, service) = temp_service(true);
         for text in ["ΟΔΟΣ", "plain"] {
             service.capture(text_entry(text)).unwrap();
         }
@@ -293,14 +291,13 @@ mod tests {
         assert_eq!(run_search(&mut w, &model::search_needle("σ"), cands.clone()), vec![sigma]);
         assert_eq!(run_search(&mut w, "lai", cands), vec![plain]);
         assert!(w.cache.is_empty(), "メモリだけの全文をキャッシュに写している");
-        let _ = std::fs::remove_dir_all(dir);
     }
 
     /// 溜まった依頼は最新の検索だけを行い、キャッシュを捨てる依頼は順に処理する。結果には依頼の
     /// 世代を付け、送った後に通知する。送り手がすべて無くなるとスレッドは終わる。
     #[test]
     fn thread_runs_only_the_latest_search_and_ends_when_senders_are_dropped() {
-        let (dir, service) = temp_service(false);
+        let (_dir, service) = temp_service(false);
         service.capture(text_entry("needle here")).unwrap();
         let (cmd_tx, cmd_rx) = std::sync::mpsc::channel();
         let (res_tx, res_rx) = std::sync::mpsc::channel();
@@ -319,13 +316,12 @@ mod tests {
         assert!(res_rx.recv_timeout(Duration::from_millis(200)).is_err(), "古い世代の結果も返している");
         drop(cmd_tx);
         handle.join().unwrap();
-        let _ = std::fs::remove_dir_all(dir);
     }
 
     /// 照合の途中で新しい検索の依頼が届いたら、今の検索をやめる。
     #[test]
     fn search_is_superseded_by_a_newer_request() {
-        let (dir, service) = temp_service(false);
+        let (_dir, service) = temp_service(false);
         service.capture(text_entry("x")).unwrap();
         let mut w = worker(&service);
         let (tx, rx) = std::sync::mpsc::channel();
@@ -334,13 +330,12 @@ mod tests {
         let mut queue = VecDeque::new();
         assert!(matches!(w.search(&request, &rx, &mut queue), Outcome::Superseded));
         assert_eq!(queue.len(), 1, "届いた依頼を取っておいていない");
-        let _ = std::fs::remove_dir_all(dir);
     }
 
     /// 照合の途中でキャッシュを捨てる依頼（ビューアを隠した）が届いても、今の検索をやめる。
     #[test]
     fn search_stops_when_cache_is_to_be_cleared() {
-        let (dir, service) = temp_service(false);
+        let (_dir, service) = temp_service(false);
         service.capture(text_entry("x")).unwrap();
         let mut w = worker(&service);
         let (tx, rx) = std::sync::mpsc::channel();
@@ -349,6 +344,5 @@ mod tests {
         let mut queue = VecDeque::new();
         assert!(matches!(w.search(&request, &rx, &mut queue), Outcome::Superseded));
         assert!(matches!(queue.front(), Some(Command::ClearCache)), "届いた依頼を取っておいていない");
-        let _ = std::fs::remove_dir_all(dir);
     }
 }

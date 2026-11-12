@@ -1038,7 +1038,7 @@ mod tests {
     }
 
     struct Harness {
-        dir: PathBuf,
+        dir: crate::test_dir::TempDir,
         core: Core,
         fake: Fake,
         sink: FailureSink,
@@ -1091,12 +1091,6 @@ mod tests {
         /// 積まれた失敗（失敗以外の通知は捨てる。見るテストは `notices`）。
         fn failures(&self) -> Vec<ActionFailure> {
             failures_of(self.sink.drain())
-        }
-    }
-
-    impl Drop for Harness {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(&self.dir);
         }
     }
 
@@ -1342,7 +1336,7 @@ mod tests {
 
     #[test]
     fn write_new_file_never_overwrites_existing_file() {
-        let dir = std::env::temp_dir().join(format!("clclr-bmp-test-{}", Uuid::new_v4()));
+        let dir = crate::test_dir::TempDir::unique("clclr-bmp-test");
         let id = Uuid::new_v4();
         let first = write_new_file(&dir, id, "bmp", b"first").unwrap();
         // 同じ名前を作ろうとしても既存のファイルは変わらない（create_new）
@@ -1351,7 +1345,6 @@ mod tests {
         let second = write_new_file(&dir, id, "bmp", b"second").unwrap();
         assert_ne!(first, second);
         assert_eq!(std::fs::read(&first).unwrap(), b"first");
-        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]

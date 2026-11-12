@@ -1245,7 +1245,7 @@ mod tests {
     /// （常用中のアプリのAlt+Cを奪わない）、二度押しは`double_press_ctrl`だけで切り替える。
     fn spawn_test_hotkeys(
         config: Arc<RwLock<Config>>,
-    ) -> (std::path::PathBuf, Hotkeys, std::sync::mpsc::Receiver<HotkeyEvent>) {
+    ) -> (crate::test_dir::TempDir, Hotkeys, std::sync::mpsc::Receiver<HotkeyEvent>) {
         let (dir, core) = crate::ops::tests::temp_core(Config::default());
         let (tx, rx) = std::sync::mpsc::channel();
         let hotkeys = Hotkeys::spawn(
@@ -1336,7 +1336,7 @@ mod tests {
         }
 
         let _guard = crate::tray::lock_gui_resource_tests();
-        let (dir, hotkeys, _rx) = spawn_test_hotkeys(test_config());
+        let (_dir, hotkeys, _rx) = spawn_test_hotkeys(test_config());
         // メニューはホットキーのスレッドが出す。ウィンドウは Drop で壊れるので、スレッドの ID を先に取る
         let menu_thread = crate::tray::window_thread(hotkeys.hwnd);
         // 失敗したときに、前面の切り替えとメニューの開閉の順を添える
@@ -1373,7 +1373,6 @@ mod tests {
         );
         // 成功したときの記録（`--nocapture` を付けたときだけ見える。記録が取れているかを確かめる用）
         eprintln!("ホットキーのメニューのテストの記録: {}", recorder.events());
-        let _ = std::fs::remove_dir_all(dir);
     }
 
     /// メニュー表示中の設定適用（`reregister`）は、呼び出しがすぐ戻り、キーフックの張り替えを
@@ -1385,7 +1384,7 @@ mod tests {
 
         let _guard = crate::tray::lock_gui_resource_tests();
         let config = test_config();
-        let (dir, hotkeys, rx) = spawn_test_hotkeys(Arc::clone(&config));
+        let (_dir, hotkeys, rx) = spawn_test_hotkeys(Arc::clone(&config));
         let menu_thread = crate::tray::window_thread(hotkeys.hwnd);
         let recorder = crate::tray::MenuEventRecorder::start(menu_thread);
         // 起動時の同期ではキーフックは張られない（二度押しアクションが全て無効）
@@ -1428,7 +1427,6 @@ mod tests {
 
         drop(hotkeys);
         assert_eq!(HOOK_TARGET.load(Ordering::Relaxed), 0);
-        let _ = std::fs::remove_dir_all(dir);
     }
 
     fn meta_with(title: Option<&str>, preview: Option<&str>, formats: &[&str]) -> EntryMeta {

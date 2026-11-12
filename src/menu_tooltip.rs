@@ -899,9 +899,9 @@ mod tests {
     use crate::data::{Entry, Format};
     use crate::storage::Storage;
 
-    fn temp_storage() -> (Storage, std::path::PathBuf) {
-        let dir = std::env::temp_dir().join(format!("clclr-tooltip-test-{}", Uuid::new_v4()));
-        (Storage::open(dir.clone()).unwrap(), dir)
+    fn temp_storage() -> (Storage, crate::test_dir::TempDir) {
+        let dir = crate::test_dir::TempDir::unique("clclr-tooltip-test");
+        (Storage::open(dir.to_path_buf()).unwrap(), dir)
     }
 
     /// 32bpp BI_RGBボトムアップの単色DIB。
@@ -966,30 +966,28 @@ mod tests {
 
     #[test]
     fn build_content_of_huge_text_is_truncated_from_the_prefix() {
-        let (storage, dir) = temp_storage();
+        let (storage, _dir) = temp_storage();
         let text = "あ".repeat(200_000);
         let snap = snapshot_of(&storage, vec![format("CF_UNICODETEXT", 13, crate::data::utf16_bytes(&text))]);
         let content = build_content(&snap, &MenuTooltipConfig::default()).unwrap();
         let shown = content.text.unwrap();
         assert_eq!(shown.chars().count(), 1024 + 1); // 上限1024文字＋省略記号
         assert!(shown.ends_with('…'));
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
     fn build_content_lists_files() {
-        let (storage, dir) = temp_storage();
+        let (storage, _dir) = temp_storage();
         let drop = dropfiles_wide(&[r"C:\a.txt", r"D:\b.png"]);
         let snap = snapshot_of(&storage, vec![format("CF_HDROP", 15, drop)]);
         let content = build_content(&snap, &MenuTooltipConfig::default()).unwrap();
         assert_eq!(content.text.as_deref(), Some("C:\\a.txt\nD:\\b.png"));
         assert!(content.image.is_none());
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
     fn build_content_falls_back_to_text_when_file_list_is_broken() {
-        let (storage, dir) = temp_storage();
+        let (storage, _dir) = temp_storage();
         let snap = snapshot_of(
             &storage,
             vec![
@@ -999,63 +997,57 @@ mod tests {
         );
         let content = build_content(&snap, &MenuTooltipConfig::default()).unwrap();
         assert_eq!(content.text.as_deref(), Some("本文"));
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
     fn build_content_is_none_for_blank_text_only() {
-        let (storage, dir) = temp_storage();
+        let (storage, _dir) = temp_storage();
         let snap = snapshot_of(&storage, vec![format("CF_UNICODETEXT", 13, crate::data::utf16_bytes(" \n "))]);
         assert!(build_content(&snap, &MenuTooltipConfig::default()).is_none());
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
     fn small_image_without_thumbnail_is_decoded_as_is() {
-        let (storage, dir) = temp_storage();
+        let (storage, _dir) = temp_storage();
         // 128px以下の画像はサムネイルが作られない（thumb=None）
         let snap = snapshot_of(&storage, vec![format("CF_DIB", 8, dib_32bpp(64, 48))]);
         assert!(snap.meta.formats[0].thumb.is_none());
         let img = build_content(&snap, &MenuTooltipConfig::default()).unwrap().image.unwrap();
         assert_eq!((img.width, img.height), (64, 48));
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
     fn image_without_thumbnail_is_scaled_down_to_thumbnail_edge() {
-        let (storage, dir) = temp_storage();
+        let (storage, _dir) = temp_storage();
         // 300x300（約360KB、上限以下）。サムネイルを持たない履歴を想定して外す
         let mut snap = snapshot_of(&storage, vec![format("CF_DIB", 8, dib_32bpp(300, 300))]);
         snap.meta.formats[0].thumb = None;
         let img = build_content(&snap, &MenuTooltipConfig::default()).unwrap().image.unwrap();
         assert!(img.width.max(img.height) <= crate::dib::THUMB_LONG_EDGE);
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
     fn image_without_thumbnail_over_size_limit_is_skipped() {
-        let (storage, dir) = temp_storage();
+        let (storage, _dir) = temp_storage();
         // 600x600（約1.4MB）は原寸展開の上限超過。サムネイルも無ければ画像は出さない
         let mut snap = snapshot_of(&storage, vec![format("CF_DIB", 8, dib_32bpp(600, 600))]);
         snap.meta.formats[0].thumb = None;
         assert!(snap.meta.formats[0].size > MAX_FALLBACK_DIB_BYTES as u64);
         assert!(build_content(&snap, &MenuTooltipConfig::default()).is_none());
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
     fn large_image_uses_thumbnail_regardless_of_size_limit() {
-        let (storage, dir) = temp_storage();
+        let (storage, _dir) = temp_storage();
         let snap = snapshot_of(&storage, vec![format("CF_DIB", 8, dib_32bpp(600, 600))]);
         assert!(snap.meta.formats[0].thumb.is_some());
         let img = build_content(&snap, &MenuTooltipConfig::default()).unwrap().image.unwrap();
         assert!(img.width.max(img.height) <= crate::dib::THUMB_LONG_EDGE);
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
     fn resident_data_takes_precedence_over_persisted_blobs() {
-        let (storage, dir) = temp_storage();
+        let (storage, _dir) = temp_storage();
         // save=false相当（resident）のみのエントリ: metaにはformatsが無い
         let mut snap = snapshot_of(&storage, vec![]);
         snap.resident_text = Some(crate::data::utf16_bytes("resident"));
@@ -1066,7 +1058,6 @@ mod tests {
         snap.resident_dib = Some(dib_32bpp(32, 32));
         let img = build_content(&snap, &MenuTooltipConfig::default()).unwrap().image.unwrap();
         assert_eq!((img.width, img.height), (32, 32));
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

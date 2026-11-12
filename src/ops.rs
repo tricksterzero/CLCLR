@@ -992,10 +992,10 @@ pub(crate) mod tests {
         config
     }
 
-    /// 一時フォルダの `Core`（呼び出し側が最後にフォルダを消す）。
-    pub(crate) fn temp_core(config: Config) -> (std::path::PathBuf, Core) {
-        let dir = std::env::temp_dir().join(format!("clclr-test-{}", Uuid::new_v4()));
-        let core = Core::open_at(dir.clone(), Arc::new(RwLock::new(config))).unwrap();
+    /// 一時フォルダの `Core`（フォルダは返した `TempDir` の破棄で消える）。
+    pub(crate) fn temp_core(config: Config) -> (crate::test_dir::TempDir, Core) {
+        let dir = crate::test_dir::TempDir::unique("clclr-test");
+        let core = Core::open_at(dir.to_path_buf(), Arc::new(RwLock::new(config))).unwrap();
         (dir, core)
     }
 
@@ -1059,7 +1059,7 @@ pub(crate) mod tests {
     /// 閉じても読み込みは続き、終了処理は登録が外れるまで待つ。
     #[test]
     fn load_admitted_continues_after_closing() {
-        let (dir_a, a) = temp_core(Config::default());
+        let (_dir_a, a) = temp_core(Config::default());
         a.capture(text_entry("A")).unwrap();
         let id = front_id(&a);
 
@@ -1081,7 +1081,6 @@ pub(crate) mod tests {
         assert!(!shutdown.is_finished(), "登録が残っているのに終了処理が進んだ");
         drop(ticket);
         shutdown.join().unwrap().unwrap();
-        let _ = std::fs::remove_dir_all(dir_a);
     }
 
     /// 取り込みの結果のうち、項目が履歴に入ったもの: 成功と、足した後にインデックスを書けなかったもの
@@ -1099,7 +1098,7 @@ pub(crate) mod tests {
     /// 履歴・ピン留めを変える操作のたびに変更番号が変わる。読むだけ・送るための読み込みでは変わらない。
     #[test]
     fn revision_changes_on_every_mutation() {
-        let (dir, core) = temp_core(Config::default());
+        let (_dir, core) = temp_core(Config::default());
         let revision = || core.read(|s| s.revision()).unwrap();
         let last = std::cell::Cell::new(revision());
         let changed = |what: &str| {
@@ -1122,7 +1121,6 @@ pub(crate) mod tests {
         changed("取り込み");
         core.clear_history().unwrap();
         changed("履歴のクリア");
-        let _ = std::fs::remove_dir_all(dir);
     }
 
     // --- データのチェック ---
@@ -1199,7 +1197,6 @@ pub(crate) mod tests {
         assert!(dir.join("blobs").join(&orphan).exists() && dir.join("pinned.toml.tmp").exists());
         assert!(blob_path(&dir, &pending).exists(), "消し直し待ちの blob を数えた・消した");
         unblock_write(&dir, "history.toml");
-        let _ = std::fs::remove_dir_all(dir);
     }
 
     /// 削除: 計画にあり、今もう一度調べても見つかるものだけを消す（計画の後に増えた孤児・参照されている名前は
@@ -1239,14 +1236,13 @@ pub(crate) mod tests {
 
         std::fs::remove_file(dir.join("blobs").join(&later)).unwrap();
         assert!(core.check_data().unwrap().is_clean());
-        let _ = std::fs::remove_dir_all(dir);
     }
 
     /// 手で編集して2つの項目が同じ blob を参照しているとき、欠けた項目を消しても、もう一方が使う blob は残す。
     #[test]
     fn clean_data_keeps_blob_shared_with_remaining_item() {
-        let dir = std::env::temp_dir().join(format!("clclr-test-{}", Uuid::new_v4()));
-        let storage = Storage::open(dir.clone()).unwrap();
+        let dir = crate::test_dir::TempDir::unique("clclr-test");
+        let storage = Storage::open(dir.to_path_buf()).unwrap();
         let (shared, gone) = (format!("{}_0.bin", Uuid::new_v4()), format!("{}_1.bin", Uuid::new_v4()));
         write_blob(&dir, &shared, b"shared");
         let format = |blob: &str| crate::storage::FormatMeta {
@@ -1267,7 +1263,6 @@ pub(crate) mod tests {
         core.clean_data(&plan).unwrap();
         assert!(core.read(|s| s.history.get_by_id(broken.id).is_none() && s.history.get_by_id(other.id).is_some()).unwrap());
         assert!(dir.join("blobs").join(&shared).exists(), "残る項目が使う blob を消した");
-        let _ = std::fs::remove_dir_all(dir);
     }
 
     /// 欠けた履歴の項目とピン留めのアイテムが同じ blob を共有しているとき、片方のファイルの保存に失敗して
@@ -1275,8 +1270,8 @@ pub(crate) mod tests {
     #[test]
     fn clean_data_keeps_shared_blob_when_one_side_fails_to_save() {
         for blocked in ["pinned.toml", "history.toml"] {
-            let dir = std::env::temp_dir().join(format!("clclr-test-{}", Uuid::new_v4()));
-            let storage = Storage::open(dir.clone()).unwrap();
+            let dir = crate::test_dir::TempDir::unique("clclr-test");
+            let storage = Storage::open(dir.to_path_buf()).unwrap();
             let shared = format!("{}_0.bin", Uuid::new_v4());
             write_blob(&dir, &shared, b"shared");
             let format = |blob: String| crate::storage::FormatMeta {
@@ -1316,7 +1311,6 @@ pub(crate) mod tests {
             }
             unblock_write(&dir, blocked);
             drop(core);
-            let _ = std::fs::remove_dir_all(dir);
         }
     }
 
@@ -1374,7 +1368,6 @@ pub(crate) mod tests {
         shutdown.join().unwrap().unwrap();
         let remaining = core.read(|s| broken.iter().filter(|id| s.history.get_by_id(**id).is_some()).count()).unwrap();
         assert_eq!(remaining, 1);
-        let _ = std::fs::remove_dir_all(dir);
     }
 
     /// ディスクの history.toml に、メモリに無い項目がある（実行中に外から書き戻された）ときは、何も消さない。
@@ -1392,13 +1385,12 @@ pub(crate) mod tests {
         assert!(matches!(core.clean_data(&plan), Err(OpError::DataChanged)));
         assert!(dir.join("blobs").join(&orphan).exists());
         assert!(core.read(|s| s.history.get_by_id(broken.id).is_some()).unwrap());
-        let _ = std::fs::remove_dir_all(dir);
     }
 
     /// 走査の途中で終了の要求（受け付けが閉じる）が来たら、`Closing` で抜け、終了処理は待たされない。
     #[test]
     fn check_data_stops_when_admission_closes() {
-        let (dir, core) = temp_core(Config::default());
+        let (_dir, core) = temp_core(Config::default());
         let (entered_tx, entered_rx) = mpsc::channel();
         let (release_tx, release_rx) = mpsc::channel::<()>();
         let (entered_tx, release_rx) = (Mutex::new(entered_tx), Mutex::new(release_rx));
@@ -1425,7 +1417,6 @@ pub(crate) mod tests {
         release_tx.send(()).unwrap();
         assert!(matches!(checker.join().unwrap(), Err(OpError::Closing)));
         shutdown.join().unwrap().unwrap();
-        let _ = std::fs::remove_dir_all(dir);
     }
 
     /// 形式ごとの blob の名前を指定した項目のメタデータ（手で編集したインデックスを作る）。
@@ -1490,15 +1481,14 @@ pub(crate) mod tests {
         }
         let result = run_until_closed_at(&core, "check:file", |core| core.check_data());
         assert!(matches!(result, Err(OpError::Closing)), "{result:?}");
-        let _ = std::fs::remove_dir_all(dir);
     }
 
     /// 欠けた項目を消した後の blob の削除の途中でも、終了の要求が来たらやめる（項目は消えたまま、残った blob は
     /// 次のチェックで孤児として見つかる）。
     #[test]
     fn clean_data_stops_before_removing_blobs_when_admission_closes() {
-        let dir = std::env::temp_dir().join(format!("clclr-test-{}", Uuid::new_v4()));
-        let storage = Storage::open(dir.clone()).unwrap();
+        let dir = crate::test_dir::TempDir::unique("clclr-test");
+        let storage = Storage::open(dir.to_path_buf()).unwrap();
         let (present, gone) = (format!("{}_0.bin", Uuid::new_v4()), format!("{}_1.bin", Uuid::new_v4()));
         write_blob(&dir, &present, b"abc");
         let broken = meta_with_blobs(Uuid::new_v4(), &[&present, &gone]);
@@ -1510,7 +1500,6 @@ pub(crate) mod tests {
         assert!(result.interrupted && result.items_removed == 1, "{result:?}");
         assert!(core.read(|s| s.history.get_by_id(broken.id).is_none()).unwrap());
         assert!(dir.join("blobs").join(&present).exists(), "終了の要求の後に blob を消した");
-        let _ = std::fs::remove_dir_all(dir);
     }
 
     /// ピン留めのアイテムの名前の変更: 前後の空白を除いて付け、空にするとテキストの1行目
@@ -1564,7 +1553,6 @@ pub(crate) mod tests {
         assert!(core.rename_pinned_item(data_id, "失敗").is_err());
         assert_eq!(find(data_id).title, None, "保存に失敗したのにメモリを変えた");
         unblock_write(&dir, "pinned.toml");
-        let _ = std::fs::remove_dir_all(dir);
     }
 
     /// ピン留めは新しい ID・新しい blob の複製。履歴を消してもピン留めの blob は残り、ピン留めを
@@ -1590,7 +1578,6 @@ pub(crate) mod tests {
         core.delete_pinned(meta.id).unwrap();
         assert!(core.read(|s| s.pinned.is_empty()).unwrap());
         assert!(!pinned_blob.exists());
-        let _ = std::fs::remove_dir_all(dir);
     }
 
     /// pinned.toml へ書けなければ、ピン留めの追加はメモリも変更番号も変えず、書いた blob を消す。
@@ -1605,7 +1592,6 @@ pub(crate) mod tests {
         assert!(core.read(|s| s.pinned.is_empty()).unwrap());
         assert_eq!(core.read(|s| s.revision()).unwrap(), before_revision, "取り消した途中の状態を公開した");
         assert_eq!(blob_names(&dir), before_blobs, "書いた blob が孤児として残った");
-        let _ = std::fs::remove_dir_all(dir);
     }
 
     /// pinned.toml へ書けなければ、ピン留めの削除はメモリも変更番号も blob も変えない。
@@ -1621,7 +1607,6 @@ pub(crate) mod tests {
         assert_eq!(core.read(|s| s.pinned.len()), Some(1));
         assert_eq!(core.read(|s| s.revision()).unwrap(), before_revision);
         assert!(blob_path(&dir, &meta).exists());
-        let _ = std::fs::remove_dir_all(dir);
     }
 
     // --- ピン留めのフォルダ ---
@@ -1676,7 +1661,6 @@ pub(crate) mod tests {
         let core = reopen(&dir, Config::default());
         assert_eq!(folder_names(&core, None), ["仕事", "遊び", "しごと"]);
         assert_eq!(folder_names(&core, Some(work)), ["中", "仕事"]);
-        let _ = std::fs::remove_dir_all(dir);
     }
 
     /// 名前の変更の判定の順: フォルダでなければ NotFound、空なら InvalidName、今の名前と
@@ -1712,7 +1696,6 @@ pub(crate) mod tests {
         let core = reopen(&dir, Config::default());
         core.rename_folder(first, "同じ").unwrap();
         assert!(matches!(core.rename_folder(first, "別"), Ok(())));
-        let _ = std::fs::remove_dir_all(dir);
     }
 
     /// ピン留めの入れる先: フォルダの末尾に入れる。入れる先が無ければ TargetNotFound で、blob を残さない。
@@ -1731,7 +1714,6 @@ pub(crate) mod tests {
         assert_eq!(blob_names(&dir), before_blobs, "入れる先が無いのに blob を残した");
         assert_eq!(core.read(|s| s.revision()).unwrap(), revision);
         assert!(matches!(core.pin(Uuid::new_v4(), Some(Uuid::new_v4())), Err(OpError::NotFound)));
-        let _ = std::fs::remove_dir_all(dir);
     }
 
     /// 移動: 項目を、フォルダ・ルートの末尾や兄弟の前へ移す。blob は変えない。今と同じ位置なら保存しない。
@@ -1773,7 +1755,6 @@ pub(crate) mod tests {
         core.move_pinned(meta.id, None, Some(folder)).unwrap();
         assert_eq!(root(&core), [meta.id, folder]);
         assert_eq!(core.load_for_send(meta.id, true).unwrap().formats.len(), 1);
-        let _ = std::fs::remove_dir_all(dir);
     }
 
     /// フォルダの移動: 中身ごと別のフォルダへ移り、開き直しても残る。自分・自分の中へは IntoItself、入れる先に
@@ -1806,7 +1787,6 @@ pub(crate) mod tests {
         let core = reopen(&dir, Config::default());
         assert_eq!(core.read(|s| store::parent_of(&s.pinned, inner)), Some(Some(Some(folder))));
         assert_eq!(core.read(|s| store::parent_of(&s.pinned, folder)), Some(Some(Some(outer))));
-        let _ = std::fs::remove_dir_all(dir);
     }
 
     /// 並べ替え: 同じ親の中で、項目もフォルダも隣と入れ替える。端では保存せず、無い ID は NotFound。
@@ -1841,7 +1821,6 @@ pub(crate) mod tests {
         assert_eq!(order(&core), [folder, item]);
         core.reorder_pinned(folder, Down).unwrap();
         assert_eq!(order(&core), [item, folder]);
-        let _ = std::fs::remove_dir_all(dir);
     }
 
     /// 終了時だけ保存する構成（既定）:押し出しのない取り込みではインデックスを書かず、削除は
@@ -1858,7 +1837,6 @@ pub(crate) mod tests {
         core.capture(text_entry("削除テスト3")).unwrap();
         core.shutdown(None).unwrap();
         assert!(index_text(&dir).contains("削除テスト3"));
-        let _ = std::fs::remove_dir_all(dir);
     }
 
     /// 保存するかどうかは起動したときの設定で決まり、実行中に完全メモリモードとの間で切り替えても
@@ -1867,9 +1845,9 @@ pub(crate) mod tests {
     /// メモリだけで、終了時にインデックスを書かない（中身の無い項目を書かない）。
     #[test]
     fn persist_mode_is_fixed_at_startup() {
-        let dir = std::env::temp_dir().join(format!("clclr-test-{}", Uuid::new_v4()));
+        let dir = crate::test_dir::TempDir::unique("clclr-test");
         let config = Arc::new(RwLock::new(Config::default()));
-        let core = Core::open_at(dir.clone(), Arc::clone(&config)).unwrap();
+        let core = Core::open_at(dir.to_path_buf(), Arc::clone(&config)).unwrap();
         *config.write().unwrap() = memory_only_config();
         core.capture(text_entry("保存で起動")).unwrap();
         let meta = core.read(|s| s.history.front().unwrap().meta.clone()).unwrap();
@@ -1880,14 +1858,13 @@ pub(crate) mod tests {
         let _ = std::fs::remove_dir_all(&dir);
 
         let config = Arc::new(RwLock::new(memory_only_config()));
-        let core = Core::open_at(dir.clone(), Arc::clone(&config)).unwrap();
+        let core = Core::open_at(dir.to_path_buf(), Arc::clone(&config)).unwrap();
         *config.write().unwrap() = Config::default();
         core.capture(text_entry("メモリで起動")).unwrap();
         let meta = core.read(|s| s.history.front().unwrap().meta.clone()).unwrap();
         assert!(meta.formats.is_empty(), "起動時の値に反して blob を書いた");
         core.shutdown(None).unwrap();
         assert!(!index_text(&dir).contains("メモリで起動"), "中身の無い項目をインデックスへ書いた");
-        let _ = std::fs::remove_dir_all(dir);
     }
 
     /// 完全メモリモードでも、以前に保存したインデックスの参照は、blob を消す前に取り除く。
@@ -1909,7 +1886,6 @@ pub(crate) mod tests {
         assert!(!index_text(&dir).contains("既存エントリ"));
         core.shutdown(None).unwrap();
         assert!(!index_text(&dir).contains("メモリだけの項目"), "完全メモリモードでメタデータを書いた");
-        let _ = std::fs::remove_dir_all(dir);
     }
 
     /// 全形式が save=false（blob が無く、形式0のメタデータだけがインデックスに載った項目）でも、
@@ -1936,7 +1912,6 @@ pub(crate) mod tests {
         assert!(matches!(core.load_for_send(id, false), Err(OpError::Empty)));
         core.delete_history(id).unwrap();
         assert!(!index_text(&dir).contains(&id.to_string()));
-        let _ = std::fs::remove_dir_all(dir);
     }
 
     /// インデックスを書けなければ blob は残し、書けるようになった後の操作で消し直す。
@@ -1959,7 +1934,6 @@ pub(crate) mod tests {
         core.capture(text_entry("次の操作")).unwrap();
         assert!(!blob_path(&dir, &meta).exists(), "書けるようになっても消し直していない");
         assert!(!index_text(&dir).contains("孤児化テスト"));
-        let _ = std::fs::remove_dir_all(dir);
     }
 
     /// blob は、ピン留めの削除でも、起動時の切り詰め（永続化が有効で全件を書き直す経路）でも消す。
@@ -1984,7 +1958,6 @@ pub(crate) mod tests {
         let core = reopen(&dir, config);
         assert_eq!(core.read(|s| s.history.len()), Some(1));
         assert!(!blob_path(&dir, &old).exists(), "起動時に押し出した項目の blob を残した");
-        let _ = std::fs::remove_dir_all(dir);
     }
 
     /// 取り込みで、項目を足した後にインデックスを書けなければ `CapturedIndexNotSaved` を返す（項目は履歴に入っている）。
@@ -2005,7 +1978,6 @@ pub(crate) mod tests {
         unblock_write(&dir, "history.toml");
         core.capture(text_entry("三件目")).unwrap();
         assert!(index_text(&dir).contains("三件目"));
-        let _ = std::fs::remove_dir_all(dir);
     }
 
     /// 消し直し（インデックスから ID を除く読み書き）だけが失敗しても、最後の全件の保存が成功すれば、その項目は
@@ -2026,7 +1998,6 @@ pub(crate) mod tests {
         core.shutdown(None).unwrap();
         assert!(!blob_path(&dir, &meta).exists(), "全件を保存できたのに blob を残した");
         assert!(!index_text(&dir).contains("消し直し待ち"));
-        let _ = std::fs::remove_dir_all(dir);
     }
 
     /// 起動時の切り詰めで押し出した項目も同じ後始末を通り、失敗したら最後の保存で消し直す。
@@ -2048,13 +2019,12 @@ pub(crate) mod tests {
         unblock_write(&dir, "history.toml");
         core.shutdown(None).unwrap();
         assert!(!index_text(&dir).contains("古い項目"));
-        let _ = std::fs::remove_dir_all(dir);
     }
 
     /// ID で照合するので、一覧を写した後に取り込みが割り込んでも、別の項目を消さない・複製しない。
     #[test]
     fn delete_and_pin_target_correct_entry_even_after_new_capture() {
-        let (dir, core) = temp_core(Config::default());
+        let (_dir, core) = temp_core(Config::default());
         core.capture(text_entry("旧いエントリ")).unwrap();
         let old_id = front_id(&core);
         core.capture(text_entry("新しいエントリ")).unwrap();
@@ -2063,7 +2033,6 @@ pub(crate) mod tests {
         core.delete_history(old_id).unwrap();
         let rest = core.read(|s| s.history.front().unwrap().meta.preview.clone()).unwrap();
         assert_eq!(rest.as_deref(), Some("新しいエントリ"));
-        let _ = std::fs::remove_dir_all(dir);
     }
 
     /// 履歴のクリアは、項目・blob・インデックスの参照を消す。
@@ -2077,7 +2046,6 @@ pub(crate) mod tests {
         assert!(core.read(|s| s.history.is_empty()).unwrap());
         assert!(!blob_path(&dir, &meta).exists());
         assert!(!index_text(&dir).contains("クリア"));
-        let _ = std::fs::remove_dir_all(dir);
     }
 
     /// ピン留めは再起動しても残り、データも読める。
@@ -2092,7 +2060,6 @@ pub(crate) mod tests {
         let meta = pinned_item(&core, 0);
         assert_eq!(meta.title.as_deref(), Some("再起動テスト"));
         assert!(!core.load_for_send(meta.id, true).unwrap().formats.is_empty());
-        let _ = std::fs::remove_dir_all(dir);
     }
 
     /// 送る・ピン留めの読み込みは厳密: blob が1つでも欠けていれば失敗する。
@@ -2108,14 +2075,13 @@ pub(crate) mod tests {
         ));
         assert!(matches!(core.pin(meta.id, None), Err(OpError::Storage(StorageError::MissingFormat { .. }))));
         assert!(core.read(|s| s.pinned.is_empty()).unwrap());
-        let _ = std::fs::remove_dir_all(dir);
     }
 
     /// 取り込みが変換の途中（操作用のロックを持った状態）で止まっている間も、別のスレッドは
     /// サービスのロックを取って読める（メインスレッドが待たない）。
     #[test]
     fn read_is_possible_while_capture_is_preparing() {
-        let (dir, core) = temp_core(Config::default());
+        let (_dir, core) = temp_core(Config::default());
         core.capture(text_entry("既存")).unwrap();
         let (entered, release) = gate(&core);
         let worker = {
@@ -2129,13 +2095,12 @@ pub(crate) mod tests {
         release.send(()).unwrap();
         worker.join().unwrap();
         assert_eq!(core.read(|s| s.history.len()), Some(2));
-        let _ = std::fs::remove_dir_all(dir);
     }
 
     /// 取り込みの変換中に頼んだ削除は、取り込みが終わってから行われる。
     #[test]
     fn delete_requested_during_capture_runs_after_it() {
-        let (dir, core) = temp_core(Config::default());
+        let (_dir, core) = temp_core(Config::default());
         core.capture(text_entry("消す項目")).unwrap();
         let target = front_id(&core);
         let (entered, release) = gate(&core);
@@ -2159,7 +2124,6 @@ pub(crate) mod tests {
         delete.join().unwrap();
         let previews = core.read(|s| s.history.iter().map(|i| i.meta.preview.clone().unwrap()).collect::<Vec<_>>());
         assert_eq!(previews.unwrap(), vec!["取り込み中".to_string()]);
-        let _ = std::fs::remove_dir_all(dir);
     }
 
     /// 終了処理は、受け付けに登録済みで操作用のロックを待っている取り込みまで終わるのを待ってから
@@ -2198,7 +2162,6 @@ pub(crate) mod tests {
         shutdown.join().unwrap();
         let index = index_text(&dir);
         assert!(index.contains("一件目") && index.contains("二件目") && !index.contains("締め切り後"));
-        let _ = std::fs::remove_dir_all(dir);
     }
 
     /// セッション終了の上限: 受け付け済みの操作が期限までに終わらなければ、保存せずに `TimedOut`。
@@ -2217,7 +2180,6 @@ pub(crate) mod tests {
         assert!(!dir.join("history.toml").exists(), "時間切れなのに保存した");
         release.send(()).unwrap();
         worker.join().unwrap();
-        let _ = std::fs::remove_dir_all(dir);
     }
 
     /// 操作の途中のパニックで操作用のロックが poison したら、以後の変更と最後の保存を断る。
@@ -2242,6 +2204,5 @@ pub(crate) mod tests {
         assert!(matches!(core.capture(text_entry("次")), Err(OpError::Poisoned)));
         assert!(matches!(core.shutdown(None), Err(OpError::Poisoned)));
         assert!(!dir.join("history.toml").exists());
-        let _ = std::fs::remove_dir_all(dir);
     }
 }

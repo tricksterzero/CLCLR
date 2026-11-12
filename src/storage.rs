@@ -953,8 +953,8 @@ mod tests {
 
     #[test]
     fn remove_from_history_index_is_no_op_for_empty_ids() {
-        let dir = std::env::temp_dir().join(format!("clclr-test-{}", Uuid::new_v4()));
-        let storage = Storage::open(dir.clone()).unwrap();
+        let dir = crate::test_dir::TempDir::unique("clclr-test");
+        let storage = Storage::open(dir.to_path_buf()).unwrap();
         storage.save_history_index(&[meta_with_id(Uuid::new_v4())]).unwrap();
         let path = dir.join("history.toml");
         let before = fs::read_to_string(&path).unwrap();
@@ -964,13 +964,12 @@ mod tests {
         // 空idsでは早期returnし、load_history_indexすら呼ばれず内容は変化しない
         let after = fs::read_to_string(&path).unwrap();
         assert_eq!(before, after);
-        fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
     fn remove_from_history_index_skips_write_when_no_id_matches() {
-        let dir = std::env::temp_dir().join(format!("clclr-test-{}", Uuid::new_v4()));
-        let storage = Storage::open(dir.clone()).unwrap();
+        let dir = crate::test_dir::TempDir::unique("clclr-test");
+        let storage = Storage::open(dir.to_path_buf()).unwrap();
         storage.save_history_index(&[meta_with_id(Uuid::new_v4())]).unwrap();
         let path = dir.join("history.toml");
         let before = fs::read_to_string(&path).unwrap();
@@ -980,13 +979,12 @@ mod tests {
 
         let after = fs::read_to_string(&path).unwrap();
         assert_eq!(before, after);
-        fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
     fn remove_from_history_index_removes_only_matching_entries() {
-        let dir = std::env::temp_dir().join(format!("clclr-test-{}", Uuid::new_v4()));
-        let storage = Storage::open(dir.clone()).unwrap();
+        let dir = crate::test_dir::TempDir::unique("clclr-test");
+        let storage = Storage::open(dir.to_path_buf()).unwrap();
         let keep = Uuid::new_v4();
         let remove = Uuid::new_v4();
         storage
@@ -998,7 +996,6 @@ mod tests {
         let loaded = storage.load_history_index().unwrap();
         assert_eq!(loaded.len(), 1);
         assert_eq!(loaded[0].id, keep);
-        fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
@@ -1014,8 +1011,8 @@ mod tests {
 
     #[test]
     fn pinned_meta_tree_roundtrips() {
-        let dir = std::env::temp_dir().join(format!("clclr-test-{}", Uuid::new_v4()));
-        let storage = Storage::open(dir.clone()).unwrap();
+        let dir = crate::test_dir::TempDir::unique("clclr-test");
+        let storage = Storage::open(dir.to_path_buf()).unwrap();
 
         let item = |title: &str| {
             PinnedNode::Item(EntryMeta {
@@ -1055,13 +1052,12 @@ mod tests {
         };
         assert_eq!(c2.title.as_deref(), Some("child-2"));
 
-        fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
     fn save_replaces_files_and_leaves_no_temp() {
-        let dir = std::env::temp_dir().join(format!("clclr-test-{}", Uuid::new_v4()));
-        let storage = Storage::open(dir.clone()).unwrap();
+        let dir = crate::test_dir::TempDir::unique("clclr-test");
+        let storage = Storage::open(dir.to_path_buf()).unwrap();
 
         let entry = Entry::new(vec![Format {
             format_name: "CF_UNICODETEXT".to_string(),
@@ -1089,7 +1085,7 @@ mod tests {
         assert_eq!(loaded_entry.formats[0].data, b"first");
 
         // .tmpファイルが残っていないこと
-        for d in [dir.clone(), dir.join("blobs")] {
+        for d in [dir.to_path_buf(), dir.join("blobs")] {
             for e in fs::read_dir(d).unwrap() {
                 let p = e.unwrap().path();
                 assert!(
@@ -1100,7 +1096,6 @@ mod tests {
             }
         }
 
-        fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
@@ -1110,8 +1105,8 @@ mod tests {
         // 2番目の形式のblobは`{id}_1.bin`→書き込み時は一時ファイル
         // `{id}_1.bin.tmp`(write_atomic参照)。そこに同名のディレクトリを
         // 事前に作っておくことで、write_atomicの`File::create`を確実に失敗させる。
-        let dir = std::env::temp_dir().join(format!("clclr-test-{}", Uuid::new_v4()));
-        let storage = Storage::open(dir.clone()).unwrap();
+        let dir = crate::test_dir::TempDir::unique("clclr-test");
+        let storage = Storage::open(dir.to_path_buf()).unwrap();
 
         let entry = Entry::new(vec![
             Format {
@@ -1140,13 +1135,12 @@ mod tests {
         let first_blob = dir.join("blobs").join(format!("{entry_id}_0.bin"));
         assert!(!first_blob.exists(), "orphaned blob was not rolled back");
 
-        fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
     fn dib_format_is_stored_as_webp_and_restored() {
-        let dir = std::env::temp_dir().join(format!("clclr-test-{}", Uuid::new_v4()));
-        let storage = Storage::open(dir.clone()).unwrap();
+        let dir = crate::test_dir::TempDir::unique("clclr-test");
+        let storage = Storage::open(dir.to_path_buf()).unwrap();
 
         // 2x2 32bpp BI_RGB ボトムアップの正規形DIB（dib.rsのテストと同じ構成）
         let mut dib_data = Vec::new();
@@ -1195,13 +1189,12 @@ mod tests {
         assert_eq!(degraded.formats.len(), 1);
         assert_eq!(degraded.formats[0].format_name, "CF_UNICODETEXT");
 
-        fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
     fn dib_thumbnail_is_saved_and_removed_with_blobs() {
-        let dir = std::env::temp_dir().join(format!("clclr-test-{}", Uuid::new_v4()));
-        let storage = Storage::open(dir.clone()).unwrap();
+        let dir = crate::test_dir::TempDir::unique("clclr-test");
+        let storage = Storage::open(dir.to_path_buf()).unwrap();
 
         // 200x50 32bpp BI_RGB（長辺200 > 128 なのでサムネイル対象）
         let (w, h) = (200i32, 50i32);
@@ -1233,14 +1226,13 @@ mod tests {
         assert!(!thumb_path.exists());
         assert!(!dir.join("blobs").join(&meta.formats[0].blob).exists());
 
-        fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
     fn history_index_roundtrips_large_hash() {
         // i64::MAXを超えるハッシュ（FNV-1aで普通に出る）がTOML経由で往復できること
-        let dir = std::env::temp_dir().join(format!("clclr-test-{}", Uuid::new_v4()));
-        let storage = Storage::open(dir.clone()).unwrap();
+        let dir = crate::test_dir::TempDir::unique("clclr-test");
+        let storage = Storage::open(dir.to_path_buf()).unwrap();
 
         let meta = EntryMeta {
             id: Uuid::new_v4(),
@@ -1254,13 +1246,12 @@ mod tests {
         let loaded = storage.load_history_index().unwrap();
         assert_eq!(loaded[0].hash, 0xFFFF_FFFF_FFFF_FFFF);
 
-        fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
     fn load_blob_prefix_reads_only_the_requested_head() {
-        let dir = std::env::temp_dir().join(format!("clclr-test-{}", Uuid::new_v4()));
-        let storage = Storage::open(dir.clone()).unwrap();
+        let dir = crate::test_dir::TempDir::unique("clclr-test");
+        let storage = Storage::open(dir.to_path_buf()).unwrap();
         fs::write(dir.join("blobs").join("x.bin"), b"0123456789").unwrap();
 
         assert_eq!(storage.load_blob_prefix("x.bin", 4).unwrap(), b"0123");
@@ -1269,7 +1260,6 @@ mod tests {
         assert_eq!(storage.load_blob_prefix("x.bin", 0).unwrap(), b"");
         assert!(storage.load_blob_prefix("missing.bin", 4).is_err());
 
-        fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
@@ -1293,9 +1283,9 @@ size = 4
         assert_eq!(index.entries[0].formats.len(), 1);
     }
 
-    fn temp_storage() -> (PathBuf, Storage) {
-        let dir = std::env::temp_dir().join(format!("clclr-test-{}", Uuid::new_v4()));
-        let storage = Storage::open(dir.clone()).unwrap();
+    fn temp_storage() -> (crate::test_dir::TempDir, Storage) {
+        let dir = crate::test_dir::TempDir::unique("clclr-test");
+        let storage = Storage::open(dir.to_path_buf()).unwrap();
         (dir, storage)
     }
 
@@ -1332,7 +1322,6 @@ size = 4
         assert_eq!(storage.load_blob_exact("d_0.bin", 3).unwrap(), [1, 2, 3]);
         assert!(storage.load_blob_exact("d_0.bin", 2).is_err());
         assert!(storage.load_blob_exact("d_0.bin", 4).is_err());
-        let _ = fs::remove_dir_all(dir);
     }
 
     #[test]
@@ -1350,7 +1339,6 @@ size = 4
         // 書いたバージョンで読み戻せる
         assert!(storage.load_history_index().unwrap().is_empty());
         assert!(storage.load_pinned().unwrap().is_empty());
-        fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
@@ -1370,7 +1358,6 @@ size = 4
         storage.save_history_index(&entries).unwrap();
         let text = fs::read_to_string(dir.join("history.toml")).unwrap();
         assert!(text.contains(&format!("schema_version = {SCHEMA_VERSION}")));
-        fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
@@ -1394,7 +1381,6 @@ size = 4
         ));
         assert_eq!(fs::read_to_string(dir.join("history.toml")).unwrap(), history);
         assert_eq!(fs::read_to_string(dir.join("pinned.toml")).unwrap(), pinned);
-        fs::remove_dir_all(dir).unwrap();
     }
 
     /// 画面に出る文言は日本語。
@@ -1428,7 +1414,6 @@ size = 4
         let message = e.to_string();
         assert!(message.starts_with("history.toml の書式が正しくありません（3 行目、13 文字目:"), "{message}");
         assert!(!message.contains('^') && !message.contains('\n'), "{message}");
-        fs::remove_dir_all(dir).unwrap();
     }
 
     /// 位置の境界: 行末が CRLF でも前の行の `\r` を数えない、入力の末尾の誤りも位置を出す、位置の
@@ -1447,8 +1432,8 @@ size = 4
 
     #[test]
     fn saved_meta_has_hash_and_preview() {
-        let dir = std::env::temp_dir().join(format!("clclr-test-{}", Uuid::new_v4()));
-        let storage = Storage::open(dir.clone()).unwrap();
+        let dir = crate::test_dir::TempDir::unique("clclr-test");
+        let storage = Storage::open(dir.to_path_buf()).unwrap();
 
         // "あA" のUTF-16LE + NUL終端
         let mut utf16: Vec<u8> = Vec::new();
@@ -1479,7 +1464,6 @@ size = 4
         assert_eq!(meta2.preview, None);
         assert!(meta2.formats.is_empty());
 
-        fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
@@ -1545,8 +1529,8 @@ size = 4
         }
     }
 
-    fn temp_dir() -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("clclr-storage-test-{}", Uuid::new_v4()));
+    fn temp_dir() -> crate::test_dir::TempDir {
+        let dir = crate::test_dir::TempDir::unique("clclr-storage-test");
         fs::create_dir_all(&dir).unwrap();
         dir
     }
@@ -1558,7 +1542,7 @@ size = 4
         let id = Uuid::new_v4();
         for bad in ["../config.toml", "..\\config.toml", "C:x.bin", "..", "sub/x.bin", ""] {
             let dir = temp_dir();
-            let storage = Storage::open(dir.clone()).unwrap();
+            let storage = Storage::open(dir.to_path_buf()).unwrap();
             let history = format!(
                 "[[entries]]\nid = \"{id}\"\nmodified = 0.0\n\n[[entries.formats]]\nformat_name = \"CF_TEXT\"\nformat_id = 1\nblob = {bad:?}\nsize = 1\n"
             );
@@ -1575,7 +1559,6 @@ size = 4
                 matches!(storage.load_pinned(), Err(StorageError::Parse { file: "pinned.toml", .. })),
                 "pinned.toml の {bad:?} を断っていない"
             );
-            fs::remove_dir_all(dir).unwrap();
         }
     }
 
@@ -1599,13 +1582,12 @@ size = 4
     #[test]
     fn strict_load_rejects_raw_blob_with_different_size() {
         let dir = temp_dir();
-        let storage = Storage::open(dir.clone()).unwrap();
+        let storage = Storage::open(dir.to_path_buf()).unwrap();
         let entry = Entry::new(vec![Format { format_name: "CF_TEXT".into(), format_id: 1, data: b"abcdef".to_vec() }]);
         let meta = storage.save_entry(&entry).unwrap();
         assert_eq!(storage.load_entry_data_strict(&meta).unwrap().formats[0].data, b"abcdef");
         fs::write(dir.join("blobs").join(&meta.formats[0].blob), b"abc").unwrap();
         assert!(matches!(storage.load_entry_data_strict(&meta), Err(StorageError::MissingFormat { .. })));
-        fs::remove_dir_all(dir).unwrap();
     }
 
     /// 元に戻す画像（WebP）が `MAX_RESTORE_RGBA` を超えるなら、全体を読まずに「大きすぎる」で断る（欠けたものとは
@@ -1613,7 +1595,7 @@ size = 4
     #[test]
     fn strict_load_rejects_webp_over_restore_limit() {
         let dir = temp_dir();
-        let storage = Storage::open(dir.clone()).unwrap();
+        let storage = Storage::open(dir.to_path_buf()).unwrap();
         let rgb = vec![3u8; 8 * 4 * 3];
         let entry = Entry::new(vec![Format { format_name: "CF_DIB".into(), format_id: 8, data: dib::build_dib_32bpp(8, 4, &rgb, false) }]);
         let meta = storage.save_entry(&entry).unwrap();
@@ -1641,7 +1623,6 @@ size = 4
             Err(e) => panic!("{e:?}"),
             Ok(_) => panic!("上限を超える画像を戻した"),
         }
-        fs::remove_dir_all(dir).unwrap();
     }
 
     /// 一覧用のテキストは、サロゲートペアの多い文字列でも `PREVIEW_MAX_CHARS` 文字まで作る（先頭だけを読む）。

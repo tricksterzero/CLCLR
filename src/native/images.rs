@@ -254,8 +254,8 @@ mod tests {
     /// 実際に保存した画像を、サムネイルとプレビューの両方で読み込める。
     #[test]
     fn loader_reads_thumbnail_and_blob_and_fits_them() {
-        let dir = std::env::temp_dir().join(format!("clclr-test-{}", Uuid::new_v4()));
-        let storage = Storage::open(dir.clone()).unwrap();
+        let dir = crate::test_dir::TempDir::unique("clclr-test");
+        let storage = Storage::open(dir.to_path_buf()).unwrap();
         let entry = Entry::new(vec![Format { format_name: "CF_DIB".into(), format_id: 8, data: dib_32bpp(400, 200) }]);
         let meta = storage.save_entry(&entry).unwrap();
         let thumb = meta.formats[0].thumb.clone().expect("長辺128px超なのでサムネイルがある");
@@ -294,7 +294,6 @@ mod tests {
             results[2].content
         );
         assert!(results.iter().all(|r| r.generation == 7 && r.id == meta.id));
-        let _ = std::fs::remove_dir_all(dir);
     }
 
     /// 縮小した画像の（幅, 高さ, 元の幅, 元の高さ）。画素のバイト数も確かめる。
@@ -322,8 +321,8 @@ mod tests {
     /// どれも展開せず、元の大きさだけを返す。上限ちょうどなら展開する。
     #[test]
     fn images_over_the_limit_are_not_decoded() {
-        let dir = std::env::temp_dir().join(format!("clclr-test-{}", Uuid::new_v4()));
-        let storage = Storage::open(dir.clone()).unwrap();
+        let dir = crate::test_dir::TempDir::unique("clclr-test");
+        let storage = Storage::open(dir.to_path_buf()).unwrap();
         let dib = dib_32bpp(400, 200);
         let webp_blob = storage.save_entry(&Entry::new(vec![Format { format_name: "CF_DIB".into(), format_id: 8, data: dib.clone() }]))
             .unwrap()
@@ -344,7 +343,6 @@ mod tests {
             let within = load_limited(&storage, &request(source, 100), exact).unwrap();
             assert_eq!(pixels(&within), (100, 50, 400, 200));
         }
-        let _ = std::fs::remove_dir_all(dir);
     }
 
     /// 縮小しながら読む関数は、原寸を作ってから縮める今までの方法と同じ画素を返す（DIB はトップ
@@ -397,13 +395,12 @@ mod tests {
     /// メモリだけに持つ画像は、履歴の resident を写さずに共有したまま読む。
     #[test]
     fn resident_image_is_read_without_copy() {
-        let dir = std::env::temp_dir().join(format!("clclr-test-{}", Uuid::new_v4()));
-        let storage = Storage::open(dir.clone()).unwrap();
+        let dir = crate::test_dir::TempDir::unique("clclr-test");
+        let storage = Storage::open(dir.to_path_buf()).unwrap();
         let resident = Arc::new(vec![Format { format_name: "CF_DIB".into(), format_id: 8, data: dib_32bpp(64, 32) }]);
         let loaded = load(&storage, &request(ImageSource::Resident(Arc::clone(&resident)), 16)).unwrap();
         assert_eq!(pixels(&loaded), (16, 8, 64, 32));
         assert_eq!(Arc::strong_count(&resident), 1, "依頼が終わった後も resident の参照が残っている");
-        let _ = std::fs::remove_dir_all(dir);
     }
 
     /// 今欲しいサムネイルに無い項目のサムネイルの依頼は、読まずに捨てる（結果を返さない）。
@@ -411,8 +408,8 @@ mod tests {
     /// （別の項目を選んだ・頼み直した後の古い依頼）は読まずに捨てる。
     #[test]
     fn loader_skips_thumbnails_and_previews_no_longer_wanted() {
-        let dir = std::env::temp_dir().join(format!("clclr-test-{}", Uuid::new_v4()));
-        let storage = Storage::open(dir.clone()).unwrap();
+        let dir = crate::test_dir::TempDir::unique("clclr-test");
+        let storage = Storage::open(dir.to_path_buf()).unwrap();
         let save = || {
             let entry = Entry::new(vec![Format { format_name: "CF_DIB".into(), format_id: 8, data: dib_32bpp(400, 200) }]);
             storage.save_entry(&entry).unwrap()
@@ -444,6 +441,5 @@ mod tests {
 
         let got: Vec<(Uuid, Purpose)> = res_rx.try_iter().map(|r| (r.id, r.purpose)).collect();
         assert_eq!(got, vec![(kept.id, Purpose::ListThumb), (dropped.id, Purpose::Preview)]);
-        let _ = std::fs::remove_dir_all(dir);
     }
 }

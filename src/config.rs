@@ -845,7 +845,7 @@ mod tests {
     /// 出し、`toml` の説明を1行で続ける。
     #[test]
     fn load_reports_parse_error_position_in_japanese() {
-        let dir = std::env::temp_dir().join(format!("clclr-config-test-{}", uuid::Uuid::new_v4()));
+        let dir = crate::test_dir::TempDir::unique("clclr-config-test");
         fs::create_dir_all(&dir).unwrap();
         let path = dir.join("config.toml");
 
@@ -858,20 +858,18 @@ mod tests {
         let message = Config::load(&path).unwrap_err().to_string();
         assert!(message.starts_with("書式が正しくありません（1 行目、"), "{message}");
 
-        fs::remove_dir_all(dir).unwrap();
     }
 
     /// 無いときだけ既定の設定。あるのに読めない（ここではフォルダ）ときは既定にせず誤りを返す（読めない設定で
     /// 起動を続けると、既定の保持件数で履歴を切り詰めるため）。
     #[test]
     fn load_uses_default_only_when_missing() {
-        let dir = std::env::temp_dir().join(format!("clclr-config-test-{}", uuid::Uuid::new_v4()));
+        let dir = crate::test_dir::TempDir::unique("clclr-config-test");
         fs::create_dir_all(&dir).unwrap();
         let missing = Config::load(&dir.join("config.toml")).unwrap();
         assert_eq!(missing.history.max, Config::default().history.max);
         fs::create_dir_all(dir.join("config.toml")).unwrap();
         assert!(matches!(Config::load(&dir.join("config.toml")), Err(ConfigError::Io(_))));
-        fs::remove_dir_all(dir).unwrap();
     }
 
     /// 手で書いた大きな値でも、階層表示の保持総数は桁あふれで小さな値に回り込まない（回り込むと起動時の

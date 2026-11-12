@@ -1355,7 +1355,7 @@ mod tests {
     use crate::ops::tests::{memory_only_config, temp_core, text_entry};
 
     /// 一時フォルダの `Core`（呼び出し側が最後にフォルダを消す）。
-    fn temp_service(config: Config) -> (std::path::PathBuf, Core) {
+    fn temp_service(config: Config) -> (crate::test_dir::TempDir, Core) {
         temp_core(config)
     }
 
@@ -1375,10 +1375,9 @@ mod tests {
 
         test_app(&service).on_end_session(HWND::default());
         assert!(dir.join("history.toml").exists());
-        let reopened = Core::open_at(dir.clone(), Arc::new(RwLock::new(Config::default()))).unwrap();
+        let reopened = Core::open_at(dir.to_path_buf(), Arc::new(RwLock::new(Config::default()))).unwrap();
         assert_eq!(reopened.read(|s| s.history.len()), Some(1));
         drop(reopened);
-        let _ = std::fs::remove_dir_all(dir);
     }
 
     /// 最前面の切り替えは設定ファイルに書く。ビューアの大きさ（最小化・最大化していないときの
@@ -1439,13 +1438,12 @@ mod tests {
         let saved = Config::load(&path).unwrap().general;
         assert_eq!((saved.viewer_width, saved.viewer_height), (900, 650), "書けなかった大きさを書き直していない");
         drop(window);
-        let _ = std::fs::remove_dir_all(dir);
     }
 
     /// 履歴のクリア・クリップボードのクリアは操作スレッドへ依頼する（メインスレッドでは行わない）。
     #[test]
     fn clear_commands_are_requested_to_action_thread() {
-        let (dir, service) = temp_service(Config::default());
+        let (_dir, service) = temp_service(Config::default());
         service.capture(text_entry("消さない")).unwrap();
         let app = test_app(&service);
         let (tx, rx) = std::sync::mpsc::channel();
@@ -1454,7 +1452,6 @@ mod tests {
         app.on_tool_command(HWND::default(), ToolCommand::ClearClipboard);
         assert_eq!(rx.try_iter().collect::<Vec<_>>(), [Action::ClearHistory, Action::ClearClipboard]);
         assert_eq!(service.read(|s| s.history.len()), Some(1), "メインスレッドで消した");
-        let _ = std::fs::remove_dir_all(dir);
     }
 
     /// 検索の候補は全文を写さず、在りか（ディスクの blob か、メモリだけに持つ resident か）だけを
@@ -1463,7 +1460,7 @@ mod tests {
     fn search_candidates_carry_text_location_and_rows_follow_matches() {
         for memory_only in [false, true] {
             let config = if memory_only { memory_only_config() } else { Config::default() };
-            let (dir, service) = temp_service(config);
+            let (_dir, service) = temp_service(config);
             for text in ["one", "two", "three"] {
                 service.capture(text_entry(text)).unwrap();
             }
@@ -1479,7 +1476,6 @@ mod tests {
             let ids: Vec<Uuid> = candidates.iter().map(|c| c.id).collect();
             let picked = rows_from_matches(rows, &[ids[2], ids[0]]);
             assert_eq!(picked.iter().map(|r| r.id).collect::<Vec<_>>(), vec![ids[0], ids[2]]);
-            let _ = std::fs::remove_dir_all(dir);
         }
     }
 
@@ -1492,7 +1488,7 @@ mod tests {
             DispatchMessageW, PeekMessageW, ShowWindow, MSG, PM_REMOVE, SW_SHOWNOACTIVATE,
         };
         let _gui = crate::tray::lock_gui_resource_tests();
-        let (dir, service) = temp_service(Config::default());
+        let (_dir, service) = temp_service(Config::default());
         for text in ["apple", "banana", "cherry"] {
             service.capture(text_entry(text)).unwrap();
         }
@@ -1543,7 +1539,6 @@ mod tests {
         app.detach_search();
         thread.join().unwrap();
         drop(window);
-        let _ = std::fs::remove_dir_all(dir);
     }
 
     /// CF_HDROP（DROPFILES、wide）を作る。
@@ -1591,13 +1586,12 @@ mod tests {
             assert_eq!(note, format!("（一覧が大きいため、先頭の {} 件だけを表示しています）", shown.len()));
             let _ = std::fs::remove_dir_all(dir);
 
-            let (dir, service) = temp_service(if memory_only { memory_only_config() } else { Config::default() });
+            let (_dir, service) = temp_service(if memory_only { memory_only_config() } else { Config::default() });
             service.capture(hdrop_entry(&paths[..3])).unwrap();
             let PreviewContent::Text(text) = text_preview_of(&service) else {
                 panic!("テキストのプレビューになっていない");
             };
             assert_eq!(text, paths[..3].join("\r\n"));
-            let _ = std::fs::remove_dir_all(dir);
         }
     }
 
@@ -1605,7 +1599,7 @@ mod tests {
     /// 判定は読み込みスレッドが行う）。
     #[test]
     fn resident_image_preview_is_shared_without_copy() {
-        let (dir, service) = temp_service(memory_only_config());
+        let (_dir, service) = temp_service(memory_only_config());
         let mut dib = Vec::new();
         dib.extend(40u32.to_le_bytes());
         dib.extend(64i32.to_le_bytes());
@@ -1624,13 +1618,12 @@ mod tests {
             }
             _ => panic!("メモリだけの画像を画像として渡していない"),
         }
-        let _ = std::fs::remove_dir_all(dir);
     }
 
     /// ディスクに書かない（メモリだけに持つ）長いテキストでも、先頭だけを出していることを書き添える。
     #[test]
     fn long_resident_text_preview_says_it_is_truncated() {
-        let (dir, service) = temp_service(memory_only_config());
+        let (_dir, service) = temp_service(memory_only_config());
         let units = model::PREVIEW_MAX_UNITS + 10;
         service.capture(text_entry(&"あ".repeat(units))).unwrap();
         let source = service
@@ -1648,7 +1641,6 @@ mod tests {
             "省略の注記がない（末尾: {:?}）",
             preview.chars().rev().take(40).collect::<String>().chars().rev().collect::<String>()
         );
-        let _ = std::fs::remove_dir_all(dir);
     }
 
     /// プレビューできる形式（テキスト・画像・ファイル一覧）が無い項目は、出すものが無いことにする
@@ -1658,12 +1650,11 @@ mod tests {
         for memory_only in [false, true] {
             let mut config = if memory_only { memory_only_config() } else { Config::default() };
             config.format_filter_default = crate::config::FilterAction::Add;
-            let (dir, service) = temp_service(config);
+            let (_dir, service) = temp_service(config);
             service
                 .capture(Entry::new(vec![Format { format_name: "CLCLR_Test".to_string(), format_id: 0xC123, data: vec![1, 2, 3] }]))
                 .unwrap();
             assert!(matches!(text_preview_of(&service), PreviewContent::Nothing), "memory_only={memory_only}");
-            let _ = std::fs::remove_dir_all(dir);
         }
     }
 
@@ -1691,7 +1682,7 @@ mod tests {
     #[test]
     fn row_commands_follow_the_row_not_the_current_source() {
         use crate::tools::text::TextTransform;
-        let (dir, core) = temp_service(memory_only_config());
+        let (_dir, core) = temp_service(memory_only_config());
         core.capture(text_entry("行")).unwrap();
         let id = crate::ops::tests::front_id(&core);
         let app = test_app(&core);
@@ -1738,7 +1729,6 @@ mod tests {
                 Action::Send { id, pinned: true },
             ]
         );
-        let _ = std::fs::remove_dir_all(dir);
     }
 
     /// ツリーの右クリックメニューは「履歴」・ピン留めの根・ピン留めのフォルダにだけ出す（階層表示のフォルダ・
@@ -1747,13 +1737,13 @@ mod tests {
     #[test]
     fn tree_menu_is_offered_for_history_and_pinned_nodes() {
         use crate::store::{PinnedFolder, PinnedNode};
-        let dir = std::env::temp_dir().join(format!("clclr-test-{}", Uuid::new_v4()));
+        let dir = crate::test_dir::TempDir::unique("clclr-test");
         let folder = Uuid::new_v4();
-        crate::storage::Storage::open(dir.clone())
+        crate::storage::Storage::open(dir.to_path_buf())
             .unwrap()
             .save_pinned(&[PinnedNode::Folder(PinnedFolder { id: folder, title: "仕事".into(), children: vec![] })])
             .unwrap();
-        let core = Core::open_at(dir.clone(), Arc::new(RwLock::new(Config::default()))).unwrap();
+        let core = Core::open_at(dir.to_path_buf(), Arc::new(RwLock::new(Config::default()))).unwrap();
         let app = test_app(&core);
         assert_eq!(app.tree_menu(Source::History), Some(TreeMenu::History));
         assert_eq!(app.tree_menu(Source::HistoryGroup(0)), None);
@@ -1779,7 +1769,6 @@ mod tests {
         );
         drop(app);
         drop(core);
-        let _ = std::fs::remove_dir_all(dir);
     }
 
     /// 右クリックメニューの項目は、表示元の項目の形式（ディスクの形式とメモリだけの形式の両方）
@@ -1822,12 +1811,11 @@ mod tests {
         let _ = std::fs::remove_dir_all(dir);
 
         // 完全メモリモード: 形式はメモリだけにある
-        let (dir, core) = temp_service(memory_only_config());
+        let (_dir, core) = temp_service(memory_only_config());
         core.capture(text_entry("メモリだけ")).unwrap();
         let id = crate::ops::tests::front_id(&core);
         let app = test_app(&core);
         assert_eq!(app.row_menu(history(id)), Some(expect(true, false, true, None, None)));
-        let _ = std::fs::remove_dir_all(dir);
     }
 
     /// ピン留めの並べ替え: メニューの「上へ」「下へ」は同じ親の中の位置で決まり、項目とフォルダを区別しない。
@@ -1839,7 +1827,7 @@ mod tests {
     #[test]
     fn reorder_menu_and_commands_follow_position_and_search() {
         use crate::store::Direction::{Down, Up};
-        let (dir, core) = temp_service(Config::default());
+        let (_dir, core) = temp_service(Config::default());
         core.capture(text_entry("項目")).unwrap();
         core.pin(crate::ops::tests::front_id(&core), None).unwrap();
         let item = crate::ops::tests::pinned_item(&core, 0).id;
@@ -1909,14 +1897,13 @@ mod tests {
             ]
         );
         drop(app);
-        let _ = std::fs::remove_dir_all(dir);
     }
 
     /// 行のメニューの入れる先はフォルダを深さ優先で並べ、ピン留めの行には今いるフォルダを添える。
     /// フォルダはコアの操作で作る。
     #[test]
     fn row_menu_lists_pin_targets_and_current_folder() {
-        let (dir, core) = temp_service(Config::default());
+        let (_dir, core) = temp_service(Config::default());
         core.capture(text_entry("文字")).unwrap();
         let text_id = crate::ops::tests::front_id(&core);
         core.create_folder(None, "仕事").unwrap();
@@ -1942,14 +1929,13 @@ mod tests {
         let menu = app.row_menu(RowTarget { id: nested, pinned: true, folder: true }).unwrap();
         assert_eq!(menu.pin_targets.iter().map(|t| t.folder).collect::<Vec<_>>(), [None, Some(work)]);
         assert_eq!(menu.current, Some(Some(work)));
-        let _ = std::fs::remove_dir_all(dir);
     }
 
     /// 行は作ったときの保管先を持つ: ピン留めの表示・ピン留めの検索の候補から作った行は pinned、
     /// 履歴から作った行は pinned でない。
     #[test]
     fn rows_carry_where_they_came_from() {
-        let (dir, core) = temp_service(Config::default());
+        let (_dir, core) = temp_service(Config::default());
         core.capture(text_entry("ピン留めへ")).unwrap();
         core.pin(crate::ops::tests::front_id(&core), None).unwrap();
         let grouping = crate::config::HistoryGroupingConfig::default();
@@ -1965,7 +1951,6 @@ mod tests {
             assert!(!rows.is_empty());
             assert!(rows.iter().all(|r| r.pinned == matches!(source, Source::Pinned(_))), "{source:?}");
         }
-        let _ = std::fs::remove_dir_all(dir);
     }
 
     /// ピン留めの一覧は、項目とフォルダを保存した順に混ぜて並べる（ポップアップメニューと同じ順）。フォルダの
@@ -1973,7 +1958,7 @@ mod tests {
     #[test]
     fn pinned_rows_interleave_folders_in_saved_order() {
         use crate::ops::tests::{folder_id, front_id};
-        let (dir, core) = temp_service(Config::default());
+        let (_dir, core) = temp_service(Config::default());
         core.capture(text_entry("前")).unwrap();
         core.pin(front_id(&core), None).unwrap();
         core.create_folder(None, "箱").unwrap();
@@ -1996,7 +1981,6 @@ mod tests {
         let (candidates, _rows) = core.read(|s| search_candidates(s, Source::Pinned(None))).unwrap();
         let titles: Vec<Option<&str>> = candidates.iter().map(|c| c.title.as_deref()).collect();
         assert_eq!(titles, [Some("前"), Some("中"), Some("後")]);
-        let _ = std::fs::remove_dir_all(dir);
     }
 
     // --- 操作の失敗の通知 ---
@@ -2011,7 +1995,8 @@ mod tests {
     /// 通知の試験台: 通知先につないだ App。表示は記録し、最初の表示の間に `during` を1回だけ
     /// 呼ぶ（メッセージボックスのモーダルループの中での再入の代わり）。
     struct NotifyHarness {
-        dir: std::path::PathBuf,
+        /// 一時フォルダ（読まない。試験台を破棄すると消える）
+        _dir: crate::test_dir::TempDir,
         app: Rc<App>,
         tray: mpsc::Sender<TrayEvent>,
         hotkey: mpsc::Sender<HotkeyEvent>,
@@ -2043,7 +2028,7 @@ mod tests {
                     }
                 });
             }
-            Self { dir, app, tray, hotkey, sink, shown, during }
+            Self { _dir: dir, app, tray, hotkey, sink, shown, during }
         }
 
         fn during_first_display(&self, f: impl FnOnce(&App) + 'static) {
@@ -2059,12 +2044,6 @@ mod tests {
         }
     }
 
-    impl Drop for NotifyHarness {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(&self.dir);
-        }
-    }
-
     /// データのチェックの結果: 失敗とチェック・削除の結果は届いた順に出す。チェック・削除の失敗と結果は、
     /// 操作の失敗を知らせない設定でも出す。チェックの結果で「削除」を選んだときだけ削除を依頼し、選んで閉じる間に
     /// 終了の要求が来ていたら依頼しない。
@@ -2073,7 +2052,7 @@ mod tests {
         use crate::datacheck::FileEntry;
         let mut config = memory_only_config();
         config.general.notify_action_errors = false;
-        let (dir, core) = temp_service(config.clone());
+        let (_dir, core) = temp_service(config.clone());
         let (_tray, tray_rx) = mpsc::channel();
         let (_hotkey, hotkey_rx) = mpsc::channel();
         let app = Rc::new(App::new(Arc::new(RwLock::new(config)), core, tray_rx, hotkey_rx));
@@ -2125,7 +2104,6 @@ mod tests {
         let got: Vec<Action> = received.try_iter().collect();
         assert_eq!(got, [Action::CleanData(report(2))]);
         assert!(app.exiting.get());
-        let _ = std::fs::remove_dir_all(dir);
     }
 
     /// 監視からの取り込みの失敗: 操作の失敗を知らせない設定でも知らせ、ビューアを隠していれば出す。ほかの操作の
@@ -2134,7 +2112,7 @@ mod tests {
     fn capture_failures_are_notified_and_reveal_hidden_viewer() {
         let mut config = memory_only_config();
         config.general.notify_action_errors = true;
-        let (dir, core) = temp_service(config.clone());
+        let (_dir, core) = temp_service(config.clone());
         let (_tray, tray_rx) = mpsc::channel();
         let (_hotkey, hotkey_rx) = mpsc::channel();
         let app = Rc::new(App::new(Arc::new(RwLock::new(config)), core, tray_rx, hotkey_rx));
@@ -2175,7 +2153,6 @@ mod tests {
         app.on_wake(HWND::default());
         assert_eq!(log.borrow().len(), 4, "{:?}", log.borrow());
         assert_eq!(log.borrow()[2..], ["reveal", "F:クリップボードの取り込み中に予期しない誤りが起きました: 止めた"]);
-        let _ = std::fs::remove_dir_all(dir);
     }
 
     /// 操作スレッドとつないでいなくても（作れなかったとき）、通知先だけつなげば、監視からの取り込みの失敗を受け取って
@@ -2183,7 +2160,7 @@ mod tests {
     #[test]
     fn capture_failures_are_notified_without_action_thread() {
         let config = memory_only_config();
-        let (dir, core) = temp_service(config.clone());
+        let (_dir, core) = temp_service(config.clone());
         let (_tray, tray_rx) = mpsc::channel();
         let (_hotkey, hotkey_rx) = mpsc::channel();
         let app = App::new(Arc::new(RwLock::new(config)), core, tray_rx, hotkey_rx);
@@ -2201,7 +2178,6 @@ mod tests {
         app.finish_actions();
         sink.report(ActionFailure { kind: ActionKind::Capture, message: "終了の後".into() });
         assert!(sink.drain().is_empty(), "終了の要求の後も通知先が開いている");
-        let _ = std::fs::remove_dir_all(dir);
     }
 
     /// 保存先のフォルダの権限の警告: 非表示で起動していれば、ビューアを出してから出す。出せなかった（ほかの表示中）
@@ -2257,7 +2233,6 @@ mod tests {
         sink.post(Notice::FolderReport(report));
         app.on_wake(HWND::default());
         assert_eq!(log.borrow().len(), 3, "終了の要求の後に出した");
-        let _ = std::fs::remove_dir_all(dir);
     }
 
     /// 警告のダイアログを作れなかったときは、本文をメッセージボックスで知らせる（警告を見ないまま捨てない）。
@@ -2265,7 +2240,7 @@ mod tests {
     fn folder_report_falls_back_to_message_box_when_dialog_fails() {
         use crate::folder_security::Unverified;
         let config = memory_only_config();
-        let (dir, core) = temp_service(config.clone());
+        let (_dir, core) = temp_service(config.clone());
         let (_tray, tray_rx) = mpsc::channel();
         let (_hotkey, hotkey_rx) = mpsc::channel();
         let app = Rc::new(App::new(Arc::new(RwLock::new(config)), core, tray_rx, hotkey_rx));
@@ -2288,7 +2263,6 @@ mod tests {
         let log = log.borrow();
         assert_eq!(log.len(), 1, "{log:?}");
         assert!(log[0].starts_with("保存先のフォルダの権限を見直してください") && log[0].contains(r"C:\Tools\CLCLR"), "{log:?}");
-        let _ = std::fs::remove_dir_all(dir);
     }
 
     /// 警告のダイアログを作れなかったとき、作ろうとしている間にビューアを隠していれば、メッセージボックスを出さずに
@@ -2297,7 +2271,7 @@ mod tests {
     fn folder_report_fallback_respects_hide_and_exit_during_dialog() {
         use crate::folder_security::Unverified;
         let config = memory_only_config();
-        let (dir, core) = temp_service(config.clone());
+        let (_dir, core) = temp_service(config.clone());
         let (_tray, tray_rx) = mpsc::channel();
         let (_hotkey, hotkey_rx) = mpsc::channel();
         let app = Rc::new(App::new(Arc::new(RwLock::new(config)), core, tray_rx, hotkey_rx));
@@ -2336,7 +2310,6 @@ mod tests {
         sink.post(report());
         app.on_wake(HWND::default());
         assert_eq!(log.borrow().len(), 4, "終了の要求の後にメッセージボックスを出した: {:?}", log.borrow());
-        let _ = std::fs::remove_dir_all(dir);
     }
 
     /// 「今後は確かめない」を設定ファイルに書けなければ、共有の設定を変えずに知らせる。
@@ -2374,7 +2347,6 @@ mod tests {
         assert_eq!(log.len(), 2, "{log:?}");
         assert!(log[1].starts_with("F:設定の一部を反映できませんでした: 「今後は確かめない」を設定ファイルに保存できませんでした"), "{log:?}");
         assert!(app.config.read().unwrap().general.check_folder_permissions, "書けないのに共有の設定を変えた");
-        let _ = std::fs::remove_dir_all(dir);
     }
 
     /// ビューアを隠している間は通知を出さずに残し、表示したときに出す。結果の表示中に隠すと、その結果は閉じ、
@@ -2383,7 +2355,7 @@ mod tests {
     fn notices_are_held_while_viewer_is_hidden() {
         use crate::datacheck::FileEntry;
         let config = memory_only_config();
-        let (dir, core) = temp_service(config.clone());
+        let (_dir, core) = temp_service(config.clone());
         let (_tray, tray_rx) = mpsc::channel();
         let (_hotkey, hotkey_rx) = mpsc::channel();
         let app = Rc::new(App::new(Arc::new(RwLock::new(config)), core, tray_rx, hotkey_rx));
@@ -2425,7 +2397,6 @@ mod tests {
         app.on_shown(HWND::default());
         app.on_wake(HWND::default());
         assert_eq!(log.borrow().as_slice(), ["C:1", "C:2", "F:データをチェックできませんでした: a"]);
-        let _ = std::fs::remove_dir_all(dir);
     }
 
     /// 表示中に届いた失敗は、外からの起床を待たずに、閉じた後に続けて出る。
@@ -2612,7 +2583,7 @@ mod tests {
 
     /// 設定の反映の試験台: 設定ファイルを一時フォルダに置き、操作スレッドの代わりの受け口につないだ App
     /// （parts なし）。
-    fn settings_app(config: Config) -> (std::path::PathBuf, Rc<App>, mpsc::Receiver<Action>, FailureSink) {
+    fn settings_app(config: Config) -> (crate::test_dir::TempDir, Rc<App>, mpsc::Receiver<Action>, FailureSink) {
         let (dir, core) = temp_service(config.clone());
         let (_tray_tx, tray_rx) = mpsc::channel();
         let (_hotkey_tx, hotkey_rx) = mpsc::channel();
@@ -2656,7 +2627,6 @@ mod tests {
         assert!(!path.exists(), "断ったのに保存した");
         assert_eq!(app.config.read().unwrap().history.max, base.history.max);
         assert!(rx.try_iter().next().is_none(), "断ったのに依頼した");
-        let _ = std::fs::remove_dir_all(dir);
     }
 
     /// 反映できたら、合わせた設定を保存して共有の設定にし（開いている間のトレイの監視の切り替えは残る）、
@@ -2678,7 +2648,6 @@ mod tests {
         assert_eq!(toml::to_string(&*app.config.read().unwrap()).unwrap(), toml::to_string(&saved).unwrap());
         assert_eq!(rx.try_iter().collect::<Vec<_>>(), [Action::Trim]);
         assert!(!app.applying.get(), "反映の後に印を下ろしていない");
-        let _ = std::fs::remove_dir_all(dir);
     }
 
     /// フィルタは、OK の後に共有の設定を写す処理（取り込みのスレッドは変更のたびに写す）から効く: 反映すると
@@ -2687,7 +2656,7 @@ mod tests {
     fn apply_settings_puts_filters_into_shared_config() {
         let mut base = memory_only_config();
         base.format_filter_default = crate::config::FilterAction::Add;
-        let (dir, app, rx, _sink) = settings_app(base.clone());
+        let (_dir, app, rx, _sink) = settings_app(base.clone());
         assert_eq!(app.config.read().unwrap().should_capture("独自の形式"), crate::config::FilterAction::Add);
         let mut draft = base.clone();
         draft.format_filters.push(crate::config::FormatFilter {
@@ -2704,7 +2673,6 @@ mod tests {
         assert_eq!(shared.size_limit("独自の形式"), 4096);
         assert!(shared.is_window_ignored("秘密のメモ", "Notepad"));
         assert!(rx.try_iter().next().is_none(), "フィルタだけの変更で依頼した");
-        let _ = std::fs::remove_dir_all(dir);
     }
 
     /// 切り詰めを依頼できないとき（操作スレッドが無い）は、反映できなかったものとして返し、知らせる。設定の
@@ -2713,7 +2681,7 @@ mod tests {
     fn settings_failures_are_notified_even_when_action_errors_are_off() {
         let mut base = memory_only_config();
         base.general.notify_action_errors = false;
-        let (dir, app, _rx, sink) = settings_app(base.clone());
+        let (_dir, app, _rx, sink) = settings_app(base.clone());
         let actions = app.actions.borrow_mut().take(); // 操作スレッドが無い
         let mut draft = base.clone();
         assert!(!base.history.grouping.enabled, "前提: 階層表示は無効（最大件数が保持件数になる）");
@@ -2730,7 +2698,6 @@ mod tests {
         app.collect_failures();
         let pending: Vec<ActionKind> = app.notifier.borrow_mut().pending.drain(..).map(|n| match n { Notice::Failure(f) => f.kind, other => panic!("{other:?}") }).collect();
         assert_eq!(pending, [ActionKind::ApplySettings], "設定の反映の失敗だけを知らせる");
-        let _ = std::fs::remove_dir_all(dir);
     }
 
     /// ホットキーの登録し直しでできなかったことを知らせる（操作の失敗を知らせない設定でも）。全部できた結果は知らせない。
@@ -2756,7 +2723,7 @@ mod tests {
         let mut base = memory_only_config();
         base.general.clipboard_watch = false;
         base.general.show_trayicon = false;
-        let (dir, app, _rx, _sink) = settings_app(base.clone());
+        let (_dir, app, _rx, _sink) = settings_app(base.clone());
         let handler: Rc<dyn ViewerHandler> = app.clone();
         let window = viewer::ViewerWindow::create("CLCLR apply test", (400, 300), None, handler).unwrap();
         let hwnd = window.hwnd();
@@ -2776,7 +2743,6 @@ mod tests {
 
         drop(app.take_parts());
         drop(window);
-        let _ = std::fs::remove_dir_all(dir);
     }
 
     /// 投稿されたメッセージを配送しながら WM_QUIT を探す（WM_QUIT はほかの投稿が残っている間は返らない）。
@@ -2810,7 +2776,7 @@ mod tests {
             base.general.clipboard_watch = false;
             // トレイを作る段を試すときは、無い状態から作らせる。ほかは有る状態から消させる
             base.general.show_trayicon = stage != "before_tray_create";
-            let (dir, app, _rx, _sink) = settings_app(base.clone());
+            let (_dir, app, _rx, _sink) = settings_app(base.clone());
             let handler: Rc<dyn ViewerHandler> = app.clone();
             let window = viewer::ViewerWindow::create("CLCLR apply exit test", (400, 300), None, handler).unwrap();
             let hwnd = window.hwnd();
@@ -2857,7 +2823,6 @@ mod tests {
 
             drop(app.take_parts());
             drop(window);
-            let _ = std::fs::remove_dir_all(dir);
         }
     }
 
@@ -2897,7 +2862,7 @@ mod tests {
     fn settings_window_follows_viewer_and_is_destroyed_after_exit() {
         use windows::Win32::UI::WindowsAndMessaging::{IsWindow, IsWindowVisible};
         let _gui = crate::tray::lock_gui_resource_tests();
-        let (dir, app, _rx, _sink) = settings_app(memory_only_config());
+        let (_dir, app, _rx, _sink) = settings_app(memory_only_config());
         App::bind_self(&app);
         let handler: Rc<dyn ViewerHandler> = app.clone();
         let window = viewer::ViewerWindow::create("CLCLR settings test", (400, 300), None, handler).unwrap();
@@ -2922,7 +2887,6 @@ mod tests {
         assert!(settings_hwnd(&app).is_none() && !unsafe { IsWindow(Some(dialog)) }.as_bool());
         pump_for(50);
         drop(window);
-        let _ = std::fs::remove_dir_all(dir);
     }
 
     /// 設定画面の OK（トレイを消す設定）で反映している途中、トレイの破棄の待ちに当たる位置で再入が起きても、ウィンドウは
@@ -2941,7 +2905,7 @@ mod tests {
             let mut base = memory_only_config();
             base.general.clipboard_watch = false;
             base.general.show_trayicon = true;
-            let (dir, app, _rx, _sink) = settings_app(base.clone());
+            let (_dir, app, _rx, _sink) = settings_app(base.clone());
             App::bind_self(&app);
             let handler: Rc<dyn ViewerHandler> = app.clone();
             let window = viewer::ViewerWindow::create("CLCLR settings reentry test", (400, 300), None, handler).unwrap();
@@ -2995,7 +2959,6 @@ mod tests {
             }
             drop(app.take_parts());
             drop(window);
-            let _ = std::fs::remove_dir_all(dir);
         }
     }
 }
