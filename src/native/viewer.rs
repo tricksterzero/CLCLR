@@ -4057,6 +4057,238 @@ unsafe fn ctx_ref<'a>(hwnd: HWND) -> Option<&'a WindowCtx> {
     unsafe { (GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *const WindowCtx).as_ref() }
 }
 
+/// 子コントロール（一覧・ツリー）からの `WM_NOTIFY`。`lparam` は `WM_NOTIFY` の lParam（`NMHDR` と、通知の種類に
+/// 応じたその先の構造体を指す）。処理した通知は返す値を、既定の処理（`DefWindowProcW`）へ渡すもの（コンテキストが
+/// 無い・扱わない通知）は `None` を返す。
+unsafe fn on_notify(hwnd: HWND, lparam: LPARAM) -> Option<LRESULT> {
+    unsafe {
+        let hdr = &*(lparam.0 as *const NMHDR);
+        let ctx = ctx_ref(hwnd)?;
+        match (hdr.idFrom as i32, hdr.code) {
+            (ID_LIST, LVN_ITEMCHANGED) => {
+                let nm = &*(lparam.0 as *const NMLISTVIEW);
+                let selection_changed = (nm.uChanged.0 & LVIF_STATE.0) != 0
+                    && ((nm.uNewState ^ nm.uOldState) & LVIS_SELECTED.0) != 0;
+                if selection_changed {
+                    report_selection(hwnd, ctx);
+                }
+                Some(LRESULT(0))
+            }
+            // 仮想一覧で Shift を押したまま範囲を選ぶと、LVN_ITEMCHANGED は項目ごとには
+            // 届かず、この通知が1回だけ届く（Microsoft Learn の LVN_ITEMCHANGED の説明）
+            (ID_LIST, LVN_ODSTATECHANGED) => {
+                let nm = &*(lparam.0 as *const NMLVODSTATECHANGE);
+                if ((nm.uNewState.0 ^ nm.uOldState.0) & LVIS_SELECTED.0) != 0 {
+                    report_selection(hwnd, ctx);
+                }
+                Some(LRESULT(0))
+            }
+            // ダブルクリックで送る（フォルダの行は開く）。行の上のときだけで、対象は Enter と同じく
+            // 選んでいる先頭の行（複数選択は先頭だけ）
+            (ID_LIST, NM_DBLCLK) => {
+                let nm = &*(lparam.0 as *const NMITEMACTIVATE);
+                let on_row = usize::try_from(nm.iItem).is_ok_and(|i| i < ctx.view.borrow().rows.len());
+                if let Some(target) = selected_row(hwnd, ctx).filter(|_| on_row) {
+                    activate_row(hwnd, ctx, target);
+                }
+                Some(LRESULT(0))
+            }
+            // 一覧が Enter を自分で受け取った場合（ふつうは IsDialogMessageW が IDOK にする）
+            (ID_LIST, NM_RETURN) => {
+                if let Some(target) = selected_row(hwnd, ctx) {
+                    activate_row(hwnd, ctx, target);
+                }
+                Some(LRESULT(0))
+            }
+            // 左ボタンでの行のドラッグ（ピン留めの行の移動、履歴の行のピン留め）。マウスはウィンドウが捕まえる
+            (ID_LIST, LVN_BEGINDRAG) => {
+                let nm = &*(lparam.0 as *const NMLISTVIEW);
+                begin_row_drag(hwnd, ctx, nm.iItem);
+                Some(LRESULT(0))
+            }
+            // 左ボタンでのツリーの項目のドラッグ（ピン留めのフォルダの移動）。マウスはウィンドウが捕まえる
+            (ID_TREE, TVN_BEGINDRAGW) => {
+                let nm = &*(lparam.0 as *const NMTREEVIEWW);
+                begin_tree_drag(hwnd, ctx, nm.itemNew.hItem);
+                Some(LRESULT(0))
+            }
+            (ID_LIST, LVN_KEYDOWN) => {
+                let nm = &*(lparam.0 as *const NMLVKEYDOWN);
+                if nm.wVKey == VK_DELETE.0 {
+                    if let Some(target) = selected_row(hwnd, ctx) {
+                        delete_row(hwnd, ctx, target);
+                    }
+                } else if nm.wVKey == VK_F2.0 {
+                    // ピン留めの行の名前の変更（履歴の行では何もしない）
+                    if let Some(target) = selected_row(hwnd, ctx) {
+                        rename_pinned_row(hwnd, ctx, target);
+                    }
+                }
+                Some(LRESULT(0))
+            }
+            (ID_TREE, TVN_SELCHANGEDW) => {
+                if !ctx.tree_rebuilding.get() {
+                    let nm = &*(lparam.0 as *const NMTREEVIEWW);
+                    // 借用は表示対象を読むだけの間にとどめ、ハンドラ呼び出しの前に手放す
+                    // （仮の項目の TEMP_TOKEN は表に無いので None）
+                    let source = ctx.view.borrow().tree_tokens.get(nm.itemNew.lParam.0 as usize).copied();
+                    if ctx.edit.get() != EditState::None {
+                        // 名前の編集の間は伝えない（TVM_EDITLABEL が対象を暗黙に選ぶことがある）。ユーザーが
+                        // マウス・キーボードで選んだものだけ覚え、後始末で採る
+                        let by_user = nm.action == TVC_BYMOUSE || nm.action == TVC_BYKEYBOARD;
+                        if let Some(source) = source.filter(|_| by_user) {
+                            ctx.edit_user_choice.set(Some(source));
+                        }
+                    } else if let Some(source) = source {
+                        let handler = Rc::clone(&ctx.handler);
+                        handler.on_source_selected(hwnd, source);
+                    }
+                }
+                Some(LRESULT(0))
+            }
+            // 名前の編集を始めてよいのは、begin_edit が始めた（Starting）ときだけ。取り消しのフラグが立って
+            // いれば断る（このとき TVN_ENDLABELEDIT は来ない）。文字のクリックで始まる編集も断る
+            (ID_TREE, TVN_BEGINLABELEDITW) => {
+                let allowed = match ctx.edit.get() {
+                    EditState::Starting(target) => {
+                        edit_hook(hwnd, "before_begin");
+                        if ctx.edit_cancel.get() {
+                            false
+                        } else {
+                            ctx.edit.set(EditState::Editing(target));
+                            true
+                        }
+                    }
+                    _ => false,
+                };
+                Some(LRESULT(if allowed { 0 } else { 1 }))
+            }
+            // 文字（確定なら）を写し、後始末を投げて、FALSE を返す（ツリーの文字は変えない。保存が
+            // 済んだ後の起床で作り直されて新しい名前が出る）。ここでは項目の削除・作り直し・ハンドラの
+            // 呼び出しをしない
+            (ID_TREE, TVN_ENDLABELEDITW) => {
+                let nm = &*(lparam.0 as *const NMTVDISPINFOW);
+                let text = (!nm.item.pszText.is_null()).then(|| nm.item.pszText.to_string().unwrap_or_default());
+                finish_edit(hwnd, ctx, text);
+                Some(LRESULT(0))
+            }
+            // F2 で、選んでいるピン留めのフォルダの名前の変更を始める
+            (ID_TREE, TVN_KEYDOWN) => {
+                let nm = &*(lparam.0 as *const NMTVKEYDOWN);
+                // F2 で名前の編集を始める（行のドラッグ中は始めない。`row_drag_active`）
+                if nm.wVKey == VK_F2.0 && !row_drag_active(ctx) {
+                    if let Ok(tree) = GetDlgItem(Some(hwnd), ID_TREE) {
+                        if let Some(Source::Pinned(Some(id))) = selected_tree_source(ctx, tree) {
+                            begin_edit(hwnd, ctx, EditTarget::Rename { id });
+                        }
+                    }
+                }
+                Some(LRESULT(0))
+            }
+            _ => None,
+        }
+    }
+}
+
+/// `WM_COMMAND`（メニューバー・アクセラレータのコマンド、検索欄の入力、IsDialogMessageW が Enter・Esc から作る
+/// IDOK・IDCANCEL）。処理したものは返す値を、既定の処理（`DefWindowProcW`）へ渡すものは `None` を返す。
+unsafe fn on_command(hwnd: HWND, wparam: WPARAM, lparam: LPARAM) -> Option<LRESULT> {
+    unsafe {
+        let id = (wparam.0 & 0xFFFF) as i32;
+        let code = ((wparam.0 >> 16) & 0xFFFF) as u32;
+        // メニューバー（code 0）とアクセラレータ（code 1）。lParam は 0（コントロールからの
+        // 通知ではない）。メニューのモーダルループは抜けた後に届く
+        if lparam.0 == 0 && code <= 1 {
+            if let Some(ctx) = ctx_ref(hwnd) {
+                let tool = match id as u16 {
+                    CMD_FIND => {
+                        focus_search(hwnd);
+                        return Some(LRESULT(0));
+                    }
+                    CMD_MOVE_UP | CMD_MOVE_DOWN => {
+                        let direction = if id as u16 == CMD_MOVE_UP { Direction::Up } else { Direction::Down };
+                        reorder_selected_row(hwnd, ctx, direction);
+                        return Some(LRESULT(0));
+                    }
+                    CMD_ABOUT => {
+                        show_about(hwnd, ctx);
+                        return Some(LRESULT(0));
+                    }
+                    CMD_SETTINGS => {
+                        // メニュー・ダイアログの表示中は開かない（設定画面はモードレスで、ほかのモーダルの
+                        // 中から開くと、そのモーダルの間も操作できてしまうため）
+                        if !modal_is_open(hwnd) {
+                            let handler = Rc::clone(&ctx.handler);
+                            handler.on_open_settings(hwnd);
+                        }
+                        return Some(LRESULT(0));
+                    }
+                    CMD_CLEAR_HISTORY => confirm_clear_history(hwnd, ctx).then_some(ToolCommand::ClearHistory),
+                    CMD_CLEAR_CLIPBOARD => Some(ToolCommand::ClearClipboard),
+                    CMD_CHECK_DATA => Some(ToolCommand::CheckData),
+                    CMD_TOPMOST => Some(ToolCommand::ToggleTopmost),
+                    _ => None,
+                };
+                if let Some(tool) = tool {
+                    let handler = Rc::clone(&ctx.handler);
+                    handler.on_tool_command(hwnd, tool);
+                    return Some(LRESULT(0));
+                }
+                if id as u16 == CMD_CLEAR_HISTORY {
+                    return Some(LRESULT(0));
+                }
+            }
+        }
+        if id == ID_SEARCH && code == EN_CHANGE {
+            // 入力が止まるまで待つ（打鍵のたびにタイマーを張り直す）
+            SetTimer(Some(hwnd), SEARCH_TIMER_ID, SEARCH_DELAY_MS, None);
+            return Some(LRESULT(0));
+        }
+        // IsDialogMessageW が Enter・Esc から作るのは code 0・lParam 0 の IDOK・IDCANCEL。ツリーは
+        // 名前の編集欄の通知（id 1 の EN_CHANGE など、lParam が 0 でない）も親へ回してくるので、
+        // それと取り違えない（実機で確かめた）
+        let from_dialog_manager = code == 0 && lparam.0 == 0;
+        // 行のドラッグ中の Esc は、ドラッグの取り消し（検索欄は消さない）
+        if from_dialog_manager && id == IDCANCEL.0 {
+            if let Some(ctx) = ctx_ref(hwnd).filter(|ctx| ctx.row_drag.get().is_some()) {
+                cancel_row_drag(hwnd, ctx);
+                return Some(LRESULT(0));
+            }
+        }
+        // 名前の編集中の Enter・Esc は、編集の確定・取り消し（編集欄には届かない）
+        if from_dialog_manager && (id == IDOK.0 || id == IDCANCEL.0) {
+            if let Some(ctx) = ctx_ref(hwnd) {
+                if end_edit_by_key(hwnd, ctx, id == IDCANCEL.0) {
+                    return Some(LRESULT(0));
+                }
+            }
+        }
+        // Enter（IsDialogMessageW が IDOK にする。Microsoft Learn の Dialog Box Keyboard
+        // Interface）。一覧にフォーカスがあるときだけ、選んでいる行を送る（検索欄では
+        // 何もしない）
+        if id == IDOK.0 && from_dialog_manager {
+            if list_has_focus(hwnd) {
+                if let Some(ctx) = ctx_ref(hwnd) {
+                    if let Some(row) = selected_row(hwnd, ctx) {
+                        activate_row(hwnd, ctx, row);
+                    }
+                }
+            }
+            return Some(LRESULT(0));
+        }
+        // Esc（IsDialogMessageW が IDCANCEL にする）で検索を取り消す
+        if id == IDCANCEL.0 && from_dialog_manager {
+            if let Ok(search) = GetDlgItem(Some(hwnd), ID_SEARCH) {
+                if GetWindowTextLengthW(search) > 0 {
+                    let _ = SetWindowTextW(search, w!(""));
+                }
+            }
+            return Some(LRESULT(0));
+        }
+        None
+    }
+}
+
 unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     unsafe {
         // 終了の後片付け中（`begin_teardown`）は、アプリの処理を呼ばない。`WM_CLOSE` は既定の処理が
@@ -4242,135 +4474,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
                 }
                 DefWindowProcW(hwnd, msg, wparam, lparam)
             }
-            WM_NOTIFY => {
-                let hdr = &*(lparam.0 as *const NMHDR);
-                let Some(ctx) = ctx_ref(hwnd) else {
-                    return DefWindowProcW(hwnd, msg, wparam, lparam);
-                };
-                match (hdr.idFrom as i32, hdr.code) {
-                    (ID_LIST, LVN_ITEMCHANGED) => {
-                        let nm = &*(lparam.0 as *const NMLISTVIEW);
-                        let selection_changed = (nm.uChanged.0 & LVIF_STATE.0) != 0
-                            && ((nm.uNewState ^ nm.uOldState) & LVIS_SELECTED.0) != 0;
-                        if selection_changed {
-                            report_selection(hwnd, ctx);
-                        }
-                        LRESULT(0)
-                    }
-                    // 仮想一覧で Shift を押したまま範囲を選ぶと、LVN_ITEMCHANGED は項目ごとには
-                    // 届かず、この通知が1回だけ届く（Microsoft Learn の LVN_ITEMCHANGED の説明）
-                    (ID_LIST, LVN_ODSTATECHANGED) => {
-                        let nm = &*(lparam.0 as *const NMLVODSTATECHANGE);
-                        if ((nm.uNewState.0 ^ nm.uOldState.0) & LVIS_SELECTED.0) != 0 {
-                            report_selection(hwnd, ctx);
-                        }
-                        LRESULT(0)
-                    }
-                    // ダブルクリックで送る（フォルダの行は開く）。行の上のときだけで、対象は Enter と同じく
-                    // 選んでいる先頭の行（複数選択は先頭だけ）
-                    (ID_LIST, NM_DBLCLK) => {
-                        let nm = &*(lparam.0 as *const NMITEMACTIVATE);
-                        let on_row = usize::try_from(nm.iItem).is_ok_and(|i| i < ctx.view.borrow().rows.len());
-                        if let Some(target) = selected_row(hwnd, ctx).filter(|_| on_row) {
-                            activate_row(hwnd, ctx, target);
-                        }
-                        LRESULT(0)
-                    }
-                    // 一覧が Enter を自分で受け取った場合（ふつうは IsDialogMessageW が IDOK にする）
-                    (ID_LIST, NM_RETURN) => {
-                        if let Some(target) = selected_row(hwnd, ctx) {
-                            activate_row(hwnd, ctx, target);
-                        }
-                        LRESULT(0)
-                    }
-                    // 左ボタンでの行のドラッグ（ピン留めの行の移動、履歴の行のピン留め）。マウスはウィンドウが捕まえる
-                    (ID_LIST, LVN_BEGINDRAG) => {
-                        let nm = &*(lparam.0 as *const NMLISTVIEW);
-                        begin_row_drag(hwnd, ctx, nm.iItem);
-                        LRESULT(0)
-                    }
-                    // 左ボタンでのツリーの項目のドラッグ（ピン留めのフォルダの移動）。マウスはウィンドウが捕まえる
-                    (ID_TREE, TVN_BEGINDRAGW) => {
-                        let nm = &*(lparam.0 as *const NMTREEVIEWW);
-                        begin_tree_drag(hwnd, ctx, nm.itemNew.hItem);
-                        LRESULT(0)
-                    }
-                    (ID_LIST, LVN_KEYDOWN) => {
-                        let nm = &*(lparam.0 as *const NMLVKEYDOWN);
-                        if nm.wVKey == VK_DELETE.0 {
-                            if let Some(target) = selected_row(hwnd, ctx) {
-                                delete_row(hwnd, ctx, target);
-                            }
-                        } else if nm.wVKey == VK_F2.0 {
-                            // ピン留めの行の名前の変更（履歴の行では何もしない）
-                            if let Some(target) = selected_row(hwnd, ctx) {
-                                rename_pinned_row(hwnd, ctx, target);
-                            }
-                        }
-                        LRESULT(0)
-                    }
-                    (ID_TREE, TVN_SELCHANGEDW) => {
-                        if !ctx.tree_rebuilding.get() {
-                            let nm = &*(lparam.0 as *const NMTREEVIEWW);
-                            // 借用は表示対象を読むだけの間にとどめ、ハンドラ呼び出しの前に手放す
-                            // （仮の項目の TEMP_TOKEN は表に無いので None）
-                            let source = ctx.view.borrow().tree_tokens.get(nm.itemNew.lParam.0 as usize).copied();
-                            if ctx.edit.get() != EditState::None {
-                                // 名前の編集の間は伝えない（TVM_EDITLABEL が対象を暗黙に選ぶことがある）。ユーザーが
-                                // マウス・キーボードで選んだものだけ覚え、後始末で採る
-                                let by_user = nm.action == TVC_BYMOUSE || nm.action == TVC_BYKEYBOARD;
-                                if let Some(source) = source.filter(|_| by_user) {
-                                    ctx.edit_user_choice.set(Some(source));
-                                }
-                            } else if let Some(source) = source {
-                                let handler = Rc::clone(&ctx.handler);
-                                handler.on_source_selected(hwnd, source);
-                            }
-                        }
-                        LRESULT(0)
-                    }
-                    // 名前の編集を始めてよいのは、begin_edit が始めた（Starting）ときだけ。取り消しのフラグが立って
-                    // いれば断る（このとき TVN_ENDLABELEDIT は来ない）。文字のクリックで始まる編集も断る
-                    (ID_TREE, TVN_BEGINLABELEDITW) => {
-                        let allowed = match ctx.edit.get() {
-                            EditState::Starting(target) => {
-                                edit_hook(hwnd, "before_begin");
-                                if ctx.edit_cancel.get() {
-                                    false
-                                } else {
-                                    ctx.edit.set(EditState::Editing(target));
-                                    true
-                                }
-                            }
-                            _ => false,
-                        };
-                        LRESULT(if allowed { 0 } else { 1 })
-                    }
-                    // 文字（確定なら）を写し、後始末を投げて、FALSE を返す（ツリーの文字は変えない。保存が
-                    // 済んだ後の起床で作り直されて新しい名前が出る）。ここでは項目の削除・作り直し・ハンドラの
-                    // 呼び出しをしない
-                    (ID_TREE, TVN_ENDLABELEDITW) => {
-                        let nm = &*(lparam.0 as *const NMTVDISPINFOW);
-                        let text = (!nm.item.pszText.is_null()).then(|| nm.item.pszText.to_string().unwrap_or_default());
-                        finish_edit(hwnd, ctx, text);
-                        LRESULT(0)
-                    }
-                    // F2 で、選んでいるピン留めのフォルダの名前の変更を始める
-                    (ID_TREE, TVN_KEYDOWN) => {
-                        let nm = &*(lparam.0 as *const NMTVKEYDOWN);
-                        // F2 で名前の編集を始める（行のドラッグ中は始めない。`row_drag_active`）
-                        if nm.wVKey == VK_F2.0 && !row_drag_active(ctx) {
-                            if let Ok(tree) = GetDlgItem(Some(hwnd), ID_TREE) {
-                                if let Some(Source::Pinned(Some(id))) = selected_tree_source(ctx, tree) {
-                                    begin_edit(hwnd, ctx, EditTarget::Rename { id });
-                                }
-                            }
-                        }
-                        LRESULT(0)
-                    }
-                    _ => DefWindowProcW(hwnd, msg, wparam, lparam),
-                }
-            }
+            WM_NOTIFY => on_notify(hwnd, lparam).unwrap_or_else(|| DefWindowProcW(hwnd, msg, wparam, lparam)),
             // lParam が 0 のときだけが ShowWindow による表示・非表示（0 以外は所有者のウィンドウの
             // 最小化・復元などによるもの）。なお ShowWindow に SW_SHOWNORMAL を渡すとこの
             // メッセージは送られないため、show() は SW_SHOW・SW_RESTORE を使う
@@ -4460,100 +4564,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
                 }
                 LRESULT(0)
             }
-            WM_COMMAND => {
-                let id = (wparam.0 & 0xFFFF) as i32;
-                let code = ((wparam.0 >> 16) & 0xFFFF) as u32;
-                // メニューバー（code 0）とアクセラレータ（code 1）。lParam は 0（コントロールからの
-                // 通知ではない）。メニューのモーダルループは抜けた後に届く
-                if lparam.0 == 0 && code <= 1 {
-                    if let Some(ctx) = ctx_ref(hwnd) {
-                        let tool = match id as u16 {
-                            CMD_FIND => {
-                                focus_search(hwnd);
-                                return LRESULT(0);
-                            }
-                            CMD_MOVE_UP | CMD_MOVE_DOWN => {
-                                let direction = if id as u16 == CMD_MOVE_UP { Direction::Up } else { Direction::Down };
-                                reorder_selected_row(hwnd, ctx, direction);
-                                return LRESULT(0);
-                            }
-                            CMD_ABOUT => {
-                                show_about(hwnd, ctx);
-                                return LRESULT(0);
-                            }
-                            CMD_SETTINGS => {
-                                // メニュー・ダイアログの表示中は開かない（設定画面はモードレスで、ほかのモーダルの
-                                // 中から開くと、そのモーダルの間も操作できてしまうため）
-                                if !modal_is_open(hwnd) {
-                                    let handler = Rc::clone(&ctx.handler);
-                                    handler.on_open_settings(hwnd);
-                                }
-                                return LRESULT(0);
-                            }
-                            CMD_CLEAR_HISTORY => confirm_clear_history(hwnd, ctx).then_some(ToolCommand::ClearHistory),
-                            CMD_CLEAR_CLIPBOARD => Some(ToolCommand::ClearClipboard),
-                            CMD_CHECK_DATA => Some(ToolCommand::CheckData),
-                            CMD_TOPMOST => Some(ToolCommand::ToggleTopmost),
-                            _ => None,
-                        };
-                        if let Some(tool) = tool {
-                            let handler = Rc::clone(&ctx.handler);
-                            handler.on_tool_command(hwnd, tool);
-                            return LRESULT(0);
-                        }
-                        if id as u16 == CMD_CLEAR_HISTORY {
-                            return LRESULT(0);
-                        }
-                    }
-                }
-                if id == ID_SEARCH && code == EN_CHANGE {
-                    // 入力が止まるまで待つ（打鍵のたびにタイマーを張り直す）
-                    SetTimer(Some(hwnd), SEARCH_TIMER_ID, SEARCH_DELAY_MS, None);
-                    return LRESULT(0);
-                }
-                // IsDialogMessageW が Enter・Esc から作るのは code 0・lParam 0 の IDOK・IDCANCEL。ツリーは
-                // 名前の編集欄の通知（id 1 の EN_CHANGE など、lParam が 0 でない）も親へ回してくるので、
-                // それと取り違えない（実機で確かめた）
-                let from_dialog_manager = code == 0 && lparam.0 == 0;
-                // 行のドラッグ中の Esc は、ドラッグの取り消し（検索欄は消さない）
-                if from_dialog_manager && id == IDCANCEL.0 {
-                    if let Some(ctx) = ctx_ref(hwnd).filter(|ctx| ctx.row_drag.get().is_some()) {
-                        cancel_row_drag(hwnd, ctx);
-                        return LRESULT(0);
-                    }
-                }
-                // 名前の編集中の Enter・Esc は、編集の確定・取り消し（編集欄には届かない）
-                if from_dialog_manager && (id == IDOK.0 || id == IDCANCEL.0) {
-                    if let Some(ctx) = ctx_ref(hwnd) {
-                        if end_edit_by_key(hwnd, ctx, id == IDCANCEL.0) {
-                            return LRESULT(0);
-                        }
-                    }
-                }
-                // Enter（IsDialogMessageW が IDOK にする。Microsoft Learn の Dialog Box Keyboard
-                // Interface）。一覧にフォーカスがあるときだけ、選んでいる行を送る（検索欄では
-                // 何もしない）
-                if id == IDOK.0 && from_dialog_manager {
-                    if list_has_focus(hwnd) {
-                        if let Some(ctx) = ctx_ref(hwnd) {
-                            if let Some(row) = selected_row(hwnd, ctx) {
-                                activate_row(hwnd, ctx, row);
-                            }
-                        }
-                    }
-                    return LRESULT(0);
-                }
-                // Esc（IsDialogMessageW が IDCANCEL にする）で検索を取り消す
-                if id == IDCANCEL.0 && from_dialog_manager {
-                    if let Ok(search) = GetDlgItem(Some(hwnd), ID_SEARCH) {
-                        if GetWindowTextLengthW(search) > 0 {
-                            let _ = SetWindowTextW(search, w!(""));
-                        }
-                    }
-                    return LRESULT(0);
-                }
-                DefWindowProcW(hwnd, msg, wparam, lparam)
-            }
+            WM_COMMAND => on_command(hwnd, wparam, lparam).unwrap_or_else(|| DefWindowProcW(hwnd, msg, wparam, lparam)),
             WM_TIMER if wparam.0 == SEARCH_TIMER_ID => {
                 let _ = KillTimer(Some(hwnd), SEARCH_TIMER_ID);
                 if let (Some(ctx), Ok(search)) = (ctx_ref(hwnd), GetDlgItem(Some(hwnd), ID_SEARCH)) {
