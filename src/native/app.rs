@@ -66,6 +66,47 @@ pub struct Parts {
     pub hotkeys: Option<Hotkeys>,
 }
 
+impl Parts {
+    /// 監視を `enabled` に切り替え、トレイがあればアイコンを監視の実際の状態に合わせる（切り替えに失敗したときも
+    /// 合わせる）。失敗したら、その説明を返す。
+    fn switch_watch(&self, enabled: bool) -> Result<(), String> {
+        let result = self
+            .watcher
+            .set_watch(enabled)
+            .map_err(|e| format!("クリップボードの監視を{}できません: {e}", if enabled { "開始" } else { "停止" }));
+        if let Some(tray) = &self.tray {
+            tray.set_watch_icon(self.watcher.listening());
+        }
+        result
+    }
+
+    /// 設定の反映（`App::apply_settings`）のうち、監視とホットキーの分。監視は実際の状態が `watch` と違うときだけ
+    /// 切り替え、ホットキーは `reregister_hotkeys` のときだけ登録し直しを依頼する（投稿するだけで待たない）。
+    /// できなかったことの説明を、監視・ホットキーの順に返す。
+    fn apply_watch_and_hotkeys(&self, watch: bool, reregister_hotkeys: bool) -> Vec<String> {
+        let mut failures = Vec::new();
+        if self.watcher.listening() != watch {
+            if let Err(message) = self.switch_watch(watch) {
+                failures.push(message);
+            }
+        }
+        if reregister_hotkeys {
+            match &self.hotkeys {
+                Some(hotkeys) => {
+                    if let Err(e) = hotkeys.reregister() {
+                        failures.push(format!("ホットキーの設定を反映できません: {e}"));
+                    }
+                }
+                None => failures.push(
+                    "ホットキーの設定を反映できません（ホットキーの機能を起動できていません。次の起動でもう一度試します）"
+                        .to_string(),
+                ),
+            }
+        }
+        failures
+    }
+}
+
 pub struct App {
     config: Arc<RwLock<Config>>,
     /// 設定ファイルの置き場所（テストでは一時フォルダへ差し替える）
@@ -424,12 +465,17 @@ impl App {
             }
             return;
         }
-        let failure = ActionFailure { kind: ActionKind::ApplySettings, message: messages.join("\n") };
-        self.notifier.borrow_mut().pending.push_back(Notice::Failure(failure));
+        self.queue_settings_failure(messages.join("\n"));
         // 反映は設定画面の OK の中で呼ばれる。メッセージボックスはそこでは出さず、次の起床で出す
         unsafe {
             let _ = PostMessageW(Some(hwnd), viewer::WM_APP_WAKE, WPARAM(0), LPARAM(0));
         }
+    }
+
+    /// 設定の反映・保存の失敗を、通知の列の最後に積む（出すのは `show_pending_failures`）。
+    fn queue_settings_failure(&self, message: String) {
+        let failure = ActionFailure { kind: ActionKind::ApplySettings, message };
+        self.notifier.borrow_mut().pending.push_back(Notice::Failure(failure));
     }
 
     /// 積まれた通知を届いた順に出す（続いた失敗は1つのメッセージボックスにまとめ、データのチェックの結果は
@@ -541,10 +587,7 @@ impl App {
             Ok(()) => self.config.write().unwrap().general.check_folder_permissions = false,
             Err(e) => {
                 let message = format!("「今後は確かめない」を設定ファイルに保存できませんでした（次の起動でまた確かめます）: {e}");
-                self.notifier
-                    .borrow_mut()
-                    .pending
-                    .push_back(Notice::Failure(ActionFailure { kind: ActionKind::ApplySettings, message }));
+                self.queue_settings_failure(message);
             }
         }
     }
@@ -607,14 +650,12 @@ impl App {
     /// 反映する。できなければ設定は変えず、アイコンは実際の状態のまま（ログへ書く）。
     fn toggle_watch(&self, parts: &Parts) {
         let enabled = !parts.watcher.listening();
-        if let Err(e) = parts.watcher.set_watch(enabled) {
-            eprintln!("クリップボードの監視を{}できません: {e}", if enabled { "開始" } else { "停止" });
-        } else {
-            self.config.write().unwrap().general.clipboard_watch = enabled;
-            self.save_config();
-        }
-        if let Some(tray) = &parts.tray {
-            tray.set_watch_icon(parts.watcher.listening());
+        match parts.switch_watch(enabled) {
+            Ok(()) => {
+                self.config.write().unwrap().general.clipboard_watch = enabled;
+                self.save_config();
+            }
+            Err(message) => eprintln!("{message}"),
         }
     }
 
@@ -695,38 +736,14 @@ impl App {
         *self.config.write().unwrap() = merged.clone();
 
         let effects = settings::effects(&current, &merged);
-        let mut failures = Vec::new();
         // 終了の要求・セッションの終了が来ていれば、残りを反映せずに止める
         let stopped = || self.exiting.get() || self.session_ended.get();
-        {
+        let mut failures = {
             // この借用の中では、別のスレッドのウィンドウへ同期で送る呼び出しをしない（監視の登録は Win32 の API、アイコンと
             // ホットキーは投稿）。トレイを作る・一覧を作り直す・トレイを消す前に手放す
             let parts = self.parts.borrow();
-            if let Some(parts) = parts.as_ref() {
-                let watch = merged.general.clipboard_watch;
-                if parts.watcher.listening() != watch {
-                    if let Err(e) = parts.watcher.set_watch(watch) {
-                        failures.push(format!("クリップボードの監視を{}できません: {e}", if watch { "開始" } else { "停止" }));
-                    }
-                    if let Some(tray) = &parts.tray {
-                        tray.set_watch_icon(parts.watcher.listening());
-                    }
-                }
-                if effects.hotkeys {
-                    match &parts.hotkeys {
-                        Some(hotkeys) => {
-                            if let Err(e) = hotkeys.reregister() {
-                                failures.push(format!("ホットキーの設定を反映できません: {e}"));
-                            }
-                        }
-                        None => failures.push(
-                            "ホットキーの設定を反映できません（ホットキーの機能を起動できていません。次の起動でもう一度試します）"
-                                .to_string(),
-                        ),
-                    }
-                }
-            }
-        }
+            parts.as_ref().map(|p| p.apply_watch_and_hotkeys(merged.general.clipboard_watch, effects.hotkeys)).unwrap_or_default()
+        };
         if effects.trim && !self.try_request(Action::Trim) {
             failures.push("保持件数の切り詰めを依頼できません（次の起動で切り詰めます）".to_string());
         }
@@ -1063,10 +1080,7 @@ impl ViewerHandler for App {
                         } else {
                             // 設定は OK のときに保存済み（`apply_settings`）。有効のまま残っている理由を添える
                             let message = format!("{}\n{REREGISTER_RETRY_NOTE}", problems.join("\n"));
-                            self.notifier
-                                .borrow_mut()
-                                .pending
-                                .push_back(Notice::Failure(ActionFailure { kind: ActionKind::ApplySettings, message }));
+                            self.queue_settings_failure(message);
                         }
                     }
                 }
