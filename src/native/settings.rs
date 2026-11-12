@@ -40,6 +40,7 @@ use crate::config::{
 };
 use crate::busy::BusyGuard;
 use crate::native::app::ApplyError;
+use crate::native::model::readable_bytes;
 
 include!(concat!(env!("OUT_DIR"), "/resource_ids.rs"));
 
@@ -299,21 +300,6 @@ fn readable_size(text: &str) -> String {
         Some(0) => "（無制限）".to_string(),
         Some(n) => format!("= {}", readable_bytes(n)),
     }
-}
-
-/// バイト数の読みやすい表し方（1024 未満は「n バイト」、ほかは 1024 単位で小数1桁の KB・MB・GB・TB）。
-pub(crate) fn readable_bytes(n: u64) -> String {
-    const UNITS: [&str; 4] = ["KB", "MB", "GB", "TB"];
-    if n < 1024 {
-        return format!("{n} バイト");
-    }
-    let mut v = n as f64 / 1024.0;
-    let mut unit = 0;
-    while v >= 1024.0 && unit < UNITS.len() - 1 {
-        v /= 1024.0;
-        unit += 1;
-    }
-    format!("{v:.1} {}", UNITS[unit])
 }
 
 /// 行を編集する一覧（形式フィルタ・ウィンドウフィルタのページ）。

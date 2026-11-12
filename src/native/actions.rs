@@ -365,7 +365,7 @@ impl CaptureReporter {
 
 /// 合計の上限を超えたコピーの通知の本文（見出しの後ろ）。
 fn too_large_message(TooLarge { total, limit }: TooLarge) -> String {
-    use crate::native::settings::readable_bytes;
+    use crate::native::model::readable_bytes;
     format!(
         "コピーした内容の大きさの合計（{}、{total} バイト）が上限（{}）を超えたため、取り込みませんでした。\n\
          上限は、設定画面の「形式フィルタ」の「コピーの合計の上限」で変えられます。",

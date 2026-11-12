@@ -120,8 +120,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
 use uuid::Uuid;
 
 use crate::native::model::{
-    delete_folder_message, EntryKind, Row, RowCommand, RowMenu, RowTarget, Source, ToolCommand, TreeCommand, TreeMenu,
-    TreeNode, HISTORY_LABEL,
+    delete_folder_message, readable_bytes, EntryKind, Row, RowCommand, RowMenu, RowTarget, Source, ToolCommand,
+    TreeCommand, TreeMenu, TreeNode, HISTORY_LABEL,
 };
 use windows::Win32::UI::WindowsAndMessaging::{WM_RBUTTONDBLCLK, WM_RBUTTONDOWN, WM_RBUTTONUP};
 use windows::Win32::UI::Controls::{
@@ -4919,7 +4919,7 @@ mod tests {
             assert!(content.contains(part), "{part} が無い: {content}");
         }
         assert!(details.contains("blobs\\a: 使用中"));
-        assert_eq!(format_size(1023), "1023 バイト");
+        assert_eq!(readable_bytes(1023), "1023 バイト");
 
         // 名前は出す分（先頭 20 件）だけ作り、合計は上限で止める
         let made = Cell::new(0usize);
@@ -4931,7 +4931,7 @@ mod tests {
         assert!(text.contains("ほか 99980 件"), "{text}");
         assert_eq!(total_size([u64::MAX, 1].into_iter()), u64::MAX);
         let huge = DataReport { orphans: vec![FileEntry { name: "a".into(), size: u64::MAX }, FileEntry { name: "b".into(), size: 1 }], ..DataReport::default() };
-        assert!(data_report_text(&huge).0.contains("MB"));
+        assert!(data_report_text(&huge).0.contains("16777216.0 TB"));
     }
 
     /// 保存先のフォルダの権限の警告: 保存先・親のフォルダ・確かめられないものを本文で分けて書き、詳細には項目ごとの

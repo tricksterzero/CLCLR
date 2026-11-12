@@ -340,16 +340,6 @@ pub(crate) fn folder_report_text(report: &FolderReport) -> (String, String) {
 /// 結果の「詳細」に並べる名前の数（種類ごと）。
 pub(super) const REPORT_LIST_MAX: usize = 20;
 
-/// 大きさの表示（1024 未満はバイト、以上は KB・MB）。
-pub(super) fn format_size(bytes: u64) -> String {
-    const KB: f64 = 1024.0;
-    match bytes {
-        0..1024 => format!("{bytes} バイト"),
-        1024..1_048_576 => format!("{:.1} KB", bytes as f64 / KB),
-        _ => format!("{:.1} MB", bytes as f64 / (KB * KB)),
-    }
-}
-
 /// 名前の一覧（先頭 `REPORT_LIST_MAX` 件と、残りの数）。名前は出す分だけ作る（`names` は遅延の写像で渡す。
 /// 件数が多くてもメインスレッドで全件の文字列を作らない）。
 pub(super) fn list_names(title: &str, names: impl ExactSizeIterator<Item = String>) -> String {
@@ -386,7 +376,7 @@ pub(super) fn data_report_text(report: &DataReport) -> (String, String) {
         );
         return (content, details.join("\n"));
     }
-    let size = |sizes: &mut dyn Iterator<Item = u64>| format_size(total_size(sizes));
+    let size = |sizes: &mut dyn Iterator<Item = u64>| readable_bytes(total_size(sizes));
     let history = report.missing.iter().filter(|m| !m.pinned).count();
     let content = format!(
         "次のものが見つかりました。削除しますか？\n\n\
@@ -426,7 +416,7 @@ pub(super) fn clean_result_text(result: &CleanResult) -> (String, String) {
     let mut content = format!(
         "削除しました。\n\nファイル: {} 件（{}）\n一覧から消した項目: {} 件",
         result.files_removed,
-        format_size(result.bytes_removed),
+        readable_bytes(result.bytes_removed),
         result.items_removed
     );
     if result.interrupted {

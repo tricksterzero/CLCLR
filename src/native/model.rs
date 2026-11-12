@@ -541,6 +541,21 @@ pub fn image_too_large_note(width: u32, height: u32) -> String {
     format!("（画像が大きいため、プレビューを省略しました。{width} × {height} ピクセルの画像です）")
 }
 
+/// バイト数の読みやすい表し方（1024 未満は「n バイト」、ほかは 1024 単位で小数1桁の KB・MB・GB・TB）。
+pub fn readable_bytes(n: u64) -> String {
+    const UNITS: [&str; 4] = ["KB", "MB", "GB", "TB"];
+    if n < 1024 {
+        return format!("{n} バイト");
+    }
+    let mut v = n as f64 / 1024.0;
+    let mut unit = 0;
+    while v >= 1024.0 && unit < UNITS.len() - 1 {
+        v /= 1024.0;
+        unit += 1;
+    }
+    format!("{v:.1} {}", UNITS[unit])
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -837,5 +852,21 @@ mod tests {
         let rows = vec![new, a.clone(), b];
         assert_eq!(index_of(&rows, a.id), Some(1));
         assert_eq!(index_of(&rows, Uuid::new_v4()), None);
+    }
+
+    /// 大きさの表し方: 単位は 1024 ごとに上がり、TB より上には上がらない（境界: 0・1023・1024・各単位の手前と境目・
+    /// u64::MAX）。
+    #[test]
+    fn readable_bytes_steps_units_at_1024() {
+        assert_eq!(readable_bytes(0), "0 バイト");
+        assert_eq!(readable_bytes(1023), "1023 バイト");
+        assert_eq!(readable_bytes(1024), "1.0 KB");
+        assert_eq!(readable_bytes(1_048_575), "1024.0 KB");
+        assert_eq!(readable_bytes(1_048_576), "1.0 MB");
+        assert_eq!(readable_bytes(3 * 1_048_576), "3.0 MB");
+        assert_eq!(readable_bytes((1 << 30) - 1), "1024.0 MB");
+        assert_eq!(readable_bytes(1 << 30), "1.0 GB");
+        assert_eq!(readable_bytes(1 << 40), "1.0 TB");
+        assert_eq!(readable_bytes(u64::MAX), "16777216.0 TB");
     }
 }
