@@ -685,14 +685,18 @@ impl<E: Effects> Worker<E> {
             Action::Transform { id, pinned, transform } => self.transform(id, pinned, transform),
             Action::OpenImage { id, pinned } => self.export_image(id, pinned, ShellAction::Open),
             Action::OpenImageLocation { id, pinned } => self.export_image(id, pinned, ShellAction::Reveal),
-            Action::Pin { id, to } => self.pin(id, to),
-            Action::MovePinned { id, to, before } => self.move_pinned(id, to, before),
-            Action::ReorderPinned { id, direction } => self.reorder_pinned(id, direction),
-            Action::CreateFolder { parent, title } => self.create_folder(parent, &title),
-            Action::RenameFolder { id, title } => self.rename_folder(id, &title),
-            Action::RenamePinned { id, title } => self.rename_pinned(id, &title),
+            // ピン留めへの複製・ピン留めとフォルダの操作・履歴のクリア。保存が済んだらビューアを起こして
+            // 一覧・ツリーに反映させる。対象・入れる先が無い（削除と入れ違った）、フォルダを自分の中へ
+            // 入れようとした、同じ名前のフォルダがある、名前が空、保存できないなどの失敗は知らせる
+            // （したかったことができていない。知らせないのは削除の対象が無いときだけ）
+            Action::Pin { id, to } => self.wake_on_success(self.core.pin(id, to)),
+            Action::MovePinned { id, to, before } => self.wake_on_success(self.core.move_pinned(id, to, before)),
+            Action::ReorderPinned { id, direction } => self.wake_on_success(self.core.reorder_pinned(id, direction)),
+            Action::CreateFolder { parent, title } => self.wake_on_success(self.core.create_folder(parent, &title)),
+            Action::RenameFolder { id, title } => self.wake_on_success(self.core.rename_folder(id, &title)),
+            Action::RenamePinned { id, title } => self.wake_on_success(self.core.rename_pinned_item(id, &title)),
             Action::Delete { id, pinned } => self.delete(id, pinned),
-            Action::ClearHistory => self.clear_history(),
+            Action::ClearHistory => self.wake_on_success(self.core.clear_history()),
             Action::ClearClipboard => self.clear_clipboard(),
             Action::Trim => self.trim(),
             Action::CheckData => self.check_data(),
@@ -740,50 +744,10 @@ impl<E: Effects> Worker<E> {
         Ok(())
     }
 
-    /// 履歴の項目をピン留めに複製し、ビューアを起こして一覧に反映させる。対象・入れる先が無い
-    /// ときも知らせる（したかったことができていない。知らせないのは削除だけ）。
-    fn pin(&self, id: Uuid, to: Option<Uuid>) -> Result<(), Stop> {
-        self.core.pin(id, to)?;
-        self.sink.wake();
-        Ok(())
-    }
-
-    /// ピン留めの項目・フォルダを移し、ビューアを起こして一覧・ツリーに反映させる。対象・入れる先が無いとき、
-    /// フォルダを自分の中へ入れようとしたとき、入れる先に同じ名前のフォルダがあるときも知らせる。
-    fn move_pinned(&self, id: Uuid, to: Option<Uuid>, before: Option<Uuid>) -> Result<(), Stop> {
-        self.core.move_pinned(id, to, before)?;
-        self.sink.wake();
-        Ok(())
-    }
-
-    /// ピン留めの項目・フォルダを並べ替え、ビューアを起こして一覧・ツリーに反映させる。対象が無いとき
-    /// （削除と入れ違った）・保存できないときは知らせる。
-    fn reorder_pinned(&self, id: Uuid, direction: Direction) -> Result<(), Stop> {
-        self.core.reorder_pinned(id, direction)?;
-        self.sink.wake();
-        Ok(())
-    }
-
-    /// フォルダを作り、ビューアを起こしてツリーに反映させる（保存が済んでからツリーに出る）。
-    /// 親が無い・同じ名前がある・名前が空のときは知らせる。
-    fn create_folder(&self, parent: Option<Uuid>, title: &str) -> Result<(), Stop> {
-        self.core.create_folder(parent, title)?;
-        self.sink.wake();
-        Ok(())
-    }
-
-    /// フォルダの名前を変え、ビューアを起こしてツリーに反映させる（保存が済んでから新しい名前が出る）。
-    /// フォルダが無い・同じ名前がある・名前が空のときは知らせる。
-    fn rename_folder(&self, id: Uuid, title: &str) -> Result<(), Stop> {
-        self.core.rename_folder(id, title)?;
-        self.sink.wake();
-        Ok(())
-    }
-
-    /// ピン留めのアイテムの名前を変え、ビューアを起こして一覧に反映させる（保存が済んでから新しい名前が出る）。
-    /// アイテムが無い（削除と入れ違った）・保存できないときは知らせる。
-    fn rename_pinned(&self, id: Uuid, title: &str) -> Result<(), Stop> {
-        self.core.rename_pinned_item(id, title)?;
+    /// `result` が成功なら、ビューアを起こして一覧・ツリーに反映させる。失敗は `Stop` にして返す
+    /// （ビューアは起こさない。知らせるのは `handle`）。
+    fn wake_on_success(&self, result: Result<(), impl Into<Stop>>) -> Result<(), Stop> {
+        result.map_err(Into::into)?;
         self.sink.wake();
         Ok(())
     }
@@ -794,30 +758,19 @@ impl<E: Effects> Worker<E> {
         let result = if pinned { self.core.delete_pinned(id) } else { self.core.delete_history(id) };
         // 項目は消えたが履歴のファイルへ書けなかった（`IndexNotSaved`）ときも、保存の失敗（`ActionKind::SaveHistory`）
         // として知らせる。知らせる処理がビューアを起こし、起きたビューアが一覧を作り直す
-        match result {
-            Ok(()) | Err(OpError::NotFound) => {}
-            Err(e) => return Err(e.into()),
-        }
-        self.sink.wake();
-        Ok(())
-    }
-
-    /// 履歴を全部消し、ビューアを起こして一覧に反映させる。
-    fn clear_history(&self) -> Result<(), Stop> {
-        self.core.clear_history()?;
-        self.sink.wake();
-        Ok(())
+        self.wake_on_success(match result {
+            Err(OpError::NotFound) => Ok(()),
+            other => other,
+        })
     }
 
     /// 設定の保持件数へ切り詰め、ビューアを起こして一覧に反映させる。失敗は「設定の反映」の
     /// 失敗として知らせる（`Action::kind`）。
     fn trim(&self) -> Result<(), Stop> {
-        self.core.trim().map_err(|e| match Stop::from(e) {
+        self.wake_on_success(self.core.trim().map_err(|e| match Stop::from(e) {
             Stop::Failed(message) => Stop::Failed(format!("保持件数の切り詰め: {message}")),
             stop => stop,
-        })?;
-        self.sink.wake();
-        Ok(())
+        }))
     }
 
     /// データのチェック。結果をビューアへ知らせる（見つけたものを消すかは、ビューアが利用者に聞く）。
