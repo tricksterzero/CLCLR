@@ -30,11 +30,10 @@ use windows::Win32::Graphics::Gdi::{
 use windows::Win32::UI::Controls::{
     DRAWITEMSTRUCT, MEASUREITEMSTRUCT, ODS_CHECKED, ODS_DISABLED, ODS_GRAYED, ODS_NOACCEL, ODS_SELECTED, ODT_MENU,
 };
-use windows::Win32::UI::HiDpi::SystemParametersInfoForDpi;
 use windows::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CreateMenu, CreatePopupMenu, DestroyMenu, GetMenuItemCount, GetMenuItemInfoW, HMENU, MENUITEMINFOW,
     MENU_ITEM_FLAGS, MFS_DISABLED, MFS_HILITE, MFT_OWNERDRAW, MFT_SEPARATOR, MF_OWNERDRAW, MF_POPUP, MF_SEPARATOR,
-    MIIM_DATA, MIIM_FTYPE, MIIM_STATE, NONCLIENTMETRICSW, SPI_GETNONCLIENTMETRICS,
+    MIIM_DATA, MIIM_FTYPE, MIIM_STATE,
 };
 
 /// 寸法（96 DPI 基準。メニューを出すモニターの DPI で換算する）。
@@ -91,16 +90,7 @@ impl Drop for MenuResources {
 
 fn menu_font(dpi: u32) -> (HFONT, bool) {
     unsafe {
-        let mut ncm = NONCLIENTMETRICSW { cbSize: std::mem::size_of::<NONCLIENTMETRICSW>() as u32, ..Default::default() };
-        let ok = SystemParametersInfoForDpi(
-            SPI_GETNONCLIENTMETRICS.0,
-            ncm.cbSize,
-            Some((&mut ncm as *mut NONCLIENTMETRICSW).cast()),
-            0,
-            dpi,
-        )
-        .is_ok();
-        if ok {
+        if let Some(ncm) = crate::menu_tooltip::nonclient_metrics(dpi) {
             let font = CreateFontIndirectW(&ncm.lfMenuFont);
             if !font.is_invalid() {
                 return (font, false);

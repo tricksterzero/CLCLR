@@ -52,7 +52,7 @@ use windows::Win32::UI::Controls::{
     TVS_HASBUTTONS, TVS_HASLINES, TVS_LINESATROOT, TVS_SHOWSELALWAYS, WC_LISTVIEWW, WC_TREEVIEWW,
     EM_SETCUEBANNER, LVIF_STATE, LVN_ITEMCHANGED, LVN_ODSTATECHANGED, NMLISTVIEW, NMLVODSTATECHANGE,
 };
-use windows::Win32::UI::HiDpi::{GetDpiForSystem, GetDpiForWindow, SystemParametersInfoForDpi};
+use windows::Win32::UI::HiDpi::{GetDpiForSystem, GetDpiForWindow};
 use windows::Win32::UI::Controls::{ImageList_Create, ImageList_Destroy, HIMAGELIST, ILC_COLOR32, LVM_SETIMAGELIST, LVSIL_SMALL};
 use windows::Win32::UI::WindowsAndMessaging::{SetWindowPos, SWP_NOACTIVATE, SWP_NOZORDER, WM_DPICHANGED, WM_ENDSESSION};
 use windows::Win32::UI::WindowsAndMessaging::{IsZoomed, WM_MOVE};
@@ -108,8 +108,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
     GetWindowThreadProcessId, IsIconic, IsWindowVisible, LoadCursorW, MoveWindow, PostMessageW,
     RegisterClassW, SendMessageW, SetForegroundWindow, SetWindowLongPtrW, ShowWindow,
     CS_HREDRAW, CS_VREDRAW, CW_USEDEFAULT, DI_NORMAL, ES_AUTOVSCROLL,
-    ES_MULTILINE, ES_READONLY, GWLP_USERDATA, HICON, HMENU, IDC_ARROW, NONCLIENTMETRICSW,
-    SPI_GETNONCLIENTMETRICS, SW_HIDE, SW_RESTORE, SW_SHOW, 
+    ES_MULTILINE, ES_READONLY, GWLP_USERDATA, HICON, HMENU, IDC_ARROW,
+    SW_HIDE, SW_RESTORE, SW_SHOW,
     WINDOW_EX_STYLE, WINDOW_STYLE, WM_APP, WM_CLOSE, WM_DRAWITEM, WM_MEASUREITEM, WM_NCDESTROY,
     WM_NOTIFY, WM_SETFONT, WM_SHOWWINDOW, WM_SIZE, WNDCLASSW, WS_CHILD, WS_CLIPCHILDREN,
     WS_EX_CLIENTEDGE, WS_OVERLAPPEDWINDOW, WS_TABSTOP, WS_VISIBLE, WS_VSCROLL,
@@ -1856,22 +1856,10 @@ fn register_class() -> WinResult<()> {
 /// GUI フォント（3つ目が true。解放しない）。
 fn create_fonts(dpi: u32) -> (HFONT, HFONT, bool) {
     unsafe {
-        let mut ncm = NONCLIENTMETRICSW {
-            cbSize: std::mem::size_of::<NONCLIENTMETRICSW>() as u32,
-            ..Default::default()
-        };
-        let ok = SystemParametersInfoForDpi(
-            SPI_GETNONCLIENTMETRICS.0,
-            ncm.cbSize,
-            Some((&mut ncm as *mut NONCLIENTMETRICSW).cast()),
-            0,
-            dpi,
-        )
-        .is_ok();
-        if !ok {
+        let Some(ncm) = crate::menu_tooltip::nonclient_metrics(dpi) else {
             let f = HFONT(GetStockObject(DEFAULT_GUI_FONT).0);
             return (f, f, true);
-        }
+        };
         let normal = CreateFontIndirectW(&ncm.lfMessageFont);
         let mut bold = ncm.lfMessageFont;
         bold.lfWeight = FW_BOLD.0 as i32;

@@ -77,6 +77,23 @@ pub(crate) fn dpi_at_point(x: i32, y: i32) -> u32 {
         }
     }
 }
+
+/// `dpi` に合わせたシステムのメトリクス（メニュー・ステータスバー・メッセージのフォントなど）。読めなければ None。
+pub(crate) fn nonclient_metrics(dpi: u32) -> Option<NONCLIENTMETRICSW> {
+    let mut ncm = NONCLIENTMETRICSW { cbSize: std::mem::size_of::<NONCLIENTMETRICSW>() as u32, ..Default::default() };
+    let ok = unsafe {
+        SystemParametersInfoForDpi(
+            SPI_GETNONCLIENTMETRICS.0,
+            ncm.cbSize,
+            Some((&mut ncm as *mut NONCLIENTMETRICSW).cast::<c_void>()),
+            0,
+            dpi,
+        )
+    }
+    .is_ok();
+    ok.then_some(ncm)
+}
+
 /// ファイル一覧で出すファイル数の上限（C版`TOOLTIP_MAX`）
 const MAX_FILES: usize = 100;
 
@@ -353,22 +370,9 @@ const TEXT_FLAGS: windows::Win32::Graphics::Gdi::DRAW_TEXT_FORMAT =
 /// `dpi` に合わせたステータスバー用のフォント（ツールチップの文字に使う）。
 fn create_font(dpi: u32) -> HFONT {
     unsafe {
-        let mut ncm = NONCLIENTMETRICSW {
-            cbSize: std::mem::size_of::<NONCLIENTMETRICSW>() as u32,
-            ..Default::default()
-        };
-        let ok = SystemParametersInfoForDpi(
-            SPI_GETNONCLIENTMETRICS.0,
-            ncm.cbSize,
-            Some((&mut ncm as *mut NONCLIENTMETRICSW).cast::<c_void>()),
-            0,
-            dpi,
-        )
-        .is_ok();
-        if ok {
-            CreateFontIndirectW(&ncm.lfStatusFont)
-        } else {
-            HFONT(GetStockObject(DEFAULT_GUI_FONT).0)
+        match nonclient_metrics(dpi) {
+            Some(ncm) => CreateFontIndirectW(&ncm.lfStatusFont),
+            None => HFONT(GetStockObject(DEFAULT_GUI_FONT).0),
         }
     }
 }
