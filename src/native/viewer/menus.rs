@@ -133,7 +133,7 @@ pub(super) unsafe fn show_row_menu(hwnd: HWND, ctx: &WindowCtx, list: HWND, lpar
     unsafe {
         // ツリーの名前の編集の後始末が済むまでは出さない（一覧の右クリックでフォーカスが移って
         // 編集が終わった直後など）。確認ダイアログの表示中も出さない（ツリーの側と同じ）
-        if ctx.menu_open.get() || dialog_active(ctx) || ctx.edit.get() != EditState::None {
+        if !can_open_dialog(ctx) {
             return;
         }
         let x = (lparam.0 & 0xFFFF) as u16 as i16 as i32;
@@ -246,7 +246,7 @@ pub(super) unsafe fn tree_item_source(ctx: &WindowCtx, tree: HWND, item: HTREEIT
 /// モーダルの扱いは `show_row_menu` と同じ。
 pub(super) unsafe fn show_tree_menu(hwnd: HWND, ctx: &WindowCtx, tree: HWND, lparam: LPARAM) {
     unsafe {
-        if ctx.menu_open.get() || dialog_active(ctx) || ctx.edit.get() != EditState::None {
+        if !can_open_dialog(ctx) {
             return;
         }
         let x = (lparam.0 & 0xFFFF) as u16 as i16 as i32;
@@ -265,10 +265,10 @@ pub(super) unsafe fn show_tree_menu(hwnd: HWND, ctx: &WindowCtx, tree: HWND, lpa
             let _ = ClientToScreen(tree, &mut point);
             (item, point, false)
         } else {
-            let mut hit = TVHITTESTINFO { pt: POINT { x, y }, ..Default::default() };
-            let _ = ScreenToClient(tree, &mut hit.pt);
-            let item = HTREEITEM(SendMessageW(tree, TVM_HITTEST, None, Some(LPARAM(&mut hit as *mut _ as isize))).0);
-            if item.0 == 0 || (hit.flags.0 & TVHT_ONITEM.0) == 0 {
+            let mut client = POINT { x, y };
+            let _ = ScreenToClient(tree, &mut client);
+            let item = tree_item_at_point(tree, client);
+            if item.0 == 0 {
                 return;
             }
             (item, POINT { x, y }, true)

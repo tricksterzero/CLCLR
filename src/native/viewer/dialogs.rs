@@ -30,8 +30,8 @@ pub(super) unsafe extern "system" fn confirm_callback(
     S_OK
 }
 
-/// 確認ダイアログ・バージョン情報を開いてよいか（メニュー・ほかのダイアログの表示中、ツリーの名前の編集中は開かない。
-/// 編集中に開くと、ダイアログの中で編集の後始末が進む）。
+/// 確認ダイアログ・バージョン情報・右クリックメニューを開いてよいか（メニュー・ダイアログの表示中、ツリーの名前の
+/// 編集中は開かない。編集中に開くと、ダイアログ・メニューの中で編集の後始末が進む）。
 pub(super) fn can_open_dialog(ctx: &WindowCtx) -> bool {
     !ctx.menu_open.get() && !dialog_active(ctx) && ctx.edit.get() == EditState::None
 }
