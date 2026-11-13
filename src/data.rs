@@ -137,12 +137,7 @@ pub fn utf16_chars(data: &[u8]) -> impl Iterator<Item = char> + '_ {
 
 /// CF_UNICODETEXT（UTF-16LE・NUL終端）を文字列化する。
 pub fn utf16_text(data: &[u8]) -> String {
-    let units: Vec<u16> = data
-        .chunks_exact(2)
-        .map(|c| u16::from_le_bytes([c[0], c[1]]))
-        .take_while(|&u| u != 0)
-        .collect();
-    String::from_utf16_lossy(&units)
+    utf16_chars(data).collect()
 }
 
 #[cfg(test)]
@@ -157,17 +152,16 @@ mod tests {
         }
     }
 
-    /// 1文字ずつ返す関数は、文字列化と同じ文字を返す（NUL で止まる、対になっていないサロゲートは
-    /// 置き換え文字）。
+    /// 1文字ずつ返す関数と文字列化は、NUL で止まり、対になっていないサロゲートを置き換え文字にする。
     #[test]
-    fn utf16_chars_matches_utf16_text() {
+    fn utf16_chars_and_text_stop_at_nul_and_replace_lone_surrogate() {
         let mut data = utf16_bytes("Aあ😀");
         data.truncate(data.len() - 2);
         data.extend(0xD800u16.to_le_bytes());
         data.extend(u16::from(b'z').to_le_bytes());
         data.extend([0, 0]);
         data.extend(utf16_bytes("NUL の後"));
-        assert_eq!(utf16_chars(&data).collect::<String>(), utf16_text(&data));
+        assert_eq!(utf16_chars(&data).collect::<String>(), "Aあ😀\u{FFFD}z");
         assert_eq!(utf16_text(&data), "Aあ😀\u{FFFD}z");
     }
 
