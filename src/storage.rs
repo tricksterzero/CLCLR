@@ -398,62 +398,22 @@ impl Storage {
         entry: &Entry,
         keep: impl Fn(&Format) -> bool,
     ) -> Result<EntryMeta> {
-        let mut formats = Vec::new();
         let mut written_blobs: Vec<String> = Vec::new();
-
-        for (i, fmt) in entry.formats.iter().enumerate().filter(|(_, fmt)| keep(fmt)) {
-            // CF_DIBはWebPロスレスに変換して保存し、読み込み時は拡張子で
-            // 復元経路を判別する。対応外・破損DIBは生バイナリにフォールバック
-            let (blob_name, stored, has_webp) = if fmt.format_name == "CF_DIB" {
-                match dib::dib_to_webp(&fmt.data) {
-                    Ok(webp) => (format!("{}_{i}.webp", entry.id), Cow::Owned(webp), true),
-                    Err(_) => (
-                        format!("{}_{i}.bin", entry.id),
-                        Cow::Borrowed(fmt.data.as_slice()),
-                        false,
-                    ),
-                }
-            } else {
-                (
-                    format!("{}_{i}.bin", entry.id),
-                    Cow::Borrowed(fmt.data.as_slice()),
-                    false,
-                )
-            };
-            if let Err(e) = self.save_blob(&blob_name, &stored) {
+        // 最初に失敗した形式で止める（`collect` が最初の `Err` で打ち切る）
+        let formats: Result<Vec<FormatMeta>> = entry
+            .formats
+            .iter()
+            .enumerate()
+            .filter(|(_, fmt)| keep(fmt))
+            .map(|(i, fmt)| self.save_format_blobs(entry.id, i, fmt, &mut written_blobs))
+            .collect();
+        let formats = match formats {
+            Ok(formats) => formats,
+            Err(e) => {
                 self.remove_blob_files(&written_blobs);
                 return Err(e);
             }
-            written_blobs.push(blob_name.clone());
-
-            // サムネイル併産（一覧描画でフルblobを読まないため）。生成不能・
-            // 不要（小画像）はNoneで続行し、保存自体は失敗させない
-            let thumb = if has_webp {
-                match dib::dib_to_thumbnail_webp(&fmt.data) {
-                    Ok(Some(data)) => {
-                        let name = format!("{}_{i}.thumb.webp", entry.id);
-                        if let Err(e) = self.save_blob(&name, &data) {
-                            self.remove_blob_files(&written_blobs);
-                            return Err(e);
-                        }
-                        written_blobs.push(name.clone());
-                        Some(name)
-                    }
-                    _ => None,
-                }
-            } else {
-                None
-            };
-
-            formats.push(FormatMeta {
-                format_name: fmt.format_name.clone(),
-                format_id: fmt.format_id,
-                blob: blob_name,
-                // sizeは常に元データ（DIB）の長さ。blobファイルの実サイズではない
-                size: fmt.data.len() as u64,
-                thumb,
-            });
-        }
+        };
 
         Ok(EntryMeta {
             id: entry.id,
@@ -466,6 +426,48 @@ impl Storage {
             // 形式だけから生成する（save=falseのテキストをディスクに漏らさない）
             preview: text_preview(entry.formats.iter().filter(|f| keep(f))),
             formats,
+        })
+    }
+
+    /// エントリ `id` の `i` 番目の形式 `fmt` の blob と、あればサムネイルを書き、メタデータを返す。書けたファイルの
+    /// 名前は `written` に足す（途中で失敗したときに、呼び出し側の `save_entry_filtered` がまとめて消すため）。
+    fn save_format_blobs(&self, id: Uuid, i: usize, fmt: &Format, written: &mut Vec<String>) -> Result<FormatMeta> {
+        // CF_DIBはWebPロスレスに変換して保存し、読み込み時は拡張子で
+        // 復元経路を判別する。対応外・破損DIBは生バイナリにフォールバック
+        let (blob_name, stored, has_webp) = if fmt.format_name == "CF_DIB" {
+            match dib::dib_to_webp(&fmt.data) {
+                Ok(webp) => (format!("{id}_{i}.webp"), Cow::Owned(webp), true),
+                Err(_) => (format!("{id}_{i}.bin"), Cow::Borrowed(fmt.data.as_slice()), false),
+            }
+        } else {
+            (format!("{id}_{i}.bin"), Cow::Borrowed(fmt.data.as_slice()), false)
+        };
+        self.save_blob(&blob_name, &stored)?;
+        written.push(blob_name.clone());
+
+        // サムネイル併産（一覧描画でフルblobを読まないため）。生成不能・
+        // 不要（小画像）はNoneで続行し、保存自体は失敗させない
+        let thumb = if has_webp {
+            match dib::dib_to_thumbnail_webp(&fmt.data) {
+                Ok(Some(data)) => {
+                    let name = format!("{id}_{i}.thumb.webp");
+                    self.save_blob(&name, &data)?;
+                    written.push(name.clone());
+                    Some(name)
+                }
+                _ => None,
+            }
+        } else {
+            None
+        };
+
+        Ok(FormatMeta {
+            format_name: fmt.format_name.clone(),
+            format_id: fmt.format_id,
+            blob: blob_name,
+            // sizeは常に元データ（DIB）の長さ。blobファイルの実サイズではない
+            size: fmt.data.len() as u64,
+            thumb,
         })
     }
 
