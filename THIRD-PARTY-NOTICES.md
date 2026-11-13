@@ -70,7 +70,7 @@ SOFTWARE.
 
 ## 4. Rust の標準ライブラリ
 
-`CLCLR.exe` には Rust の標準ライブラリ（Rust 1.99.1）が組み込まれています。標準ライブラリは MIT OR Apache-2.0（Copyright: The Rust Project Developers。https://github.com/rust-lang/rust ）で、MIT ライセンスで利用しています。ただし、次の部分は別のライセンスです（Rust のツールチェーンに付く `share/doc/rust/COPYRIGHT-library.html` の記載による。標準ライブラリを作るのに使われた外部のクレートの表示も、このファイルにあります）。
+`CLCLR.exe` には Rust の標準ライブラリ（Rust 1.100.0）が組み込まれています。標準ライブラリは MIT OR Apache-2.0（Copyright: The Rust Project Developers。https://github.com/rust-lang/rust ）で、MIT ライセンスで利用しています。ただし、次の部分は別のライセンスです（Rust のツールチェーンに付く `share/doc/rust/COPYRIGHT-library.html` の記載による。標準ライブラリを作るのに使われた外部のクレートの表示も、このファイルにあります）。
 
 - `library/core/src/unicode`（Unicode の文字の性質のデータ）: Unicode-3.0。Copyright 1991-2024 Unicode, Inc. 許諾の表示は次のとおりです
 
@@ -115,6 +115,8 @@ not be used in advertising or otherwise to promote the sale, use or other
 dealings in these Data Files or Software without prior written
 authorization of the copyright holder.
 ```
+
+- `COPYRIGHT-library.html` の、ファイル・フォルダの名前が書かれていない項目: Apache-2.0 WITH LLVM-exception AND (Apache-2.0 OR MIT)。Copyright 2003-2019 University of Illinois at Urbana-Champaign、The Rust Project Developers。Apache License 2.0 の本文は下の「5」です
 
 ### MIT ライセンスの本文
 
