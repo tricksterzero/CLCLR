@@ -210,6 +210,13 @@ pub struct FormatMeta {
     pub thumb: Option<String>,
 }
 
+impl FormatMeta {
+    /// この形式が参照する `blobs` の中のファイルの名前（blob、サムネイルがあればその後に続ける）。
+    pub fn file_names(&self) -> impl Iterator<Item = &String> {
+        std::iter::once(&self.blob).chain(self.thumb.as_ref())
+    }
+}
+
 #[derive(Serialize, Deserialize)]
 struct PinnedIndex {
     #[serde(default)]
@@ -465,16 +472,10 @@ impl Storage {
     /// entryが参照するblobファイルのみを削除する。history.toml側のインデックスから
     /// エントリ自体を取り除くのは呼び出し側の責務（この関数は行わない）。
     pub fn remove_entry_blobs(&self, meta: &EntryMeta) -> Result<()> {
-        for fm in &meta.formats {
-            let path = self.blob_path(&fm.blob);
+        for name in meta.formats.iter().flat_map(|f| f.file_names()) {
+            let path = self.blob_path(name);
             if path.exists() {
                 fs::remove_file(path)?;
-            }
-            if let Some(thumb) = &fm.thumb {
-                let path = self.blob_path(thumb);
-                if path.exists() {
-                    fs::remove_file(path)?;
-                }
             }
         }
         Ok(())
@@ -664,7 +665,7 @@ fn is_plain_file_name(name: &str) -> bool {
 
 fn check_blob_names(file: &'static str, formats: &[FormatMeta]) -> Result<()> {
     for fm in formats {
-        for name in std::iter::once(&fm.blob).chain(fm.thumb.as_ref()) {
+        for name in fm.file_names() {
             if !is_plain_file_name(name) {
                 return Err(StorageError::Parse { file, detail: format!("blob のファイル名が正しくありません（{name}）") });
             }

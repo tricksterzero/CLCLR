@@ -702,7 +702,7 @@ impl Core {
     /// 来たら途中でやめて false（残った blob は参照されないので、次のチェックで見つかる）。
     fn remove_unprotected_blobs(&self, metas: &[EntryMeta], protected: &HashSet<String>, result: &mut CleanResult) -> bool {
         for meta in metas {
-            for name in meta.formats.iter().flat_map(|f| std::iter::once(&f.blob).chain(f.thumb.as_ref())) {
+            for name in meta.formats.iter().flat_map(|f| f.file_names()) {
                 self.hook("clean:blob");
                 if self.closing() {
                     return false;
@@ -902,7 +902,7 @@ fn retry_pending(inner: &Inner, ops: &mut OpState) {
 /// 除いた項目の blob・サムネイルを消す（blob の名前は項目の ID から作るので、ほかの項目は参照しない）。1つ消せなくても
 /// 残りを消す。
 fn remove_item_blobs(storage: &Storage, metas: &[EntryMeta]) {
-    for name in metas.iter().flat_map(|m| &m.formats).flat_map(|f| std::iter::once(&f.blob).chain(f.thumb.as_ref())) {
+    for name in metas.iter().flat_map(|m| &m.formats).flat_map(|f| f.file_names()) {
         if let Err(e) = storage.remove_blob(name) {
             eprintln!("blobの削除に失敗（blobs\\{name}）: {e}");
         }
@@ -935,7 +935,7 @@ fn reference_keys<'a>(metas: impl IntoIterator<Item = &'a EntryMeta>) -> HashSet
     metas
         .into_iter()
         .flat_map(|m| &m.formats)
-        .flat_map(|f| std::iter::once(&f.blob).chain(f.thumb.as_ref()))
+        .flat_map(|f| f.file_names())
         .map(|name| datacheck::name_key(name))
         .collect()
 }
