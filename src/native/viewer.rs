@@ -576,6 +576,24 @@ struct ViewState {
     preview_source_size: Option<(u32, u32)>,
 }
 
+impl ViewState {
+    /// プレビューで項目 `id` の画像（読み込み元 `source`）を待つ状態にする。画像と元の大きさは、届くまで無し。
+    fn start_preview(&mut self, id: Uuid, source: ImageSource) {
+        self.preview_wanted = Some(id);
+        self.preview_image = None;
+        self.preview_source = Some(source);
+        self.preview_source_size = None;
+    }
+
+    /// プレビューの画像の状態（待っている項目・画像・読み込み元・元の大きさ）をすべて消す。
+    fn clear_preview(&mut self) {
+        self.preview_wanted = None;
+        self.preview_image = None;
+        self.preview_source = None;
+        self.preview_source_size = None;
+    }
+}
+
 /// `GWLP_USERDATA` に置くウィンドウのコンテキスト。フォント・アイコンは作成時に作り、破棄時に解放する。
 struct WindowCtx {
     handler: Rc<dyn ViewerHandler>,
@@ -874,13 +892,7 @@ pub fn show_preview_image(hwnd: HWND, id: Uuid, source: ImageSource) {
         return;
     };
     ctx.preview_none.set(false);
-    {
-        let mut view = ctx.view.borrow_mut();
-        view.preview_wanted = Some(id);
-        view.preview_image = None;
-        view.preview_source = Some(source.clone());
-        view.preview_source_size = None;
-    }
+    ctx.view.borrow_mut().start_preview(id, source.clone());
     let mut rc = RECT::default();
     unsafe {
         let _ = SetWindowTextW(edit, w!(""));
@@ -1196,12 +1208,7 @@ fn set_preview(hwnd: HWND, text: &str, none: bool) {
     if let Some(ctx) = unsafe { ctx_ref(hwnd) } {
         // 文字を差し替えると描き直すので、その前に色を決める
         ctx.preview_none.set(none);
-        let mut view = ctx.view.borrow_mut();
-        view.preview_wanted = None;
-        view.preview_image = None;
-        view.preview_source = None;
-        view.preview_source_size = None;
-        drop(view);
+        ctx.view.borrow_mut().clear_preview();
         if let Some(link) = ctx.images.borrow().as_ref() {
             link.clear_wanted_preview();
         }
@@ -2327,10 +2334,7 @@ fn release_images(ctx: &WindowCtx) {
     let mut view = ctx.view.borrow_mut();
     view.generation += 1;
     view.thumbs.clear();
-    view.preview_wanted = None;
-    view.preview_image = None;
-    view.preview_source = None;
-    view.preview_source_size = None;
+    view.clear_preview();
     if let Some(link) = ctx.images.borrow().as_ref() {
         link.with_wanted(|wanted| wanted.clear());
         link.clear_wanted_preview();
