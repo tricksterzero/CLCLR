@@ -194,14 +194,18 @@ pub fn dib_to_rgba(dib: &[u8]) -> Result<(u32, u32, Vec<u8>)> {
     let (w, h) = (parsed.width, parsed.height);
     Ok(match parsed.pixels {
         Pixels::Rgba(data) => (w, h, data),
-        Pixels::Rgb(data) => {
-            let mut rgba = Vec::with_capacity(data.len() / 3 * 4);
-            for px in data.chunks_exact(3) {
-                rgba.extend_from_slice(&[px[0], px[1], px[2], 255]);
-            }
-            (w, h, rgba)
-        }
+        Pixels::Rgb(data) => (w, h, rgb_to_rgba(&data)),
     })
+}
+
+/// RGB（3バイト/ピクセル）を、アルファを 255 にした RGBA にする。長さが 3 の倍数でなければ、末尾の端数は
+/// 出力に含めない。
+fn rgb_to_rgba(rgb: &[u8]) -> Vec<u8> {
+    let mut rgba = Vec::with_capacity(rgb.len() / 3 * 4);
+    for px in rgb.chunks_exact(3) {
+        rgba.extend_from_slice(&[px[0], px[1], px[2], 255]);
+    }
+    rgba
 }
 
 /// CF_DIB を長辺 `max_edge` px 以下へ縮小した RGBA8（トップダウン）にする。
@@ -251,22 +255,9 @@ pub fn webp_to_rgba_scaled(webp: &[u8], max_edge: u32) -> Result<(u32, u32, Vec<
 
 /// WebP を RGBA8（トップダウン）にデコードする（原寸を作る。大きさの上限は呼び出し側が先に確かめる）。
 pub fn webp_to_rgba(webp: &[u8]) -> Result<(u32, u32, Vec<u8>)> {
-    let mut decoder = open_webp(webp)?;
-    let (w, h) = decoder.dimensions();
-    let size = decoder
-        .output_buffer_size()
-        .ok_or(DibError::Invalid("WebP画像が大きすぎる"))?;
-    let mut buf = vec![0u8; size];
-    decoder.read_image(&mut buf)?;
-    if decoder.has_alpha() {
-        Ok((w, h, buf))
-    } else {
-        let mut rgba = Vec::with_capacity(w as usize * h as usize * 4);
-        for px in buf.chunks_exact(3) {
-            rgba.extend_from_slice(&[px[0], px[1], px[2], 255]);
-        }
-        Ok((w, h, rgba))
-    }
+    let decoded = decode_webp(webp)?;
+    let rgba = if decoded.has_alpha { decoded.pixels } else { rgb_to_rgba(&decoded.pixels) };
+    Ok((decoded.width, decoded.height, rgba))
 }
 
 /// CF_DIB のヘッダーだけから幅・高さを読む（画素の長さは確かめない。先頭だけを読んだデータでも
@@ -390,38 +381,43 @@ fn open_webp(webp: &[u8]) -> Result<WebPDecoder<Cursor<&[u8]>>> {
     Ok(decoder)
 }
 
+/// 展開した WebP（`decode_webp`）。
+struct DecodedWebp {
+    width: u32,
+    height: u32,
+    /// トップダウンの画素。`has_alpha` なら RGBA（4バイト/ピクセル）、でなければ RGB（3バイト/ピクセル）
+    pixels: Vec<u8>,
+    has_alpha: bool,
+}
+
+/// CLCLR が書く形の WebP（`open_webp`）を原寸で展開する（大きさの上限は呼び出し側が先に確かめる）。
+fn decode_webp(webp: &[u8]) -> Result<DecodedWebp> {
+    let mut decoder = open_webp(webp)?;
+    let (width, height) = decoder.dimensions();
+    let size = decoder
+        .output_buffer_size()
+        .ok_or(DibError::Invalid("WebP画像が大きすぎる"))?;
+    let mut pixels = vec![0u8; size];
+    decoder.read_image(&mut pixels)?;
+    Ok(DecodedWebp { width, height, pixels, has_alpha: decoder.has_alpha() })
+}
+
 /// WebP を展開し、`tw` × `th`（元より大きくはしない）へ縮小した RGBA8（トップダウン）にする。
 /// 展開した画素（RGB または RGBA）から直接縮めるので、原寸の RGBA へのコピーは作らない。
 /// 結果は `webp_to_rgba` の後に同じ大きさへ `downscale_box` したものと同じ。
 pub fn webp_to_rgba_downscaled(webp: &[u8], tw: u32, th: u32) -> Result<(u32, u32, Vec<u8>)> {
-    let mut decoder = open_webp(webp)?;
-    let (w, h) = decoder.dimensions();
-    let size = decoder
-        .output_buffer_size()
-        .ok_or(DibError::Invalid("WebP画像が大きすぎる"))?;
-    let mut buf = vec![0u8; size];
-    decoder.read_image(&mut buf)?;
-    let channels = if decoder.has_alpha() { 4 } else { 3 };
+    let DecodedWebp { width: w, height: h, pixels: buf, has_alpha } = decode_webp(webp)?;
+    let channels = if has_alpha { 4 } else { 3 };
     let (tw, th) = (tw.clamp(1, w.max(1)), th.clamp(1, h.max(1)));
     let small = if tw == w && th == h { buf } else { downscale_box(&buf, w, h, channels, tw, th) };
-    let rgba = if channels == 4 {
-        small
-    } else {
-        small.chunks_exact(3).flat_map(|px| [px[0], px[1], px[2], 255]).collect()
-    };
+    let rgba = if has_alpha { small } else { rgb_to_rgba(&small) };
     Ok((tw, th, rgba))
 }
 
 /// WebP を 32bpp BI_RGB ボトムアップの CF_DIB として再構築する。
 pub fn webp_to_dib(webp: &[u8]) -> Result<Vec<u8>> {
-    let mut decoder = open_webp(webp)?;
-    let (width, height) = decoder.dimensions();
-    let buf_size = decoder
-        .output_buffer_size()
-        .ok_or(DibError::Invalid("WebP画像が大きすぎる"))?;
-    let mut pixels = vec![0u8; buf_size];
-    decoder.read_image(&mut pixels)?;
-    Ok(build_dib_32bpp(width, height, &pixels, decoder.has_alpha()))
+    let decoded = decode_webp(webp)?;
+    Ok(build_dib_32bpp(decoded.width, decoded.height, &decoded.pixels, decoded.has_alpha))
 }
 
 // --- DIB parsing ---
