@@ -232,9 +232,15 @@ impl Core {
 
     fn begin(&self) -> Result<Scope<'_>, OpError> {
         let ticket = self.admit()?;
+        let ops = self.lock_ops()?;
+        Ok(Scope { ops, _ticket: ticket })
+    }
+
+    /// 操作用のロックを取り、消し直し待ちの項目があれば消し直す（`retry_pending`）。
+    fn lock_ops(&self) -> Result<MutexGuard<'_, OpState>, OpError> {
         let mut ops = self.inner.ops.lock().map_err(|_| OpError::Poisoned)?;
         retry_pending(&self.inner, &mut ops);
-        Ok(Scope { ops, _ticket: ticket })
+        Ok(ops)
     }
 
     /// 設定のコピー（操作用のロックを取った後に取る。1つの操作の中では同じコピーを使う）。
@@ -553,8 +559,7 @@ impl Core {
         pinned: bool,
         read: impl FnOnce(EntrySource) -> Result<T, OpError>,
     ) -> Result<T, OpError> {
-        let mut ops = self.inner.ops.lock().map_err(|_| OpError::Poisoned)?;
-        retry_pending(&self.inner, &mut ops);
+        let _ops = self.lock_ops()?;
         let source = self
             .with_service(|s| if pinned { s.pinned_source(id) } else { s.history_source(id) })?
             .ok_or(OpError::NotFound)?;
@@ -821,8 +826,7 @@ impl Core {
             }
         }
         // 受け付け済みの操作は終わったので、操作用のロックは待たない
-        let mut ops = self.inner.ops.lock().map_err(|_| OpError::Poisoned)?;
-        retry_pending(&self.inner, &mut ops);
+        let mut ops = self.lock_ops()?;
         let metas = self.with_service(|s| s.history_metas())?;
         if self.inner.persist {
             self.inner.storage.save_history_index(&metas)?;
