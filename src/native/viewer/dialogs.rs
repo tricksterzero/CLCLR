@@ -42,10 +42,20 @@ pub(super) fn can_open_dialog(ctx: &WindowCtx) -> bool {
 pub(super) fn run_task_dialog(hwnd: HWND, ctx: &WindowCtx, mut config: TASKDIALOGCONFIG, pressed: Option<&mut i32>) -> WinResult<()> {
     config.pfCallback = Some(confirm_callback);
     config.lpCallbackData = ctx as *const WindowCtx as isize;
-    ctx.dialog_kind.set(DialogKind::Task);
+    track_dialog(hwnd, ctx, DialogKind::Task, || unsafe {
+        TaskDialogIndirect(&config, pressed.map(|p| p as *mut i32), None, None)
+    })
+}
+
+/// 追跡するダイアログ（`kind` の種類）を `open` で出す（`open` はモーダルの呼び出しで、閉じるまで戻らない）。
+/// 呼ぶ前に開きかけとして追跡を始め（`dialog_opening`。閉じる要求は `dialog_cancel` に残る。ウィンドウができたら
+/// `dialog` に置くのは各ダイアログの通知・プロシージャ）、戻ったら追跡を解いてから自分を起こす（表示中に保留した
+/// 処理を行わせる）。`open` の戻り値をそのまま返す。
+fn track_dialog<R>(hwnd: HWND, ctx: &WindowCtx, kind: DialogKind, open: impl FnOnce() -> R) -> R {
+    ctx.dialog_kind.set(kind);
     ctx.dialog_cancel.set(false);
     ctx.dialog_opening.set(true);
-    let result = unsafe { TaskDialogIndirect(&config, pressed.map(|p| p as *mut i32), None, None) };
+    let result = open();
     ctx.dialog_opening.set(false);
     ctx.dialog_cancel.set(false);
     ctx.dialog.set(0);
@@ -479,14 +489,11 @@ pub(super) fn rename_pinned_row(hwnd: HWND, ctx: &WindowCtx, target: RowTarget) 
 }
 
 /// 名前を聞くダイアログ（`IDD_RENAME`）を出し、「OK」で閉じたら入力を返す。表示中の追跡は TaskDialog と同じ
-/// （`run_task_dialog`）: 呼んでから `WM_INITDIALOG` までを開きかけとし、閉じる要求はキャンセルにする
+/// （`track_dialog`）: 呼んでから `WM_INITDIALOG` までを開きかけとし、閉じる要求はキャンセルにする
 /// （`cancel_modal`）。閉じた後に追跡を解いて自分を起こす。
 pub(super) fn ask_name(hwnd: HWND, ctx: &WindowCtx, initial: &str) -> Option<String> {
     let mut state = NameDialog { ctx, initial, result: None };
-    ctx.dialog_kind.set(DialogKind::Input);
-    ctx.dialog_cancel.set(false);
-    ctx.dialog_opening.set(true);
-    let pressed = unsafe {
+    let pressed = track_dialog(hwnd, ctx, DialogKind::Input, || unsafe {
         DialogBoxParamW(
             GetModuleHandleW(None).ok().map(Into::into),
             PCWSTR(crate::native::settings::IDD_RENAME as usize as *const u16),
@@ -494,13 +501,7 @@ pub(super) fn ask_name(hwnd: HWND, ctx: &WindowCtx, initial: &str) -> Option<Str
             Some(name_dialog_proc),
             LPARAM(&mut state as *mut NameDialog as isize),
         )
-    };
-    ctx.dialog_opening.set(false);
-    ctx.dialog_cancel.set(false);
-    ctx.dialog.set(0);
-    unsafe {
-        let _ = PostMessageW(Some(hwnd), WM_APP_WAKE, WPARAM(0), LPARAM(0));
-    }
+    });
     if pressed <= 0 {
         if pressed == -1 {
             eprintln!("名前の変更のダイアログを出せませんでした: {}", windows::core::Error::from_thread());
