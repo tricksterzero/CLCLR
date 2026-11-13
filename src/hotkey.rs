@@ -406,22 +406,18 @@ fn on_double_press_timer(hwnd: HWND, ctx: &HotkeyContext) {
         _ => DoublePressAction::None,
     };
     let content = match action {
-        DoublePressAction::Menu => MenuContent::All,
-        DoublePressAction::MenuPinned => MenuContent::PinnedOnly,
-        DoublePressAction::MenuHistory => MenuContent::HistoryOnly,
-        DoublePressAction::None | DoublePressAction::Viewer => MenuContent::All,
-    };
-    match action {
-        DoublePressAction::None => {}
-        DoublePressAction::Menu | DoublePressAction::MenuPinned | DoublePressAction::MenuHistory => {
-            if !ctx.menu_open.get() {
-                show_popup_menu(hwnd, ctx, true, content);
-            }
-        }
+        DoublePressAction::None => return,
         DoublePressAction::Viewer => {
             let _ = ctx.events.send(HotkeyEvent::ShowViewer);
             (ctx.repaint)();
+            return;
         }
+        DoublePressAction::Menu => MenuContent::All,
+        DoublePressAction::MenuPinned => MenuContent::PinnedOnly,
+        DoublePressAction::MenuHistory => MenuContent::HistoryOnly,
+    };
+    if !ctx.menu_open.get() {
+        show_popup_menu(hwnd, ctx, true, content);
     }
 }
 
@@ -969,7 +965,7 @@ fn reregister_and_report(hwnd: HWND, ctx: &HotkeyContext) {
 /// 再登録は無駄なので行わない。呼び出し側の`ctx`参照はこの時点で終わっていること
 /// （`DestroyWindow`がコンテキストを解放するため）。
 unsafe fn run_deferred(hwnd: HWND) {
-    let shutdown = {
+    {
         let Some(ctx) = (unsafe { ctx_ref(hwnd) }) else {
             return;
         };
@@ -982,13 +978,10 @@ unsafe fn run_deferred(hwnd: HWND) {
             }
             return;
         }
-        true
-    };
+    }
     // `ctx`の参照はここで終わっている（DestroyWindowがコンテキストを解放する）
-    if shutdown {
-        unsafe {
-            let _ = DestroyWindow(hwnd);
-        }
+    unsafe {
+        let _ = DestroyWindow(hwnd);
     }
 }
 
