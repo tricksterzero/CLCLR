@@ -158,18 +158,26 @@ pub fn force_set_foreground(hwnd: HWND) -> bool {
 
         let flags = SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0);
         let mut timeout: usize = 0;
-        let _ = SystemParametersInfoW(
+        // 今の値を読めたときだけ 0 にして戻す（読めないまま 0 にすると、戻す値が分からず 0 のまま残る。
+        // この値はシステム全体の設定）
+        let saved = SystemParametersInfoW(
             SPI_GETFOREGROUNDLOCKTIMEOUT,
             0,
             Some(&mut timeout as *mut usize as *mut _),
             flags,
-        );
-        // SPI_SETFOREGROUNDLOCKTIMEOUT はポインタではなく値そのものを pvParam で渡す仕様
-        let _ = SystemParametersInfoW(SPI_SETFOREGROUNDLOCKTIMEOUT, 0, Some(std::ptr::null_mut()), flags);
+        )
+        .is_ok()
+        .then_some(timeout);
+        if saved.is_some() {
+            // SPI_SETFOREGROUNDLOCKTIMEOUT はポインタではなく値そのものを pvParam で渡す仕様
+            let _ = SystemParametersInfoW(SPI_SETFOREGROUNDLOCKTIMEOUT, 0, Some(std::ptr::null_mut()), flags);
+        }
 
         let ret = SetForegroundWindow(hwnd).as_bool();
 
-        let _ = SystemParametersInfoW(SPI_SETFOREGROUNDLOCKTIMEOUT, 0, Some(timeout as *mut _), flags);
+        if let Some(timeout) = saved {
+            let _ = SystemParametersInfoW(SPI_SETFOREGROUNDLOCKTIMEOUT, 0, Some(timeout as *mut _), flags);
+        }
         if attached {
             let _ = AttachThreadInput(target_thread, fg_thread, false);
         }
