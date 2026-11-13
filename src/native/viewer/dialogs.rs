@@ -36,15 +36,26 @@ pub(super) fn can_open_dialog(ctx: &WindowCtx) -> bool {
     !ctx.menu_open.get() && !dialog_active(ctx) && ctx.edit.get() == EditState::None
 }
 
-/// TaskDialog を出す（`pfCallback`・`lpCallbackData` はここで入れる）。呼んでから `TDN_CREATED` までを開きかけとして
-/// 追跡し（`dialog_opening`。その間の閉じる要求は `dialog_cancel` に残り、ウィンドウができたら閉じる）、閉じた後に追跡を解いて
-/// 自分を起こす（表示中に保留した処理を行わせる）。
+/// TaskDialog を出す。どのダイアログにも共通の `cbSize`・`hwndParent`（`hwnd`）・`dwFlags`（Esc・×で閉じられる、
+/// ウィンドウに合わせて位置を決める。`config` のフラグに足す）・`pfCallback`・`lpCallbackData` はここで入れる。
+/// 呼んでから `TDN_CREATED` までを開きかけとして追跡し（`dialog_opening`。その間の閉じる要求は `dialog_cancel` に
+/// 残り、ウィンドウができたら閉じる）、閉じた後に追跡を解いて自分を起こす（表示中に保留した処理を行わせる）。
 pub(super) fn run_task_dialog(hwnd: HWND, ctx: &WindowCtx, mut config: TASKDIALOGCONFIG, pressed: Option<&mut i32>) -> WinResult<()> {
+    config.cbSize = std::mem::size_of::<TASKDIALOGCONFIG>() as u32;
+    config.hwndParent = hwnd;
+    // `TASKDIALOGCONFIG` は詰めた構造体（packed）なので、`|=` でフィールドの参照を作らず、読んでから入れ直す
+    config.dwFlags = config.dwFlags | TDF_ALLOW_DIALOG_CANCELLATION | TDF_POSITION_RELATIVE_TO_WINDOW;
     config.pfCallback = Some(confirm_callback);
     config.lpCallbackData = ctx as *const WindowCtx as isize;
     track_dialog(hwnd, ctx, DialogKind::Task, || unsafe {
         TaskDialogIndirect(&config, pressed.map(|p| p as *mut i32), None, None)
     })
+}
+
+/// TaskDialog の任意の欄（詳細など）に入れる文字列。空なら null（その欄を出さない）。返す値は `text` が
+/// 生きている間だけ使える。
+fn optional_text(text: &HSTRING) -> PCWSTR {
+    if text.is_empty() { PCWSTR::null() } else { PCWSTR(text.as_ptr()) }
 }
 
 /// 追跡するダイアログ（`kind` の種類）を `open` で出す（`open` はモーダルの呼び出しで、閉じるまで戻らない）。
@@ -82,9 +93,6 @@ pub(super) fn confirm_delete(hwnd: HWND, ctx: &WindowCtx, title: &str, content: 
     let content = HSTRING::from(content);
     let buttons = [TASKDIALOG_BUTTON { nButtonID: CONFIRM_DELETE, pszButtonText: w!("削除") }];
     let config = TASKDIALOGCONFIG {
-        cbSize: std::mem::size_of::<TASKDIALOGCONFIG>() as u32,
-        hwndParent: hwnd,
-        dwFlags: TDF_ALLOW_DIALOG_CANCELLATION | TDF_POSITION_RELATIVE_TO_WINDOW,
         dwCommonButtons: TDCBF_CANCEL_BUTTON,
         pszWindowTitle: PCWSTR(title.as_ptr()),
         Anonymous1: TASKDIALOGCONFIG_0 { pszMainIcon: TD_WARNING_ICON },
@@ -112,11 +120,8 @@ pub(super) fn show_about(hwnd: HWND, ctx: &WindowCtx) {
     let name = HSTRING::from(crate::APP_DISPLAY_NAME);
     let content = HSTRING::from(about_content());
     let config = TASKDIALOGCONFIG {
-        cbSize: std::mem::size_of::<TASKDIALOGCONFIG>() as u32,
-        hwndParent: hwnd,
         // アイコンは exe のリソースのアプリのアイコン（`res/app.rc` の ID 1）を、TaskDialog が DPI に合わせて読む
         hInstance: unsafe { GetModuleHandleW(None) }.map(Into::into).unwrap_or_default(),
-        dwFlags: TDF_ALLOW_DIALOG_CANCELLATION | TDF_POSITION_RELATIVE_TO_WINDOW,
         dwCommonButtons: TDCBF_CLOSE_BUTTON,
         pszWindowTitle: w!("バージョン情報"),
         Anonymous1: TASKDIALOGCONFIG_0 { pszMainIcon: PCWSTR(1 as *const u16) },
@@ -149,14 +154,11 @@ pub fn show_data_report(hwnd: HWND, report: &DataReport) -> bool {
     let buttons = [TASKDIALOG_BUTTON { nButtonID: CONFIRM_DELETE, pszButtonText: w!("削除") }];
     let clean = report.is_clean();
     let config = TASKDIALOGCONFIG {
-        cbSize: std::mem::size_of::<TASKDIALOGCONFIG>() as u32,
-        hwndParent: hwnd,
-        dwFlags: TDF_ALLOW_DIALOG_CANCELLATION | TDF_POSITION_RELATIVE_TO_WINDOW,
         dwCommonButtons: if clean { TDCBF_CLOSE_BUTTON } else { TDCBF_CANCEL_BUTTON },
         pszWindowTitle: w!("データのチェック"),
         Anonymous1: TASKDIALOGCONFIG_0 { pszMainIcon: if clean { TD_INFORMATION_ICON } else { TD_WARNING_ICON } },
         pszContent: PCWSTR(content.as_ptr()),
-        pszExpandedInformation: if details.is_empty() { PCWSTR::null() } else { PCWSTR(details.as_ptr()) },
+        pszExpandedInformation: optional_text(&details),
         cButtons: if clean { 0 } else { buttons.len() as u32 },
         pButtons: if clean { std::ptr::null() } else { buttons.as_ptr() },
         nDefaultButton: if clean { IDCLOSE.0 } else { IDCANCEL.0 },
@@ -184,14 +186,11 @@ pub fn show_clean_result(hwnd: HWND, result: &CleanResult) {
     let details = HSTRING::from(details);
     let warn = result.interrupted || result.index_error.is_some() || !result.failures.is_empty();
     let config = TASKDIALOGCONFIG {
-        cbSize: std::mem::size_of::<TASKDIALOGCONFIG>() as u32,
-        hwndParent: hwnd,
-        dwFlags: TDF_ALLOW_DIALOG_CANCELLATION | TDF_POSITION_RELATIVE_TO_WINDOW,
         dwCommonButtons: TDCBF_CLOSE_BUTTON,
         pszWindowTitle: w!("データのチェック"),
         Anonymous1: TASKDIALOGCONFIG_0 { pszMainIcon: if warn { TD_WARNING_ICON } else { TD_INFORMATION_ICON } },
         pszContent: PCWSTR(content.as_ptr()),
-        pszExpandedInformation: if details.is_empty() { PCWSTR::null() } else { PCWSTR(details.as_ptr()) },
+        pszExpandedInformation: optional_text(&details),
         ..Default::default()
     };
     if let Err(e) = run_task_dialog(hwnd, ctx, config, None) {
@@ -230,14 +229,11 @@ pub fn show_folder_report(hwnd: HWND, report: &FolderReport) -> FolderChoice {
         TASKDIALOG_BUTTON { nButtonID: FOLDER_STOP_CHECKING, pszButtonText: w!("今後は確かめない") },
     ];
     let config = TASKDIALOGCONFIG {
-        cbSize: std::mem::size_of::<TASKDIALOGCONFIG>() as u32,
-        hwndParent: hwnd,
-        dwFlags: TDF_ALLOW_DIALOG_CANCELLATION | TDF_POSITION_RELATIVE_TO_WINDOW,
         pszWindowTitle: w!("保存先のフォルダの権限"),
         Anonymous1: TASKDIALOGCONFIG_0 { pszMainIcon: TD_WARNING_ICON },
         pszMainInstruction: w!("保存先のフォルダの権限を見直してください"),
         pszContent: PCWSTR(content.as_ptr()),
-        pszExpandedInformation: if details.is_empty() { PCWSTR::null() } else { PCWSTR(details.as_ptr()) },
+        pszExpandedInformation: optional_text(&details),
         pszFooter: w!("拒否の設定を含めた実際のアクセスまでは確かめていません。この確認は「設定」の「全般」で止められます。"),
         cButtons: buttons.len() as u32,
         pButtons: buttons.as_ptr(),
