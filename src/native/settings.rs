@@ -9,7 +9,7 @@
 //! 破棄する。破棄の入口はこの2つ（とビューアの破棄に伴う持たれたウィンドウの破棄）だけで、どれも OK の処理の途中では
 //! 起きない。設定画面自身はモーダル（メッセージボックスなど）を出さない（誤りはウィンドウの中の文字）。
 
-use std::cell::{Cell, RefCell};
+use std::cell::{Cell, Ref, RefCell, RefMut};
 use std::rc::Rc;
 
 use windows::core::{PCWSTR, PWSTR};
@@ -272,15 +272,69 @@ impl FormatRow {
     fn new() -> Self {
         Self { name: String::new(), action: FilterAction::Add, save: true, limit_text: "0".to_string() }
     }
+}
 
+/// 行を編集する一覧の行の型（形式フィルタの `FormatRow`・ウィンドウフィルタの `WindowFilter`）に共通のこと。
+trait ListRow {
+    /// 一覧の各列に出す文字
+    fn cells(&self) -> Vec<String>;
+    /// 追加のボタンで足す行
+    fn added() -> Self;
+}
+
+impl ListRow for FormatRow {
     fn cells(&self) -> Vec<String> {
         let action = ACTIONS.iter().find(|(a, _)| *a == self.action).map_or("", |(_, l)| l);
         vec![self.name.clone(), action.to_string(), yes_no(self.save), self.limit_text.clone()]
     }
+
+    fn added() -> Self {
+        Self::new()
+    }
 }
 
-fn window_cells(w: &WindowFilter) -> Vec<String> {
-    vec![w.title.clone(), w.class_name.clone(), yes_no(w.ignore)]
+impl ListRow for WindowFilter {
+    fn cells(&self) -> Vec<String> {
+        vec![self.title.clone(), self.class_name.clone(), yes_no(self.ignore)]
+    }
+
+    /// 空のタイトル・クラス名で、除外する
+    fn added() -> Self {
+        Self { title: String::new(), class_name: String::new(), ignore: true }
+    }
+}
+
+/// 一覧の行の `Vec` を、行の型を問わずに扱う（`Ctx::rows`・`Ctx::rows_mut`）。
+trait Rows {
+    fn row_count(&self) -> usize;
+    /// `index` の行の、一覧の各列に出す文字（範囲外なら None）
+    fn row_cells(&self, index: usize) -> Option<Vec<String>>;
+    /// 追加の行（`ListRow::added`）を最後に足し、その行の添字と一覧に出す文字を返す
+    fn push_added(&mut self) -> (usize, Vec<String>);
+    /// `index` の行を消し、残りの行数を返す（`index` は範囲内。呼び出し側が確かめる）
+    fn remove_row(&mut self, index: usize) -> usize;
+}
+
+impl<T: ListRow> Rows for Vec<T> {
+    fn row_count(&self) -> usize {
+        self.len()
+    }
+
+    fn row_cells(&self, index: usize) -> Option<Vec<String>> {
+        self.get(index).map(ListRow::cells)
+    }
+
+    fn push_added(&mut self) -> (usize, Vec<String>) {
+        let row = T::added();
+        let cells = row.cells();
+        self.push(row);
+        (self.len() - 1, cells)
+    }
+
+    fn remove_row(&mut self, index: usize) -> usize {
+        self.remove(index);
+        self.len()
+    }
 }
 
 fn yes_no(on: bool) -> String {
@@ -371,20 +425,30 @@ struct Ctx {
 }
 
 impl Ctx {
-    fn row_count(&self, page: usize) -> usize {
+    /// ページ `page` の一覧の行（読むだけ）。行を編集する一覧のページでなければ None。
+    fn rows(&self, page: usize) -> Option<Ref<'_, dyn Rows>> {
         match page {
-            PAGE_FORMAT => self.formats.borrow().len(),
-            PAGE_WINDOW => self.windows.borrow().len(),
-            _ => 0,
+            PAGE_FORMAT => Some(Ref::map(self.formats.borrow(), |rows| rows as &dyn Rows)),
+            PAGE_WINDOW => Some(Ref::map(self.windows.borrow(), |rows| rows as &dyn Rows)),
+            _ => None,
         }
     }
 
-    fn row_cells(&self, page: usize, index: usize) -> Option<Vec<String>> {
+    /// ページ `page` の一覧の行（書く）。行を編集する一覧のページでなければ None。
+    fn rows_mut(&self, page: usize) -> Option<RefMut<'_, dyn Rows>> {
         match page {
-            PAGE_FORMAT => self.formats.borrow().get(index).map(FormatRow::cells),
-            PAGE_WINDOW => self.windows.borrow().get(index).map(window_cells),
+            PAGE_FORMAT => Some(RefMut::map(self.formats.borrow_mut(), |rows| rows as &mut dyn Rows)),
+            PAGE_WINDOW => Some(RefMut::map(self.windows.borrow_mut(), |rows| rows as &mut dyn Rows)),
             _ => None,
         }
+    }
+
+    fn row_count(&self, page: usize) -> usize {
+        self.rows(page).map_or(0, |rows| rows.row_count())
+    }
+
+    fn row_cells(&self, page: usize, index: usize) -> Option<Vec<String>> {
+        self.rows(page)?.row_cells(index)
     }
 }
 
@@ -885,7 +949,7 @@ fn store_field(ctx: &Ctx, rl: &RowList, id: i32) {
                 IDC_WIN_IGNORE => row.ignore = ignore,
                 _ => return,
             }
-            window_cells(row)
+            row.cells()
         }
         _ => return,
     };
@@ -912,21 +976,9 @@ fn add_row(ctx: &Ctx, rl: &RowList) {
         return;
     };
     with_rows_changing(ctx, rl, || {
-        let (index, cells) = match rl.page {
-            PAGE_FORMAT => {
-                let row = FormatRow::new();
-                let cells = row.cells();
-                let mut rows = ctx.formats.borrow_mut();
-                rows.push(row);
-                (rows.len() - 1, cells)
-            }
-            _ => {
-                let row = WindowFilter { title: String::new(), class_name: String::new(), ignore: true };
-                let cells = window_cells(&row);
-                let mut rows = ctx.windows.borrow_mut();
-                rows.push(row);
-                (rows.len() - 1, cells)
-            }
+        // 借用は UI を呼ぶ前に手放す（`map` の中で終わる）
+        let Some((index, cells)) = ctx.rows_mut(rl.page).map(|mut rows| rows.push_added()) else {
+            return;
         };
         insert_row(list, index, &cells);
         select_row(list, Some(index));
@@ -948,17 +1000,9 @@ fn delete_row(ctx: &Ctx, rl: &RowList) {
         return;
     };
     with_rows_changing(ctx, rl, || {
-        let left = match rl.page {
-            PAGE_FORMAT => {
-                let mut rows = ctx.formats.borrow_mut();
-                rows.remove(index);
-                rows.len()
-            }
-            _ => {
-                let mut rows = ctx.windows.borrow_mut();
-                rows.remove(index);
-                rows.len()
-            }
+        // 借用は UI を呼ぶ前に手放す（`map` の中で終わる）
+        let Some(left) = ctx.rows_mut(rl.page).map(|mut rows| rows.remove_row(index)) else {
+            return;
         };
         unsafe {
             SendMessageW(list, LVM_DELETEITEM, Some(WPARAM(index)), None);
