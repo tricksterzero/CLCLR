@@ -74,10 +74,15 @@ impl Parts {
             .watcher
             .set_watch(enabled)
             .map_err(|e| format!("クリップボードの監視を{}できません: {e}", if enabled { "開始" } else { "停止" }));
+        self.sync_watch_icon();
+        result
+    }
+
+    /// トレイがあれば、アイコンを監視の実際の状態に合わせる。
+    fn sync_watch_icon(&self) {
         if let Some(tray) = &self.tray {
             tray.set_watch_icon(self.watcher.listening());
         }
-        result
     }
 
     /// 設定の反映（`App::apply_settings`）のうち、監視とホットキーの分。監視は実際の状態が `watch` と違うときだけ
@@ -163,7 +168,7 @@ pub struct App {
     tray_source: RefCell<Option<(Sender<TrayEvent>, viewer::Waker)>>,
     /// 設定の反映の途中（`apply_settings`。再入した反映は断る）
     applying: Cell<bool>,
-    /// 開いている設定画面（閉じると `on_settings_closed` が空にする。終了のときは `close_settings`）
+    /// 開いている設定画面（閉じたとき・終了のときに `close_settings` が空にする）
     settings: RefCell<Option<SettingsWindow>>,
     /// 自分への弱い参照（設定画面の OK・閉じたときの処理が `App` を呼ぶため。`bind_self` で入れる）
     me: RefCell<Weak<App>>,
@@ -322,7 +327,7 @@ impl App {
         });
         let on_closed: settings::OnClosed = Rc::new(move || {
             if let Some(app) = weak.upgrade() {
-                app.on_settings_closed();
+                app.close_settings();
             }
         });
         match SettingsWindow::create(Some(hwnd), base, on_ok, on_closed) {
@@ -331,13 +336,8 @@ impl App {
         }
     }
 
-    /// 設定画面が閉じた（設定画面の閉じる要求の処理から呼ばれる）。欄を先に空にしてから捨てる（ウィンドウを破棄する）。
-    fn on_settings_closed(&self) {
-        let window = self.settings.borrow_mut().take();
-        drop(window);
-    }
-
-    /// 終了のとき（メインのループを抜けた後、ビューアの後片付けの前）に設定画面を破棄する。欄を先に空にする。
+    /// 設定画面を捨てる（ウィンドウを破棄する）。欄を先に空にしてから捨てる。設定画面が閉じたとき（設定画面の
+    /// 閉じる要求の処理から）と、終了のとき（メインのループを抜けた後、ビューアの後片付けの前）に呼ぶ。
     pub fn close_settings(&self) {
         let window = self.settings.borrow_mut().take();
         drop(window);
@@ -436,9 +436,7 @@ impl App {
             // （設定ファイルは変えない。トレイを後から作るときは、実際の状態から作る）
             if matches!(&notice, Notice::Failure(f) if f.kind == ActionKind::CapturePanic) && !self.exiting.get() {
                 if let Some(parts) = self.parts.borrow().as_ref() {
-                    if let Some(tray) = &parts.tray {
-                        tray.set_watch_icon(parts.watcher.listening());
-                    }
+                    parts.sync_watch_icon();
                 }
             }
             let notify = !self.exiting.get()
