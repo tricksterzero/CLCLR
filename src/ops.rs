@@ -384,37 +384,38 @@ impl Core {
     /// ピン留めの項目（またはフォルダ）を消す。pinned.toml へ書けてからメモリに反映し、配下の
     /// blob を消す（失敗したらメモリも blob も変えない）。
     pub fn delete_pinned(&self, id: Uuid) -> Result<(), OpError> {
-        let _scope = self.begin()?;
-        let mut nodes = self.with_service(|s| s.pinned.clone())?;
-        let node = store::remove_node(&mut nodes, id).ok_or(OpError::NotFound)?;
-        self.inner.storage.save_pinned(&nodes)?;
-        self.with_service(|s| s.set_pinned(nodes))?;
-        let mut metas = Vec::new();
-        store::collect_item_metas(&node, &mut metas);
-        remove_item_blobs(&self.inner.storage, &metas);
+        let scope = self.begin()?;
+        let removed = self.edit_pinned(&scope, |nodes| {
+            store::remove_node(nodes, id).map(Some).ok_or(OpError::NotFound)
+        })?;
+        if let Some(node) = removed {
+            let mut metas = Vec::new();
+            store::collect_item_metas(&node, &mut metas);
+            remove_item_blobs(&self.inner.storage, &metas);
+        }
         Ok(())
     }
 
     /// `parent`（None はルート）の子の末尾に、`title` の名前のフォルダを作る。名前は
     /// 前後の空白を除いて保存する。pinned.toml へ書けてからメモリに反映する。
     pub fn create_folder(&self, parent: Option<Uuid>, title: &str) -> Result<(), OpError> {
-        let _scope = self.begin()?;
+        let scope = self.begin()?;
         let name = store::normalize_folder_name(title);
         if name.is_empty() {
             return Err(OpError::InvalidName);
         }
-        let mut nodes = self.with_service(|s| s.pinned.clone())?;
-        let children = store::children_mut(&mut nodes, parent).ok_or(OpError::TargetNotFound)?;
-        if store::has_sibling_folder_named(children, name, None) {
-            return Err(OpError::DuplicateName);
-        }
-        children.push(PinnedNode::Folder(store::PinnedFolder {
-            id: Uuid::new_v4(),
-            title: name.to_string(),
-            children: Vec::new(),
-        }));
-        self.inner.storage.save_pinned(&nodes)?;
-        self.with_service(|s| s.set_pinned(nodes))?;
+        self.edit_pinned(&scope, |nodes| {
+            let children = store::children_mut(nodes, parent).ok_or(OpError::TargetNotFound)?;
+            if store::has_sibling_folder_named(children, name, None) {
+                return Err(OpError::DuplicateName);
+            }
+            children.push(PinnedNode::Folder(store::PinnedFolder {
+                id: Uuid::new_v4(),
+                title: name.to_string(),
+                children: Vec::new(),
+            }));
+            Ok(Some(()))
+        })?;
         Ok(())
     }
 
@@ -422,30 +423,30 @@ impl Core {
     /// 空なら `InvalidName`、今の名前と（正規化して）同じなら何もしない（既にある同名の兄弟が
     /// あってもエラーにしない）、自分以外の兄弟に同じ名前があれば `DuplicateName`。
     pub fn rename_folder(&self, id: Uuid, title: &str) -> Result<(), OpError> {
-        let _scope = self.begin()?;
-        let mut nodes = self.with_service(|s| s.pinned.clone())?;
-        let current = store::find_folder(&nodes, id).ok_or(OpError::NotFound)?.title.clone();
-        let name = store::normalize_folder_name(title);
-        if name.is_empty() {
-            return Err(OpError::InvalidName);
-        }
-        if name == store::normalize_folder_name(&current) {
-            return Ok(());
-        }
-        let parent = store::parent_of(&nodes, id).ok_or(OpError::NotFound)?;
-        let siblings = store::children_mut(&mut nodes, parent).ok_or(OpError::NotFound)?;
-        if store::has_sibling_folder_named(siblings, name, Some(id)) {
-            return Err(OpError::DuplicateName);
-        }
-        for node in siblings.iter_mut() {
-            if let PinnedNode::Folder(folder) = node {
-                if folder.id == id {
-                    folder.title = name.to_string();
+        let scope = self.begin()?;
+        self.edit_pinned(&scope, |nodes| {
+            let current = store::find_folder(nodes, id).ok_or(OpError::NotFound)?.title.clone();
+            let name = store::normalize_folder_name(title);
+            if name.is_empty() {
+                return Err(OpError::InvalidName);
+            }
+            if name == store::normalize_folder_name(&current) {
+                return Ok(None);
+            }
+            let parent = store::parent_of(nodes, id).ok_or(OpError::NotFound)?;
+            let siblings = store::children_mut(nodes, parent).ok_or(OpError::NotFound)?;
+            if store::has_sibling_folder_named(siblings, name, Some(id)) {
+                return Err(OpError::DuplicateName);
+            }
+            for node in siblings.iter_mut() {
+                if let PinnedNode::Folder(folder) = node {
+                    if folder.id == id {
+                        folder.title = name.to_string();
+                    }
                 }
             }
-        }
-        self.inner.storage.save_pinned(&nodes)?;
-        self.with_service(|s| s.set_pinned(nodes))?;
+            Ok(Some(()))
+        })?;
         Ok(())
     }
 
@@ -453,22 +454,22 @@ impl Core {
     /// 空白を除き、空なら自動の名前（ピン留めしたときと同じく、テキストの1行目。テキストが無い・blob を
     /// 読めなければ名前なし）に戻す。今と同じなら保存しない。pinned.toml へ書けてからメモリに反映する。
     pub fn rename_pinned_item(&self, id: Uuid, name: &str) -> Result<(), OpError> {
-        let _scope = self.begin()?;
-        let mut nodes = self.with_service(|s| s.pinned.clone())?;
-        let meta = store::find_item_mut(&mut nodes, id).ok_or(OpError::NotFound)?;
-        let name = name.trim();
-        let title = if name.is_empty() {
-            // blob の読み込みは操作用のロックの中・サービスのロックの外
-            self.inner.storage.load_text_preview(meta).as_deref().and_then(auto_title)
-        } else {
-            Some(name.to_string())
-        };
-        if meta.title == title {
-            return Ok(());
-        }
-        meta.title = title;
-        self.inner.storage.save_pinned(&nodes)?;
-        self.with_service(|s| s.set_pinned(nodes))?;
+        let scope = self.begin()?;
+        self.edit_pinned(&scope, |nodes| {
+            let meta = store::find_item_mut(nodes, id).ok_or(OpError::NotFound)?;
+            let name = name.trim();
+            let title = if name.is_empty() {
+                // blob の読み込みは操作用のロックの中・サービスのロックの外
+                self.inner.storage.load_text_preview(meta).as_deref().and_then(auto_title)
+            } else {
+                Some(name.to_string())
+            };
+            if meta.title == title {
+                return Ok(None);
+            }
+            meta.title = title;
+            Ok(Some(()))
+        })?;
         Ok(())
     }
 
@@ -478,19 +479,16 @@ impl Core {
     /// `IntoItself`、フォルダを別の親へ移すとき入れる先に同じ名前のフォルダがあれば `DuplicateName`。
     /// 今と同じ位置なら何もしない。blob は触らない。pinned.toml へ書けてからメモリに反映する。
     pub fn move_pinned(&self, id: Uuid, to: Option<Uuid>, before: Option<Uuid>) -> Result<(), OpError> {
-        let _scope = self.begin()?;
-        let mut nodes = self.with_service(|s| s.pinned.clone())?;
-        let moved = store::move_node(&mut nodes, id, to, before).map_err(|e| match e {
-            store::MoveError::NotFound => OpError::NotFound,
-            store::MoveError::TargetNotFound => OpError::TargetNotFound,
-            store::MoveError::IntoItself => OpError::IntoItself,
-            store::MoveError::DuplicateName => OpError::DuplicateName,
+        let scope = self.begin()?;
+        self.edit_pinned(&scope, |nodes| {
+            let moved = store::move_node(nodes, id, to, before).map_err(|e| match e {
+                store::MoveError::NotFound => OpError::NotFound,
+                store::MoveError::TargetNotFound => OpError::TargetNotFound,
+                store::MoveError::IntoItself => OpError::IntoItself,
+                store::MoveError::DuplicateName => OpError::DuplicateName,
+            })?;
+            Ok(moved.then_some(()))
         })?;
-        if !moved {
-            return Ok(());
-        }
-        self.inner.storage.save_pinned(&nodes)?;
-        self.with_service(|s| s.set_pinned(nodes))?;
         Ok(())
     }
 
@@ -498,14 +496,30 @@ impl Core {
     /// フォルダかは問わない）。対象が無ければ `NotFound`、先頭・末尾で動かせなければ何もしない。blob は
     /// 触らない。pinned.toml へ書けてからメモリに反映する。
     pub fn reorder_pinned(&self, id: Uuid, direction: store::Direction) -> Result<(), OpError> {
-        let _scope = self.begin()?;
+        let scope = self.begin()?;
+        self.edit_pinned(&scope, |nodes| {
+            let shifted = store::shift_node(nodes, id, direction).ok_or(OpError::NotFound)?;
+            Ok(shifted.then_some(()))
+        })?;
+        Ok(())
+    }
+
+    /// ピン留めのコピーを `edit` で書き換え、`edit` が `Some` を返したら pinned.toml へ書いてから
+    /// メモリに反映し、その値を返す（書けなければメモリは変えない）。`None` なら何も保存せず `None`、
+    /// `edit` の `Err` はそのまま返す。操作用のロック（`_scope`）を持って呼ぶので、コピーを取ってから
+    /// 反映するまでの間にピン留めは変わらない。`edit` はサービスのロックの外で呼ぶ（blob を読んでよい）。
+    fn edit_pinned<R>(
+        &self,
+        _scope: &Scope<'_>,
+        edit: impl FnOnce(&mut Vec<PinnedNode>) -> Result<Option<R>, OpError>,
+    ) -> Result<Option<R>, OpError> {
         let mut nodes = self.with_service(|s| s.pinned.clone())?;
-        if !store::shift_node(&mut nodes, id, direction).ok_or(OpError::NotFound)? {
-            return Ok(());
-        }
+        let Some(out) = edit(&mut nodes)? else {
+            return Ok(None);
+        };
         self.inner.storage.save_pinned(&nodes)?;
         self.with_service(|s| s.set_pinned(nodes))?;
-        Ok(())
+        Ok(Some(out))
     }
 
     // --- 読む操作 ---
