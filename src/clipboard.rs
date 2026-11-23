@@ -773,7 +773,7 @@ fn worker_loop(
         // 設定は変更イベントごとにスナップショットを取る（設定画面からの
         // 実行時変更を次のキャプチャから反映しつつ、Win32呼び出し中に
         // ロックを保持しないため）
-        let config = config.read().unwrap_or_else(|p| p.into_inner()).clone();
+        let config = crate::config::read(&config).clone();
         let interval = Duration::from_millis(config.history.add_interval_ms.max(1));
 
         // ウィンドウフィルタは、変更の通知を受けた瞬間の前面のウィンドウ（ほとんどはコピー元。通知を受ける前に切り替えられると
@@ -976,7 +976,7 @@ impl ClipboardWatcher {
             create_message_window(window_changed_tx).map(|hwnd| (hwnd, ()))
         })?;
 
-        let watch = config.read().unwrap_or_else(|p| p.into_inner()).general.clipboard_watch;
+        let watch = crate::config::read(&config).general.clipboard_watch;
         if watch {
             if let Err(e) = unsafe { AddClipboardFormatListener(hwnd) } {
                 // 失敗時はここまでに作ったウィンドウ・スレッドを片付けてから返す（残すとリークする）

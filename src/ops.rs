@@ -178,7 +178,7 @@ impl Core {
     /// データディレクトリを指定して開く。起動時の切り詰めで押し出した項目も、他の押し出しと
     /// 同じ後始末に通す（失敗したら、あとで消し直す対象として残す）。
     pub fn open_at(data_dir: std::path::PathBuf, config: Arc<RwLock<Config>>) -> Result<Self, StorageError> {
-        let cfg = config.read().unwrap_or_else(|p| p.into_inner()).clone();
+        let cfg = crate::config::read(&config).clone();
         let (service, evicted) = HistoryService::open_at(data_dir, &cfg)?;
         let storage = service.storage_handle();
         let core = Core {
@@ -245,7 +245,7 @@ impl Core {
 
     /// 設定のコピー（操作用のロックを取った後に取る。1つの操作の中では同じコピーを使う）。
     fn cfg(&self) -> Config {
-        self.inner.config.read().unwrap_or_else(|p| p.into_inner()).clone()
+        crate::config::read(&self.inner.config).clone()
     }
 
     fn with_service<R>(&self, f: impl FnOnce(&mut HistoryService) -> R) -> Result<R, OpError> {

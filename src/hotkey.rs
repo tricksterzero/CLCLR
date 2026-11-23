@@ -300,7 +300,7 @@ fn reset_double_press(hwnd: HWND, ctx: &HotkeyContext) {
 /// 有効なアクションが無ければフック自体を張らない）。フックは専用のスレッドに張る（`HookThread`）。
 /// フックを張れなかったときは、その説明を返す。
 fn sync_keyboard_hook(hwnd: HWND, ctx: &HotkeyContext) -> Option<String> {
-    let want = ctx.config.read().unwrap().hotkey.any_double_press();
+    let want = crate::config::read(&ctx.config).hotkey.any_double_press();
     let has = ctx.hook.borrow().is_some();
     if want && !has {
         reset_double_press(hwnd, ctx);
@@ -398,7 +398,7 @@ fn on_double_press_timer(hwnd: HWND, ctx: &HotkeyContext) {
     let Some(vk) = fired else {
         return;
     };
-    let hk = ctx.config.read().unwrap().hotkey.clone();
+    let hk = crate::config::read(&ctx.config).hotkey.clone();
     let action = match vk {
         v if v == VK_CONTROL.0 as u32 => hk.double_press_ctrl,
         v if v == VK_SHIFT.0 as u32 => hk.double_press_shift,
@@ -722,7 +722,7 @@ fn show_popup_menu(hwnd: HWND, ctx: &HotkeyContext, use_caret: bool, content: Me
     let focus = capture_focus();
 
     // ロック順序: configのガードを手放してからserviceを取る（他スレッドと同順）
-    let config = ctx.config.read().unwrap().clone();
+    let config = crate::config::read(&ctx.config).clone();
     // サービスのロックの中では行のコピーだけを取り、サムネイルのファイルはロックの外で読む
     let Some(mut layout) =
         ctx.core.read(|service| build_menu_layout(&service.history, &service.pinned, &config, content))
@@ -824,7 +824,7 @@ fn send_pick(hwnd: HWND, ctx: &HotkeyContext, id: Uuid, pinned: bool, keys: Pick
         }
     };
     let (delete_on_send, auto_paste, text_cfg) = {
-        let cfg = ctx.config.read().unwrap();
+        let cfg = crate::config::read(&ctx.config);
         (cfg.history.delete_on_send, cfg.hotkey.auto_paste, cfg.tools.text.clone())
     };
     let entry = entry_for_send(entry, pinned, keys.text_only, &text_cfg);
@@ -905,7 +905,7 @@ fn entry_for_send(
 
 /// 登録できなかったときは、その説明を返す（設定の値が登録できないものだったときも）。無効なら何もしない。
 fn register_from_config(hwnd: HWND, config: &Arc<RwLock<Config>>) -> Option<String> {
-    let hotkey = config.read().unwrap().hotkey.popup_menu.clone();
+    let hotkey = crate::config::read(&config).hotkey.popup_menu.clone();
     let (modifiers, vk) = match to_win32(&hotkey) {
         Ok(Some(registration)) => registration,
         Ok(None) => return None,

@@ -174,7 +174,7 @@ fn hotkey_problems_message(problems: &[String]) -> Option<String> {
 /// 行う（`restore_latest_entry`）。
 fn sync_clipboard_on_start(config: &RwLock<Config>, core: &Core, watcher: &ClipboardWatcher) {
     let (sync_on_start, watch_enabled) = {
-        let c = config.read().unwrap();
+        let c = crate::config::read(&config);
         (c.general.startup_clipboard_sync, c.general.clipboard_watch)
     };
     if !sync_on_start {
@@ -289,7 +289,7 @@ fn main() {
     let app = Rc::new(App::new(Arc::clone(&config), core.clone(), tray_rx, hotkey_rx));
     App::bind_self(&app);
     let (viewer_size, viewer_position) = {
-        let general = &config.read().unwrap().general;
+        let general = &crate::config::read(&config).general;
         let [w, h] = general.viewer_size();
         ((w as u32, h as u32), general.viewer_position.map(|[x, y]| (x, y)))
     };
@@ -302,7 +302,7 @@ fn main() {
         }
     };
     let waker = viewer.waker();
-    viewer::set_topmost(viewer.hwnd(), config.read().unwrap().general.viewer_always_on_top);
+    viewer::set_topmost(viewer.hwnd(), crate::config::read(&config).general.viewer_always_on_top);
 
     // 画像（一覧のサムネイル・プレビュー）の読み込みスレッド。依頼の送り手はビューアのウィンドウが持ち、
     // ウィンドウの破棄で手放すので、スレッドはその後に終わる
@@ -351,7 +351,7 @@ fn main() {
                 // 履歴に入ったら（インデックスを書けなかったときも）、設定に従って追加音を鳴らす
                 if ops::capture_added(&result) {
                     let sound = {
-                        let c = sound_config.read().unwrap_or_else(|p| p.into_inner());
+                        let c = crate::config::read(&sound_config);
                         c.history.sound_on_add.then(|| c.history.sound_file.clone())
                     };
                     if let Some(file) = sound {
@@ -397,7 +397,7 @@ fn main() {
     }
     // 保存先のフォルダの権限を確かめる（専用の作業スレッド。起動は待たない）。結果は失敗の通知先に届き、
     // ビューアが警告する（非表示で起動していても、警告があればビューアを出す）
-    if config.read().unwrap().general.check_folder_permissions {
+    if crate::config::read(&config).general.check_folder_permissions {
         native::actions::spawn_folder_check(failures, std::env::current_exe());
     }
 
@@ -406,7 +406,7 @@ fn main() {
     // トレイ（設定で無効なら作らない。その場合はウィンドウを閉じると終了する）。設定の反映で実行中に作るときも同じ
     // 送り手と起こし方を使う。アイコンは監視の実際の状態で決める
     app.attach_tray_source(tray_tx.clone(), waker);
-    let tray = if config.read().unwrap().general.show_trayicon {
+    let tray = if crate::config::read(&config).general.show_trayicon {
         match tray::Tray::spawn(watcher.watch_state(), tray_tx, move || waker.wake()) {
             Ok(t) => Some(t),
             Err(e) => {
@@ -437,7 +437,7 @@ fn main() {
     // 非表示起動はトレイのアイコンを付けられたときだけ（アイコンが無いとウィンドウへ戻る手段が見えないため。
     // タスクバーができる前の登録で付けられなかった場合も表示して起動する）
     let start_hidden =
-        config.read().unwrap().general.start_hidden && tray.as_ref().is_some_and(tray::Tray::icon_shown);
+        crate::config::read(&config).general.start_hidden && tray.as_ref().is_some_and(tray::Tray::icon_shown);
     app.set_parts(Parts { watcher, tray, hotkeys });
     // 登録できなかった（他のアプリが同じキーを使っている等）ときも、スレッドは動いているので
     // 続行する。ダイアログの間もトレイの操作が届くよう、スレッド群を渡し終えてから知らせる

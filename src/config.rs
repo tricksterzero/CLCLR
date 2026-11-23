@@ -7,8 +7,23 @@
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::{PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard};
 
 use serde::{Deserialize, Serialize};
+
+// --- 共有の設定のロック ---
+
+/// 共有の設定を読む。ロックが poison していても（書いている途中で panic した）中身を使って続ける（`write` の
+/// 決まりで、途中で止まっても各フィールドは正しい値のままなので、止まるより続けるほうを選ぶ）。
+pub fn read(config: &RwLock<Config>) -> RwLockReadGuard<'_, Config> {
+    config.read().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// 共有の設定を書く。poison の扱いは `read` と同じ。書く側は、ロックを持っている間はフィールドへの代入・
+/// 丸ごとの置き換えだけをし、panic しうる処理（ファイルの読み書き・メッセージの送信など）をしない。
+pub fn write(config: &RwLock<Config>) -> RwLockWriteGuard<'_, Config> {
+    config.write().unwrap_or_else(PoisonError::into_inner)
+}
 
 // --- Config ---
 

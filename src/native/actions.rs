@@ -719,7 +719,7 @@ impl<E: Effects> Worker<E> {
             return Ok(());
         }
         let (delete_on_send, text_cfg) = {
-            let cfg = self.config.read().unwrap_or_else(|p| p.into_inner());
+            let cfg = crate::config::read(&self.config);
             (cfg.history.delete_on_send, cfg.tools.text.clone())
         };
         let entry = if pinned { convert_entry_date(entry, &text_cfg, || DateText::now(&text_cfg)) } else { entry };
@@ -735,7 +735,7 @@ impl<E: Effects> Worker<E> {
         let Some(text) = entry.formats.iter().find(|f| f.format_name == "CF_UNICODETEXT") else {
             return Ok(());
         };
-        let cfg = self.config.read().unwrap_or_else(|p| p.into_inner()).tools.text.clone();
+        let cfg = crate::config::read(&self.config).tools.text.clone();
         let converted = transform.apply(&utf16_text(&text.data), &cfg);
         let formats =
             [Format { format_name: "CF_UNICODETEXT".to_string(), format_id: 13, data: utf16_bytes(&converted) }];

@@ -319,7 +319,7 @@ impl App {
             eprintln!("設定画面を開けません（App が結び付いていません）");
             return;
         }
-        let base = self.config.read().unwrap().clone();
+        let base = crate::config::read(&self.config).clone();
         let ok_app = weak.clone();
         let on_ok: settings::OnOk = Rc::new(move |base, draft| match ok_app.upgrade() {
             Some(app) => app.apply_settings(hwnd, base, draft).map(|_| ()),
@@ -430,7 +430,7 @@ impl App {
         if notices.is_empty() {
             return;
         }
-        let notify_actions = self.config.read().unwrap().general.notify_action_errors;
+        let notify_actions = crate::config::read(&self.config).general.notify_action_errors;
         for notice in notices {
             // 取り込みのパニックで、ワーカーが監視を止めた（止められなかった）。トレイのアイコンを実際の状態に合わせる
             // （設定ファイルは変えない。トレイを後から作るときは、実際の状態から作る）
@@ -579,10 +579,10 @@ impl App {
 
     /// 「今後は確かめない」: 設定ファイルに書けてから共有の設定に反映する。書けなければ知らせる（次の起動でまた確かめる）。
     fn stop_folder_check(&self) {
-        let mut next = self.config.read().unwrap().clone();
+        let mut next = crate::config::read(&self.config).clone();
         next.general.check_folder_permissions = false;
         match next.save(&self.config_path) {
-            Ok(()) => self.config.write().unwrap().general.check_folder_permissions = false,
+            Ok(()) => crate::config::write(&self.config).general.check_folder_permissions = false,
             Err(e) => {
                 let message = format!("「今後は確かめない」を設定ファイルに保存できませんでした（次の起動でまた確かめます）: {e}");
                 self.queue_settings_failure(message);
@@ -650,7 +650,7 @@ impl App {
         let enabled = !parts.watcher.listening();
         match parts.switch_watch(enabled) {
             Ok(()) => {
-                self.config.write().unwrap().general.clipboard_watch = enabled;
+                crate::config::write(&self.config).general.clipboard_watch = enabled;
                 self.save_config();
             }
             Err(message) => eprintln!("{message}"),
@@ -659,7 +659,7 @@ impl App {
 
     /// 設定ファイルへ書く（小さな TOML の書き込み。メインスレッドで行う）。
     fn save_config(&self) {
-        if let Err(e) = self.config.read().unwrap().save(&self.config_path) {
+        if let Err(e) = crate::config::read(&self.config).save(&self.config_path) {
             eprintln!("設定の保存に失敗: {e}");
         }
     }
@@ -667,7 +667,7 @@ impl App {
     /// 最前面に表示の切り替え（「ツール」から）。設定ファイルにも反映し、次の起動でも使う。
     fn toggle_topmost(&self, hwnd: HWND) {
         let on = {
-            let mut cfg = self.config.write().unwrap();
+            let mut cfg = crate::config::write(&self.config);
             cfg.general.viewer_always_on_top = !cfg.general.viewer_always_on_top;
             cfg.general.viewer_always_on_top
         };
@@ -685,7 +685,7 @@ impl App {
         };
         let size = (w.max(crate::config::VIEWER_MIN_WIDTH), h.max(crate::config::VIEWER_MIN_HEIGHT));
         let position = Some([x, y]);
-        let mut next = self.config.read().unwrap().clone();
+        let mut next = crate::config::read(&self.config).clone();
         if (next.general.viewer_width, next.general.viewer_height) == size && next.general.viewer_position == position {
             return;
         }
@@ -694,7 +694,7 @@ impl App {
         next.general.viewer_position = position;
         match next.save(&self.config_path) {
             Ok(()) => {
-                let mut cfg = self.config.write().unwrap();
+                let mut cfg = crate::config::write(&self.config);
                 cfg.general.viewer_width = size.0;
                 cfg.general.viewer_height = size.1;
                 cfg.general.viewer_position = position;
@@ -728,10 +728,10 @@ impl App {
         let _applying = BusyGuard::enter(&self.applying);
 
         // 再入しない区間
-        let current = self.config.read().unwrap().clone();
+        let current = crate::config::read(&self.config).clone();
         let merged = merge_edit(base, draft, &current).map_err(|e| ApplyError::Save(e.to_string()))?;
         merged.save(&self.config_path).map_err(|e| ApplyError::Save(e.to_string()))?;
-        *self.config.write().unwrap() = merged.clone();
+        *crate::config::write(&self.config) = merged.clone();
 
         let effects = settings::effects(&current, &merged);
         // 終了の要求・セッションの終了が来ていれば、残りを反映せずに止める
@@ -831,7 +831,7 @@ impl App {
     /// false のことがあるため、`on_shown` からはこちらを呼ぶ）。
     fn rebuild(&self, hwnd: HWND, source_changed: bool) {
         self.dirty.set(false);
-        let grouping = self.config.read().unwrap().history.grouping.clone();
+        let grouping = crate::config::read(&self.config).history.grouping.clone();
         let needle = self.needle.borrow().clone();
         let current = self.source.get();
         let read = self.core.read(|service| {
