@@ -2,7 +2,8 @@
 //!
 //! 履歴（History）もピン留め（PinnedNode）もフルデータは持たず、メタデータ
 //! （EntryMeta）だけをメモリに置く（遅延ロード。起動時間とメモリ常駐量を
-//! 抑えるため）。永続化・blob読み込みはservice.rsがstorage.rsと接続して行う。
+//! 抑えるため）。永続化はops.rsの`Core`が、blobの読み込みはservice.rsの`EntrySource`が、
+//! storage.rsを使って行う。
 //!
 //! ピン留め（C版の regist 相当。CLCLRでは「ピン留め」に改称）:
 //! C版はchild/nextによる連結リストでツリーを表現していたが、ここではVecに置き換えている。

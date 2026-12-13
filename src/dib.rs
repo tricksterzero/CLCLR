@@ -129,8 +129,8 @@ pub fn dib_to_webp(dib: &[u8]) -> Result<Vec<u8>> {
     Ok(out)
 }
 
-/// サムネイルの長辺ピクセル数。一覧・将来のポップアップメニュー（C版は既定32px）
-/// の両方をhidpi込みでカバーする値。
+/// サムネイルの長辺ピクセル数。ビューアの一覧とポップアップメニューの行（どちらも 96 DPI で 32px。
+/// C版の既定も32px）を、高 DPI でもこのサムネイルから縮めて描けるようにした値。
 pub const THUMB_LONG_EDGE: u32 = 128;
 
 /// CF_DIB からサムネイル（長辺 `THUMB_LONG_EDGE` px）の WebP を生成する。

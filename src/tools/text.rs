@@ -253,7 +253,7 @@ fn format_now(format: &str, kind: FormatKind) -> String {
     use windows::core::PCWSTR;
     use windows::Win32::Globalization::{GetDateFormatW, GetTimeFormatW};
 
-    // LOCALE_USER_DEFAULT（winnls.h）。windows crateは定数を別featureに置くため直接定義
+    // LOCALE_USER_DEFAULT（winnls.h）の値
     const LOCALE_USER_DEFAULT: u32 = 0x0400;
 
     let format_wide: Vec<u16>;
