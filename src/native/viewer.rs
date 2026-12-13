@@ -441,6 +441,10 @@ pub trait ViewerHandler {
     fn pinned_title(&self, id: Uuid) -> Option<Option<String>>;
     /// 名前の変更のダイアログで「OK」を押した（空なら自動の名前に戻す。ダイアログが閉じた後に呼ぶ）。
     fn on_rename_pinned(&self, hwnd: HWND, id: Uuid, title: String);
+    /// 隠すときに、読み終えた一覧のサムネイルを残すか（表示し直したときに読み直さないため）。隠すたびに聞く。
+    fn keeps_list_thumbnails(&self) -> bool {
+        false
+    }
 }
 
 /// 他スレッドからビューアのウィンドウを起こすための値。HWND は `Send` でないため整数で持つ。
@@ -562,7 +566,7 @@ struct ViewState {
     /// ツリー項目の lParam（添字）→ 表示対象
     tree_tokens: Vec<Source>,
     /// 一覧のサムネイル（None は読み込みを頼んだところ）。一覧にある項目の分だけ持ち、
-    /// 隠したら全部捨てる
+    /// 隠したら捨てる（ハンドラが残すと答えたときは、読み終えたものだけ残す。`release_images`）
     thumbs: HashMap<Uuid, Option<Bitmap>>,
     /// 画像の依頼の世代。隠したときに進め、古い世代の結果を捨てる
     generation: u64,
@@ -1419,7 +1423,8 @@ fn apply_dpi(hwnd: HWND, ctx: &WindowCtx, dpi: u32) {
     set_window_icons(hwnd);
     drop(old);
     set_row_height(hwnd);
-    release_images(ctx);
+    // サムネイルは前の DPI の大きさなので、設定によらず捨てる
+    release_images(ctx, false);
     layout(hwnd);
     unsafe {
         let _ = InvalidateRect(Some(hwnd), None, true);
@@ -2316,12 +2321,17 @@ fn refit_preview(hwnd: HWND, ctx: &WindowCtx) {
     }
 }
 
-/// 隠したときの後片付け: 世代を進め（読み込み中の結果を捨てる）、サムネイルとプレビューの
-/// 画像を解放する。
-fn release_images(ctx: &WindowCtx) {
+/// 隠したとき・DPI が変わったときの後片付け: 世代を進め（読み込み中の結果を捨てる）、サムネイルとプレビューの
+/// 画像を解放する。`keep_thumbs` なら、読み終えたサムネイルは残し、読み込みを待っているものだけを捨てる
+/// （待っている項目の None を残すと、表示し直したときに読み込みを頼み直さず、種別アイコンのままになる）。
+fn release_images(ctx: &WindowCtx, keep_thumbs: bool) {
     let mut view = ctx.view.borrow_mut();
     view.generation += 1;
-    view.thumbs.clear();
+    if keep_thumbs {
+        view.thumbs.retain(|_, bitmap| bitmap.is_some());
+    } else {
+        view.thumbs.clear();
+    }
     view.clear_preview();
     if let Some(link) = ctx.images.borrow().as_ref() {
         link.with_wanted(|wanted| wanted.clear());
@@ -2913,7 +2923,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
                         handler.on_shown(hwnd);
                     } else {
                         let _ = KillTimer(Some(hwnd), AGE_TIMER_ID);
-                        release_images(ctx);
+                        release_images(ctx, handler.keeps_list_thumbnails());
                         handler.on_hidden(hwnd);
                     }
                 }
@@ -3141,6 +3151,8 @@ mod tests {
         tools: RefCell<Vec<ToolCommand>>,
         /// 閉じる操作でウィンドウを隠す（アプリのトレイがあるときと同じ）
         hide_on_close: Cell<bool>,
+        /// `keeps_list_thumbnails` が返すもの（アプリの設定 `memory_for_speed` がオンのときと同じ）
+        keep_thumbs: Cell<bool>,
         /// ツリーの右クリックメニューを求められた項目
         tree_menu_requests: RefCell<Vec<Source>>,
         /// `tree_menu` が返すもの（None ならメニューを出さない）
@@ -3212,6 +3224,9 @@ mod tests {
         }
         fn on_end_session(&self, _hwnd: HWND) {
             self.end_sessions.set(self.end_sessions.get() + 1);
+        }
+        fn keeps_list_thumbnails(&self) -> bool {
+            self.keep_thumbs.get()
         }
     }
 
@@ -3622,6 +3637,60 @@ mod tests {
         assert_eq!(view.generation, before + 1);
     }
 
+    /// ハンドラが残すと答えたら、隠しても読み終えたサムネイルは残し、読み込みを待っているものは捨てる。
+    /// 世代は進め、プレビューの画像は捨てる。
+    #[test]
+    fn hiding_keeps_loaded_thumbnails_when_handler_asks() {
+        let _gui = crate::tray::lock_gui_resource_tests();
+        let (window, recorder) = create_test_window();
+        recorder.keep_thumbs.set(true);
+        let ctx = unsafe { ctx_ref(window.hwnd()).unwrap() };
+        let (loaded_id, waiting_id) = (Uuid::new_v4(), Uuid::new_v4());
+        {
+            let mut view = ctx.view.borrow_mut();
+            view.thumbs.insert(loaded_id, Bitmap::from_bgra(2, 1, &[255; 8]));
+            view.thumbs.insert(waiting_id, None);
+            view.preview_wanted = Some(loaded_id);
+            view.preview_image = Bitmap::from_bgra(2, 1, &[255; 8]);
+        }
+        let before = ctx.view.borrow().generation;
+        unsafe { SendMessageW(window.hwnd(), WM_SHOWWINDOW, Some(WPARAM(0)), Some(LPARAM(0))) };
+        let view = ctx.view.borrow();
+        assert!(matches!(view.thumbs.get(&loaded_id), Some(Some(_))), "読み終えたサムネイルを捨てた");
+        assert!(!view.thumbs.contains_key(&waiting_id), "読み込みを待っているサムネイルを残した");
+        assert!(view.preview_image.is_none() && view.preview_wanted.is_none());
+        assert_eq!(view.generation, before + 1);
+    }
+
+    /// 残したサムネイルは、表示し直したときにそのまま描き、読み込みを頼み直さない。隠したときに読み込みを
+    /// 待っていた行は、表示し直したときに頼み直す。
+    #[test]
+    fn kept_thumbnails_are_drawn_without_new_request_after_showing_again() {
+        let _gui = crate::tray::lock_gui_resource_tests();
+        let (window, recorder) = create_test_window();
+        recorder.keep_thumbs.set(true);
+        let (req_rx, res_tx, _wanted) = attach_test_link_with_wanted(&window);
+        let (a, b) = (
+            Row { thumb: Some("a.thumb.webp".into()), ..row("a") },
+            Row { thumb: Some("b.thumb.webp".into()), ..row("b") },
+        );
+        set_rows(window.hwnd(), vec![a.clone(), b.clone()], false);
+        show_and_paint(&window);
+        let generation = unsafe { ctx_ref(window.hwnd()).unwrap() }.view.borrow().generation;
+        // a だけ届いてから隠す（b は読み込みを待ったまま）
+        res_tx.send(loaded(generation, a.id, Purpose::ListThumb)).unwrap();
+        unsafe { SendMessageW(window.hwnd(), WM_APP_IMAGE, None, None) };
+        unsafe {
+            let _ = ShowWindow(window.hwnd(), SW_HIDE);
+        }
+        let _ = req_rx.try_iter().count();
+
+        show_and_paint(&window);
+        let requested: Vec<Uuid> = req_rx.try_iter().filter(|r| r.purpose == Purpose::ListThumb).map(|r| r.id).collect();
+        assert!(!requested.contains(&a.id), "残したサムネイルの読み込みを頼み直した");
+        assert!(requested.contains(&b.id), "待っていたサムネイルの読み込みを頼み直していない");
+    }
+
     /// 画像のプレビューは EDIT の代わりに画像の子ウィンドウを出し、その大きさに収めた読み込みを頼む。
     /// テキストのプレビューに戻すと画像の子ウィンドウを隠す。
     #[test]
@@ -3804,11 +3873,13 @@ mod tests {
     }
 
     /// DPI の変更（ここでは 144 DPI = 150% を作って送る）で、フォント・行の高さ・検索欄の高さを
-    /// 作り直し、画像を捨てて世代を進め、ハンドラへ知らせる。
+    /// 作り直し、画像を捨てて世代を進め、ハンドラへ知らせる。サムネイルは、隠すときに残す設定でも捨てる
+    /// （前の DPI の大きさのため）。
     #[test]
     fn dpi_change_rebuilds_metrics_and_row_height() {
         let _gui = crate::tray::lock_gui_resource_tests();
         let (window, recorder) = create_test_window();
+        recorder.keep_thumbs.set(true);
         set_rows(window.hwnd(), vec![row("a"), row("b")], false);
         let ctx = unsafe { ctx_ref(window.hwnd()).unwrap() };
         let before_dpi = unsafe { GetDpiForWindow(window.hwnd()) };
@@ -3818,6 +3889,7 @@ mod tests {
         };
         assert_eq!(item_height(list(&window)), before_row, "作成時の行の高さ");
         ctx.view.borrow_mut().thumbs.insert(Uuid::new_v4(), None);
+        ctx.view.borrow_mut().thumbs.insert(Uuid::new_v4(), Bitmap::from_bgra(2, 1, &[255; 8]));
         let generation = ctx.view.borrow().generation;
 
         let dpi = before_dpi * 3 / 2;

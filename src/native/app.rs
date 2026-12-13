@@ -1310,6 +1310,11 @@ impl ViewerHandler for App {
         self.request(Action::RenamePinned { id, title });
     }
 
+    /// 設定 `memory_for_speed` がオンなら、隠しても一覧のサムネイルを残す（オフにしたら、次に隠したときに捨てる）。
+    fn keeps_list_thumbnails(&self) -> bool {
+        crate::config::read(&self.config).general.memory_for_speed
+    }
+
     /// 履歴のクリア（確認はビューアが済ませてある）・クリップボードのクリアは操作スレッドへ依頼する
     /// （完了を待たない。ファイルの削除・クリップボードの排他の待ちをメインスレッドでしない）。
     fn on_tool_command(&self, hwnd: HWND, command: ToolCommand) {
