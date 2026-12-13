@@ -108,11 +108,8 @@ pub fn dib_to_bmp_file(dib: &[u8]) -> Result<Vec<u8>> {
     Ok(bmp)
 }
 
-/// WebP にする画像の幅・高さの上限（各辺）。WebP の仕様の上限は 16384 で、`image-webp` 0.2.4 のエンコーダも
-/// 16384 まで書くが、そのデコーダはロスレスの見出しの幅・高さを `(1 + header) & 0x3FFF` で読む
-/// （`decoder.rs` の VP8L の見出し）ため、ちょうど 16384 の辺は 0 になり、書いた画像を読み戻せない。読み戻せる
-/// 16383 までにする
-const WEBP_MAX_EDGE: u32 = 16383;
+/// WebP にする画像の幅・高さの上限（各辺）。ロスレスの WebP の見出しが 14 ビットで表せる上限の 16384
+const WEBP_MAX_EDGE: u32 = 16384;
 
 /// CF_DIB のバイト列を WebP ロスレスに変換する。`WEBP_MAX_EDGE` を超える画像は、ヘッダーを確かめた後、画素を
 /// 並べ直す前に断る（エンコーダは並べ直した後で断るので、使わない大きな確保が起きる）。断った画像は、呼び出し側が
@@ -120,7 +117,7 @@ const WEBP_MAX_EDGE: u32 = 16383;
 pub fn dib_to_webp(dib: &[u8]) -> Result<Vec<u8>> {
     let layout = parse_layout(dib)?;
     if layout.width > WEBP_MAX_EDGE || layout.height > WEBP_MAX_EDGE {
-        return Err(DibError::Unsupported("読み戻せる WebP の幅・高さの上限（16383）を超える"));
+        return Err(DibError::Unsupported("WebP の幅・高さの上限（16384）を超える"));
     }
     let parsed = parse_pixels(dib, &layout);
     let mut out = Vec::new();
@@ -328,9 +325,9 @@ pub const WEBP_HEADER_LEN: usize = 25;
 /// CLCLR が書く形の WebP（`dib_to_webp`・`dib_to_thumbnail_webp`。メタデータを付けないので、エンコーダは `RIFF`・
 /// `WEBP` の後に可逆圧縮の `VP8L` のチャンクを1つだけ書く）かを、先頭（`WEBP_HEADER_LEN` バイト以上）と
 /// ファイル全体の長さ `len` で確かめ、幅・高さを返す。ほかの形（`VP8X`・非可逆の `VP8` を含むもの、後ろにほかの
-/// チャンクがあるもの）は読まない: `image-webp` 0.2.4 は、外側の見出しの寸法と中の画像の寸法が食い違うファイルで、
-/// 中の寸法の領域を確保してから断るため、外側の寸法を確かめても確保を抑えられない。読み戻せない辺
-/// （`WEBP_MAX_EDGE` 超え）も断る。
+/// チャンクがあるもの）は読まない: `image-webp` 0.2.5 は、外側の見出しの寸法と中の画像の寸法が食い違うファイルで、
+/// 中の寸法の領域を確保してから断る場合がある（非可逆の `VP8` を含むものなど）ため、外側の寸法を確かめても確保を
+/// 抑えられない。
 pub fn webp_header_dimensions(head: &[u8], len: u64) -> Result<(u32, u32)> {
     if head.len() < WEBP_HEADER_LEN {
         return Err(DibError::Invalid("WebP の見出しに満たない長さ"));
@@ -352,11 +349,7 @@ pub fn webp_header_dimensions(head: &[u8], len: u64) -> Result<(u32, u32)> {
     if bits >> 29 != 0 {
         return Err(DibError::Unsupported("VP8L の版が 0 ではない"));
     }
-    let (width, height) = ((bits & 0x3FFF) + 1, ((bits >> 14) & 0x3FFF) + 1);
-    if width > WEBP_MAX_EDGE || height > WEBP_MAX_EDGE {
-        return Err(DibError::Unsupported("読み戻せる WebP の幅・高さの上限（16383）を超える"));
-    }
-    Ok((width, height))
+    Ok(((bits & 0x3FFF) + 1, ((bits >> 14) & 0x3FFF) + 1))
 }
 
 /// CLCLR が書く WebP のファイルの長さの見込みの上限（幅・高さから）。可逆圧縮の結果は、画素を RGBA で並べた大きさに、
@@ -889,36 +882,23 @@ mod tests {
         assert!(webp_to_dib(&[0xFF; 64]).is_err());
     }
 
-    /// 読み戻せる WebP の幅・高さの上限（16383）を超える画像は、変換を試みずに断る（呼び出し側が DIB のまま保存する）。
-    /// 上限ちょうどは変換して読み戻せる。
+    /// WebP の幅・高さの上限（16384）を超える画像は、変換を試みずに断る（呼び出し側が DIB のまま保存する）。
+    /// 上限ちょうどは変換して読み戻せ、見出しからも寸法を読める。
     #[test]
     fn dib_over_webp_edge_limit_is_rejected_before_conversion() {
         for (w, h) in [(WEBP_MAX_EDGE + 1, 1), (1, WEBP_MAX_EDGE + 1)] {
             let dib = build_dib_32bpp(w, h, &vec![7u8; (w * h * 3) as usize], false);
             match dib_to_webp(&dib) {
-                Err(DibError::Unsupported(reason)) => assert!(reason.contains("16383"), "{reason}"),
+                Err(DibError::Unsupported(reason)) => assert!(reason.contains("16384"), "{reason}"),
                 other => panic!("{w}x{h}: {other:?}"),
             }
         }
         for (w, h) in [(WEBP_MAX_EDGE, 1), (1, WEBP_MAX_EDGE)] {
             let dib = build_dib_32bpp(w, h, &vec![7u8; (w * h * 3) as usize], false);
-            assert_eq!(webp_to_dib(&dib_to_webp(&dib).unwrap()).unwrap(), dib, "{w}x{h}");
+            let webp = dib_to_webp(&dib).unwrap();
+            assert_eq!(webp_dimensions(&webp).unwrap(), (w, h));
+            assert_eq!(webp_to_dib(&webp).unwrap(), dib, "{w}x{h}");
         }
-    }
-
-    /// `WEBP_MAX_EDGE` を 16383 にしている理由: `image-webp` 0.2.4 は、辺がちょうど 16384 の画像を書けるが読み戻せない。
-    /// 依存関係を更新してこれが通らなくなったら（読み戻せるようになったら）、上限を 16384 に戻せる。
-    #[test]
-    fn image_webp_cannot_read_back_16384_edge() {
-        let mut out = Vec::new();
-        WebPEncoder::new(&mut out).encode(&vec![7u8; 16384 * 3], 16384, 1, ColorType::Rgb8).unwrap();
-        let read_back = WebPDecoder::new(Cursor::new(&out[..])).and_then(|mut d| {
-            let mut buf = vec![0u8; d.output_buffer_size().unwrap_or(0)];
-            d.read_image(&mut buf).map(|_| d.dimensions())
-        });
-        assert!(read_back.is_err(), "{read_back:?}");
-        // CLCLR の見出しの確かめは、16384 を正しく読んだうえで断る
-        assert!(matches!(webp_dimensions(&out), Err(DibError::Unsupported(r)) if r.contains("16383")));
     }
 
     /// CLCLR が書く形の WebP だけを読む: 本体・サムネイルとも、単純な形の VP8L で、見出しの長さがファイルと合う。
