@@ -8,13 +8,13 @@ use super::*;
 /// 閉じる要求が来ていれば（`dialog_cancel`）、ウィンドウができた時点でキャンセルで閉じる。
 pub(super) unsafe extern "system" fn confirm_callback(
     dialog: HWND,
-    msg: TASKDIALOG_NOTIFICATIONS,
+    msg: u32,
     _wparam: WPARAM,
     _lparam: LPARAM,
     data: isize,
 ) -> HRESULT {
     let ctx = unsafe { &*(data as *const WindowCtx) };
-    match msg {
+    match TASKDIALOG_NOTIFICATIONS(msg as i32) {
         TDN_CREATED => {
             ctx.dialog.set(dialog.0 as isize);
             ctx.dialog_opening.set(false);
@@ -105,7 +105,7 @@ pub(super) fn confirm_delete(hwnd: HWND, ctx: &WindowCtx, title: &str, content: 
     let mut pressed = 0i32;
     let result = run_task_dialog(hwnd, ctx, config, Some(&mut pressed));
     if let Err(e) = &result {
-        eprintln!("{title}の確認を出せませんでした: {e}");
+        eprintln!("{}の確認を出せませんでした: {e}", title.display());
     }
     result.is_ok() && pressed == CONFIRM_DELETE
 }
