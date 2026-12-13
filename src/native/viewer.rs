@@ -7017,7 +7017,7 @@ mod tests {
     /// ドラッグする前は既定の比率の配置（ツリーは幅の 1/4、一覧の下端は高さの 6 割）に、4px の境目を
     /// 挟む。境目の上の点は境目、子コントロールの上の点は境目ではない。
     #[test]
-    fn default_layout_keeps_r1_ratio_with_splitter_gaps() {
+    fn default_layout_keeps_default_ratio_with_splitter_gaps() {
         let l = compute_layout(900, 700, 24, 96, None, None);
         assert_eq!(l.tree, rect(0, 0, 225, 700));
         assert_eq!(l.vertical_bar, rect(225, 0, 229, 700));

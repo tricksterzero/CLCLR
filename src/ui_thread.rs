@@ -80,7 +80,8 @@ pub(crate) fn run_message_loop() {
 /// 失敗からの回復は保証しない）。投げ直しの失敗（ウィンドウがもう無い）は無視して待ち続ける。
 ///
 /// 待つ処理そのものが失敗したら（`WAIT_FAILED`）、ログを書いて `join` で待つ。この経路では送られた
-/// メッセージに応じられないので、#10 の相互待ちは解けない（失敗のときだけの縮退）。
+/// メッセージに応じられないので、待たれるスレッドがこのスレッドのウィンドウへ `SendMessage` すると、互いに待って
+/// 止まる（失敗のときだけの縮退）。
 pub(crate) fn stop_ui_thread(hwnd: HWND, shutdown_msg: u32, thread: JoinHandle<()>, repost_interval: Duration) {
     let post = || unsafe {
         let _ = PostMessageW(Some(hwnd), shutdown_msg, WPARAM(0), LPARAM(0));
@@ -239,7 +240,7 @@ mod tests {
     }
 
     /// 止める依頼を受けたスレッドが、終わる前に止める側のウィンドウへ `SendMessage` しても、止める側がそれに
-    /// 応じるので止まらない（ただ join で待つと、互いに待って止まる。#10 の仕組み）。止める側のウィンドウへ
+    /// 応じるので止まらない（ただ join で待つと、互いに待って止まる）。止める側のウィンドウへ
     /// 投稿されたメッセージは、待つ間は配送されずに列に残る。見張りの別スレッドで、止まったときに
     /// テストを失敗させる。
     #[test]

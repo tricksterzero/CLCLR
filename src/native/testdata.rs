@@ -5,7 +5,7 @@
 //!
 //! ```powershell
 //! $env:CLCLR_GEN_DIR = '<出力先のフォルダ>'
-//! cargo test --release generate_r1_test_data -- --ignored
+//! cargo test --release generate_test_data -- --ignored
 //! ```
 //!
 //! 出力先には `config.toml`（1,000件を保持する設定。監視・起動時同期・ホットキーは切る）も書く。
@@ -151,7 +151,7 @@ fn formats_for(i: usize, rng: &mut Lcg) -> Vec<Format> {
 
 #[test]
 #[ignore = "検証用データを生成するときだけ手動で実行する（CLCLR_GEN_DIR が必要）"]
-fn generate_r1_test_data() {
+fn generate_test_data() {
     let dir = std::path::PathBuf::from(
         std::env::var_os("CLCLR_GEN_DIR").expect("CLCLR_GEN_DIR に出力先を指定する"),
     );
