@@ -336,6 +336,17 @@ impl App {
         }
     }
 
+    /// トレイのメニューの「設定...」: ビューアを出してから設定画面を開く（設定画面は、ビューアを隠すと一緒に隠し、
+    /// 出すと戻す作りで、ビューアが出ている間だけ出す）。ビューアでメニュー・ダイアログを表示している間は、ビューアを
+    /// 出すだけで開かない（ビューアのメニューの「設定」と同じ。設定画面はモードレスで、ほかのモーダルの間も操作
+    /// できてしまうため）。終了の要求の後は呼ばれない（`on_wake` が捨てる）。
+    fn open_settings_from_tray(&self, hwnd: HWND) {
+        viewer::show(hwnd);
+        if !viewer::modal_is_open(hwnd) {
+            self.open_settings(hwnd);
+        }
+    }
+
     /// 設定画面を捨てる（ウィンドウを破棄する）。欄を先に空にしてから捨てる。設定画面が閉じたとき（設定画面の
     /// 閉じる要求の処理から）と、終了のとき（メインのループを抜けた後、ビューアの後片付けの前）に呼ぶ。
     pub fn close_settings(&self) {
@@ -1102,6 +1113,7 @@ impl ViewerHandler for App {
                     }
                 }
                 TrayEvent::ShowViewer => viewer::show(hwnd),
+                TrayEvent::OpenSettings => self.open_settings_from_tray(hwnd),
                 TrayEvent::ToggleWatch => {
                     if let Some(parts) = self.parts.borrow().as_ref() {
                         self.toggle_watch(parts);
@@ -2888,6 +2900,52 @@ mod tests {
         assert!(!visible(), "終了の後に出した");
         app.close_settings();
         assert!(settings_hwnd(&app).is_none() && !unsafe { IsWindow(Some(dialog)) }.as_bool());
+        pump_for(50);
+        drop(window);
+    }
+
+    /// トレイの「設定...」: ビューアのメニューの表示中は、ビューアを出すだけで設定画面を開かない。隠したビューアを
+    /// 出して設定画面を開き、もう一度選んでも、開いている設定画面のまま（増やさない）。
+    #[test]
+    fn tray_open_settings_shows_viewer_and_opens_settings_once() {
+        use windows::Win32::UI::WindowsAndMessaging::IsWindowVisible;
+        let _gui = crate::tray::lock_gui_resource_tests();
+        let config = memory_only_config();
+        let (dir, core) = temp_service(config.clone());
+        let (tray_tx, tray_rx) = mpsc::channel();
+        let (_hotkey_tx, hotkey_rx) = mpsc::channel();
+        let mut app = App::new(Arc::new(RwLock::new(config)), core, tray_rx, hotkey_rx);
+        app.set_config_path(dir.join("config.toml"));
+        let app = Rc::new(app);
+        let (requests, _received) = mpsc::channel();
+        app.attach_actions(requests, FailureSink::new(|| {}));
+        App::bind_self(&app);
+        let handler: Rc<dyn ViewerHandler> = app.clone();
+        let window = viewer::ViewerWindow::create("CLCLR tray settings test", (400, 300), None, handler).unwrap();
+        let hwnd = window.hwnd();
+        let viewer_visible = || unsafe { IsWindowVisible(hwnd) }.as_bool();
+        let choose_settings = || {
+            tray_tx.send(TrayEvent::OpenSettings).unwrap();
+            app.on_wake(hwnd);
+        };
+        assert!(!viewer_visible(), "前提: ビューアは隠れて作られる");
+
+        viewer::set_menu_open(hwnd, true);
+        choose_settings();
+        assert!(viewer_visible(), "ビューアを出していない");
+        assert!(settings_hwnd(&app).is_none(), "メニューの表示中に設定画面を開いた");
+        viewer::set_menu_open(hwnd, false);
+
+        viewer::hide(hwnd);
+        assert!(!viewer_visible());
+        choose_settings();
+        assert!(viewer_visible(), "ビューアを出していない");
+        let dialog = settings_hwnd(&app).expect("設定画面を開いていない");
+        assert!(unsafe { IsWindowVisible(dialog) }.as_bool(), "設定画面が見えていない");
+        choose_settings();
+        assert_eq!(settings_hwnd(&app), Some(dialog), "二重に開いた");
+
+        app.close_settings();
         pump_for(50);
         drop(window);
     }

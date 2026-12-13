@@ -963,6 +963,14 @@ pub fn modal_is_open(hwnd: HWND) -> bool {
     unsafe { ctx_ref(hwnd) }.is_some_and(|ctx| ctx.menu_open.get() || dialog_active(ctx))
 }
 
+/// テスト用: メニューの表示中の状態にする・戻す（`modal_is_open` を見る側のテストのため。メニューは出さない）。
+#[cfg(test)]
+pub(crate) fn set_menu_open(hwnd: HWND, open: bool) {
+    if let Some(ctx) = unsafe { ctx_ref(hwnd) } {
+        ctx.menu_open.set(open);
+    }
+}
+
 /// TaskDialog か名前の入力ダイアログを表示している、または開きかけ（呼んだが `TDN_CREATED`・`WM_INITDIALOG` がまだ）か。
 fn dialog_active(ctx: &WindowCtx) -> bool {
     ctx.dialog.get() != 0 || ctx.dialog_opening.get()

@@ -55,6 +55,8 @@ pub enum TrayEvent {
     LeftClick,
     /// ダブルクリック、またはメニュー「ビューアを表示」
     ShowViewer,
+    /// メニュー「設定...」（ビューアを出してから設定画面を開く）
+    OpenSettings,
     /// メニュー「クリップボードを監視」トグル
     ToggleWatch,
     /// メニュー「終了」
@@ -71,6 +73,7 @@ const WM_APP_SHUTDOWN: u32 = WM_USER + 3;
 const MENU_ID_VIEWER: usize = 1;
 const MENU_ID_WATCH: usize = 2;
 const MENU_ID_EXIT: usize = 3;
+const MENU_ID_SETTINGS: usize = 4;
 
 const TRAY_ID: u32 = 1;
 const CLASS_NAME: PCWSTR = w!("CLCLR_Tray");
@@ -262,10 +265,24 @@ fn build_tray_menu(dpi: u32, watch: bool) -> Option<PopupMenu> {
     let menu = popup.handle();
     let watch_flag = if watch { MF_CHECKED } else { MF_UNCHECKED };
     popup.append_command(menu, MENU_ID_VIEWER, "ビューアを表示", MF_UNCHECKED, None);
+    popup.append_separator(menu);
+    popup.append_command(menu, MENU_ID_SETTINGS, "設定...", MF_UNCHECKED, None);
     popup.append_command(menu, MENU_ID_WATCH, "クリップボードを監視", watch_flag, None);
     popup.append_separator(menu);
     popup.append_command(menu, MENU_ID_EXIT, "終了", MF_UNCHECKED, None);
     Some(popup)
+}
+
+/// メニューで選んだ項目の ID（`TrackPopupMenu` の戻り値）から、UI へ送るイベント。選ばずに閉じた（0）・
+/// 知らない ID なら None。
+fn menu_event(id: usize) -> Option<TrayEvent> {
+    match id {
+        MENU_ID_VIEWER => Some(TrayEvent::ShowViewer),
+        MENU_ID_SETTINGS => Some(TrayEvent::OpenSettings),
+        MENU_ID_WATCH => Some(TrayEvent::ToggleWatch),
+        MENU_ID_EXIT => Some(TrayEvent::Exit),
+        _ => None,
+    }
 }
 
 fn show_tray_menu(hwnd: HWND, ctx: &TrayContext) {
@@ -313,13 +330,7 @@ fn show_tray_menu(hwnd: HWND, ctx: &TrayContext) {
         if ctx.shutdown_pending.get() {
             return;
         }
-        let event = match cmd.0 as usize {
-            MENU_ID_VIEWER => Some(TrayEvent::ShowViewer),
-            MENU_ID_WATCH => Some(TrayEvent::ToggleWatch),
-            MENU_ID_EXIT => Some(TrayEvent::Exit),
-            _ => None,
-        };
-        if let Some(event) = event {
+        if let Some(event) = menu_event(cmd.0 as usize) {
             let _ = ctx.events.send(event);
             (ctx.repaint)();
         }
@@ -1066,6 +1077,29 @@ mod tests {
         };
         assert!(!checked(false), "実際の状態がオフなのにチェックが付いた");
         assert!(checked(true), "実際の状態がオンなのにチェックが無い");
+    }
+
+    /// メニューの並びは「ビューアを表示」・区切り線・「設定...」・「クリップボードを監視」・区切り線・「終了」
+    /// （区切り線の ID は 0）。
+    #[test]
+    fn tray_menu_lists_items_in_order() {
+        use windows::Win32::UI::WindowsAndMessaging::{GetMenuItemCount, GetMenuItemID};
+        let _guard = lock_gui_resource_tests();
+        let popup = build_tray_menu(96, false).expect("メニューを作れない");
+        let menu = popup.handle();
+        let ids: Vec<usize> = unsafe { (0..GetMenuItemCount(Some(menu))).map(|i| GetMenuItemID(menu, i) as usize).collect() };
+        assert_eq!(ids, [MENU_ID_VIEWER, 0, MENU_ID_SETTINGS, MENU_ID_WATCH, 0, MENU_ID_EXIT]);
+    }
+
+    /// 選んだ項目の ID からイベントを決める。選ばずに閉じた（0）・知らない ID はイベントにしない。
+    #[test]
+    fn menu_event_maps_each_item_and_ignores_others() {
+        assert!(matches!(menu_event(MENU_ID_VIEWER), Some(TrayEvent::ShowViewer)));
+        assert!(matches!(menu_event(MENU_ID_SETTINGS), Some(TrayEvent::OpenSettings)));
+        assert!(matches!(menu_event(MENU_ID_WATCH), Some(TrayEvent::ToggleWatch)));
+        assert!(matches!(menu_event(MENU_ID_EXIT), Some(TrayEvent::Exit)));
+        assert!(menu_event(0).is_none());
+        assert!(menu_event(MENU_ID_SETTINGS + 1).is_none());
     }
 
     /// エクスプローラーの再起動でアイコンが消えても、`TaskbarCreated` を受けたトレイのウィンドウが付け直す。
