@@ -214,7 +214,7 @@ impl Core {
         self.inner.service.lock().ok().map(|s| f(&s))
     }
 
-    /// blob を読む `Storage`（保存先のパスだけを持つ）。
+    /// blob を読む `Storage`（保存先のパスと、複製の間で共有するサムネイルのキャッシュを持つ）。
     pub fn storage(&self) -> Storage {
         self.inner.storage.clone()
     }

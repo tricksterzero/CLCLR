@@ -105,13 +105,15 @@ pub type WantedThumbs = Arc<Mutex<HashSet<Uuid>>>;
 /// 違うプレビューの依頼を読まずに捨てる。
 pub type WantedPreview = Arc<AtomicU64>;
 
-/// 読み込みスレッドを起こす。`requests` の送り手がすべて無くなると終わる。
+/// 読み込みスレッドを起こす。`requests` の送り手がすべて無くなると終わる。`use_cache` は、一覧のサムネイルの依頼の
+/// たびに呼び、真ならサムネイルの縮小画像のキャッシュを使う（`Storage::scaled_thumbnail`。設定を読む関数を渡す）。
 pub fn spawn(
     storage: Storage,
     requests: Receiver<ImageRequest>,
     results: Sender<LoadedImage>,
     wanted: WantedThumbs,
     wanted_preview: WantedPreview,
+    use_cache: impl Fn() -> bool + Send + 'static,
     notify: impl Fn() + Send + 'static,
 ) -> JoinHandle<()> {
     thread::Builder::new()
@@ -128,7 +130,8 @@ pub fn spawn(
                 }
                 // 読めない・壊れている画像は、サムネイルなら結果を返さない（UI 側は種別アイコンのままにする）。
                 // プレビューなら読めなかったことを返す（UI 側は「（プレビューなし）」を出す）
-                let image = load(&storage, &request).or_else(|| {
+                let cache = matches!(request.source, ImageSource::Thumb(_)) && use_cache();
+                let image = load(&storage, &request, cache).or_else(|| {
                     (request.purpose == Purpose::Preview).then(|| LoadedImage {
                         generation: request.generation,
                         id: request.id,
@@ -148,16 +151,30 @@ pub fn spawn(
         .expect("画像の読み込みスレッドを起動できない")
 }
 
-fn load(storage: &Storage, request: &ImageRequest) -> Option<LoadedImage> {
-    load_limited(storage, request, MAX_IMAGE_BYTES)
+/// `use_cache` はサムネイルの依頼だけに効く（`Storage::scaled_thumbnail`）。
+fn load(storage: &Storage, request: &ImageRequest, use_cache: bool) -> Option<LoadedImage> {
+    load_limited(storage, request, MAX_IMAGE_BYTES, use_cache)
 }
 
 /// `load` の本体（テストでは上限を小さくして確かめる）。展開・縮小の前に元の大きさを読み、上限を
 /// 超えるなら展開しない。展開するときも原寸の RGBA は作らない（`dib::*_downscaled`）。
-fn load_limited(storage: &Storage, request: &ImageRequest, limit: u64) -> Option<LoadedImage> {
+/// サムネイル（長辺128px）は、ポップアップメニューと同じ `Storage::scaled_thumbnail` で縮める（上限は
+/// `limit` ではなく `dib::SCALED_WEBP_MAX_BYTES`。超えるものは結果を返さず、行は種別アイコンのまま）。一覧の
+/// サムネイルは正方形の枠で頼む（`viewer::draw_row`）ので、枠の短い辺を長辺の上限にすると、枠に収める縮め方
+/// （`fit_size`）と同じ大きさになる。
+fn load_limited(storage: &Storage, request: &ImageRequest, limit: u64, use_cache: bool) -> Option<LoadedImage> {
     let content = match &request.source {
+        ImageSource::Thumb(name) => {
+            let thumb = storage.scaled_thumbnail(name, request.max_width.min(request.max_height), use_cache)?;
+            ImageContent::Pixels {
+                width: thumb.width(),
+                height: thumb.height(),
+                bgra: thumb.bgra().to_vec(),
+                source_width: thumb.source_width(),
+                source_height: thumb.source_height(),
+            }
+        }
         // WebP は見出しと長さを確かめてから読む（上限を超えるものは全体を読まない。`Storage::load_webp`）
-        ImageSource::Thumb(name) => loaded_webp(storage.load_thumbnail(name, limit)?, request, limit)?,
         ImageSource::Blob(name) if name.ends_with(".webp") => loaded_webp(storage.load_webp(name, limit)?, request, limit)?,
         ImageSource::Blob(name) => {
             // WebP にできなかった元の DIB（`.bin`）。先頭のヘッダーで大きさを判定してから全体を読む
@@ -264,7 +281,7 @@ mod tests {
         let (req_tx, req_rx) = mpsc::channel();
         let (res_tx, res_rx) = mpsc::channel();
         let wanted: WantedThumbs = Arc::new(Mutex::new(HashSet::from([meta.id])));
-        let handle = spawn(storage, req_rx, res_tx, wanted, Arc::new(AtomicU64::new(1)), || {});
+        let handle = spawn(storage, req_rx, res_tx, wanted, Arc::new(AtomicU64::new(1)), || false, || {});
         let request = |purpose, source, max_width, max_height| ImageRequest {
             generation: 7,
             id: meta.id,
@@ -334,13 +351,13 @@ mod tests {
         let resident = Arc::new(vec![Format { format_name: "CF_DIB".into(), format_id: 8, data: dib }]);
         let exact = 400 * 200 * 4;
         for source in [ImageSource::Blob(webp_blob), ImageSource::Blob("raw.bin".into()), ImageSource::Resident(resident)] {
-            let over = load_limited(&storage, &request(source.clone(), 100), exact - 1).unwrap();
+            let over = load_limited(&storage, &request(source.clone(), 100), exact - 1, false).unwrap();
             assert!(
                 matches!(over.content, ImageContent::TooLarge { width: 400, height: 200 }),
                 "{source:?}: {:?}",
                 over.content
             );
-            let within = load_limited(&storage, &request(source, 100), exact).unwrap();
+            let within = load_limited(&storage, &request(source, 100), exact, false).unwrap();
             assert_eq!(pixels(&within), (100, 50, 400, 200));
         }
     }
@@ -392,13 +409,46 @@ mod tests {
         }
     }
 
+    /// 一覧のサムネイル（正方形の枠）は、キャッシュを使っても使わなくても、サムネイルの WebP を枠に収めて縮める
+    /// 今までの読み方（`fitted_webp`）と同じ大きさ・同じ画素になる（境界: 枠 1px、サムネイルより大きい枠、横長・縦長）。
+    #[test]
+    fn list_thumbnail_matches_fitting_the_thumbnail_webp() {
+        let dir = crate::test_dir::TempDir::unique("clclr-test");
+        let storage = Storage::open(dir.to_path_buf()).unwrap();
+        for (w, h) in [(400, 200), (150, 300)] {
+            // 画素は場所ごとに色とアルファを変える（縮小の平均とアルファの掛け算が結果に出るように）
+            let mut data = dib_32bpp(w, h);
+            data[40..].iter_mut().enumerate().for_each(|(i, b)| *b = (i * 37 % 251) as u8);
+            let meta = storage.save_entry(&Entry::new(vec![Format { format_name: "CF_DIB".into(), format_id: 8, data }])).unwrap();
+            let thumb = meta.formats[0].thumb.clone().unwrap();
+            let webp = std::fs::read(dir.join("blobs").join(&thumb)).unwrap();
+            for size in [1, 16, 32, 48, 200] {
+                let mut req = request(ImageSource::Thumb(thumb.clone()), size);
+                req.purpose = Purpose::ListThumb;
+                let Some(ImageContent::Pixels { width, height, bgra, source_width, source_height }) =
+                    fitted_webp(&webp, &req, MAX_IMAGE_BYTES)
+                else {
+                    panic!("今までの読み方で読めない");
+                };
+                for use_cache in [false, true, true] {
+                    let got = load(&storage, &req, use_cache).unwrap();
+                    let ImageContent::Pixels { width: gw, height: gh, bgra: gb, source_width: sw, source_height: sh } = got.content else {
+                        panic!("縮小した画像ではない: {:?}", got.content);
+                    };
+                    assert_eq!((gw, gh, sw, sh), (width, height, source_width, source_height), "{w}×{h} 枠 {size} キャッシュ {use_cache}");
+                    assert!(gb == bgra, "{w}×{h} 枠 {size} キャッシュ {use_cache}: 画素が違う");
+                }
+            }
+        }
+    }
+
     /// メモリだけに持つ画像は、履歴の resident を写さずに共有したまま読む。
     #[test]
     fn resident_image_is_read_without_copy() {
         let dir = crate::test_dir::TempDir::unique("clclr-test");
         let storage = Storage::open(dir.to_path_buf()).unwrap();
         let resident = Arc::new(vec![Format { format_name: "CF_DIB".into(), format_id: 8, data: dib_32bpp(64, 32) }]);
-        let loaded = load(&storage, &request(ImageSource::Resident(Arc::clone(&resident)), 16)).unwrap();
+        let loaded = load(&storage, &request(ImageSource::Resident(Arc::clone(&resident)), 16), false).unwrap();
         assert_eq!(pixels(&loaded), (16, 8, 64, 32));
         assert_eq!(Arc::strong_count(&resident), 1, "依頼が終わった後も resident の参照が残っている");
     }
@@ -437,7 +487,7 @@ mod tests {
         req_tx.send(request(&kept, Purpose::Preview, 1)).unwrap();
         req_tx.send(request(&dropped, Purpose::Preview, 2)).unwrap();
         drop(req_tx);
-        spawn(storage.clone(), req_rx, res_tx, wanted, wanted_preview, || {}).join().unwrap();
+        spawn(storage.clone(), req_rx, res_tx, wanted, wanted_preview, || true, || {}).join().unwrap();
 
         let got: Vec<(Uuid, Purpose)> = res_rx.try_iter().map(|r| (r.id, r.purpose)).collect();
         assert_eq!(got, vec![(kept.id, Purpose::ListThumb), (dropped.id, Purpose::Preview)]);

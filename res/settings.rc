@@ -30,6 +30,8 @@ BEGIN
     AUTOCHECKBOX "ビューアの操作の失敗を知らせる(&N)", IDC_GEN_NOTIFY, 7, 91, 266, 10, WS_TABSTOP
     AUTOCHECKBOX "起動時に保存先のフォルダの権限を確かめる(&P)", IDC_GEN_FOLDER_CHECK, 7, 106, 266, 10, WS_TABSTOP
     LTEXT "（ほかのアカウントから履歴を読み書きできそうなら知らせる。次の起動から有効）", -1, 19, 118, 254, 8
+    AUTOCHECKBOX "メモリを多めに使って表示を速くする(&M)", IDC_GEN_MEMORY_SPEED, 7, 133, 266, 10, WS_TABSTOP
+    LTEXT "（サムネイルの縮小画像をメモリに残す）", -1, 19, 145, 254, 8
 END
 
 IDD_PAGE_HISTORY DIALOGEX 0, 0, 280, 232

@@ -237,11 +237,12 @@ pub fn premultiplied_bgra(rgba: &[u8]) -> Vec<u8> {
 pub const SCALED_WEBP_MAX_BYTES: u64 = 2048 * 2048 * 4;
 
 /// WebP を長辺 `max_edge` px 以下へ縮小した RGBA8（トップダウン）にデコードする。
-/// 元画像が既にそれ以下なら縮小しない（ポップアップメニューのサムネイル用。
-/// 一覧の128pxサムネイルをさらにメニュー行サイズへ縮める）。
+/// 元画像が既にそれ以下なら縮小しない（ポップアップメニューの行とビューアの一覧のサムネイル用。
+/// 128pxのサムネイルをさらに行の大きさへ縮める。`Storage::scaled_thumbnail`）。
 pub fn webp_to_rgba_scaled(webp: &[u8], max_edge: u32) -> Result<(u32, u32, Vec<u8>)> {
-    // 原寸を作ってから縮めるので、展開の前に大きさを確かめる（呼び出し元はホットキーのスレッドで、読むのは
-    // 長辺 `THUMB_LONG_EDGE` のサムネイルか小さな画像。壊れた・書き換えられたファイルで大きな確保をしない）
+    // 原寸を作ってから縮めるので、展開の前に大きさを確かめる（呼び出し元はホットキーのスレッドとビューアの画像の
+    // 読み込みスレッドで、読むのは長辺 `THUMB_LONG_EDGE` のサムネイルか小さな画像。壊れた・書き換えられたファイルで
+    // 大きな確保をしない）
     let (w, h) = webp_dimensions(webp)?;
     if u64::from(w) * u64::from(h) * 4 > SCALED_WEBP_MAX_BYTES {
         return Err(DibError::Invalid("縮小して使う WebP が大きすぎる"));

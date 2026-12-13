@@ -23,6 +23,7 @@ mod storage;
 mod store;
 #[cfg(test)]
 mod test_dir;
+mod thumb_cache;
 mod tools;
 mod tray;
 mod uia_caret;
@@ -312,12 +313,14 @@ fn main() {
         let storage = core.storage();
         let wanted = native::images::WantedThumbs::default();
         let wanted_preview = native::images::WantedPreview::default();
+        let image_config = Arc::clone(&config);
         let handle = native::images::spawn(
             storage,
             request_rx,
             result_tx,
             Arc::clone(&wanted),
             Arc::clone(&wanted_preview),
+            move || crate::config::read(&image_config).general.memory_for_speed,
             viewer.image_notifier(),
         );
         viewer::attach_image_loader(viewer.hwnd(), request_tx, result_rx, wanted, wanted_preview);

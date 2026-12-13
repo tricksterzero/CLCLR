@@ -57,7 +57,7 @@ impl HistoryService {
     }
 
     /// blobを読む`Storage`の複製を返す。サービスのロックを手放した後にI/Oや復号を
-    /// 行う呼び出し向け。`Storage`は保存先パスだけを持つので複製は安い。
+    /// 行う呼び出し向け。`Storage`は保存先パスと共有のキャッシュへの参照だけを持つので複製は安い。
     pub fn storage_handle(&self) -> Storage {
         self.storage.clone()
     }

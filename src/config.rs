@@ -115,6 +115,10 @@ pub struct GeneralConfig {
     /// （`folder_security`）。既定は false（`GeneralConfig::default`。zip を展開したフォルダでそのまま使えるように、
     /// 置き場所の見直しを求めるのは、設定でオンにした人だけにする。項目の無い設定ファイルも false になる）
     pub check_folder_permissions: bool,
+    /// メモリを多めに使って表示を速くする。今はサムネイルの縮小画像をメモリに残し、ポップアップメニューと
+    /// ビューアの一覧で使い回す（`thumb_cache`）。オフにすると、次にサムネイルを使う時点で残したものを手放す。
+    /// 既定は false（項目の無い設定ファイルも false になる）
+    pub memory_for_speed: bool,
     /// ビューアの前回のウィンドウサイズ（論理px）。ウィンドウを隠す時・終了時に
     /// 更新し、次回起動で復元する。最小化・最大化中の値は記録しない
     pub viewer_width: u32,
@@ -470,6 +474,7 @@ impl Default for GeneralConfig {
             startup_clipboard_sync: true,
             notify_action_errors: true,
             check_folder_permissions: false,
+            memory_for_speed: false,
             // ビューアのクライアント領域の既定の大きさ
             viewer_width: 900,
             viewer_height: 700,
@@ -965,6 +970,22 @@ mod tests {
         assert!(!config.general.check_folder_permissions);
         let config: Config = toml::from_str("[general]\ncheck_folder_permissions = true\n").unwrap();
         assert!(config.general.check_folder_permissions);
+    }
+
+    /// メモリを多めに使う設定は、既定でオフ（項目の無い設定ファイルも同じ）。書き出して読み直しても値を保つ。
+    #[test]
+    fn memory_for_speed_defaults_to_false_and_roundtrips() {
+        let config: Config = toml::from_str("[general]\nclipboard_watch = false\n").unwrap();
+        assert!(!config.general.memory_for_speed);
+        let config: Config = toml::from_str("").unwrap();
+        assert!(!config.general.memory_for_speed);
+        let mut config: Config = toml::from_str("[general]\nmemory_for_speed = true\n").unwrap();
+        assert!(config.general.memory_for_speed);
+        let text = toml::to_string(&config).unwrap();
+        assert!(toml::from_str::<Config>(&text).unwrap().general.memory_for_speed);
+        config.general.memory_for_speed = false;
+        let text = toml::to_string(&config).unwrap();
+        assert!(!toml::from_str::<Config>(&text).unwrap().general.memory_for_speed);
     }
 
     #[test]

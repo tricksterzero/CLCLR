@@ -51,6 +51,7 @@ use crate::ops::Core;
 use crate::paste::{capture_focus, cursor_pos, restore_focus, FocusInfo};
 use crate::storage::EntryMeta;
 use crate::store::{self, PinnedNode};
+use crate::thumb_cache::ScaledThumb;
 use crate::uia_caret::{self, UiaCaret};
 
 // --- Public events ---
@@ -433,9 +434,9 @@ struct MenuRow {
     /// サムネイルのファイル名（CF_DIBに`thumb`があるエントリのみ）。サービスのロックの中では
     /// 名前だけを写し、ファイルはロックの外で読む（`load_menu_thumbnails`）
     thumb_name: Option<String>,
-    /// サムネイルWebP。表示時にHBITMAP化する。一覧は無ければ種別アイコンへフォールバックするが、
-    /// メニューは軽量さを優先しフォールバックせずテキストのみの項目にする（意図的な割り切り）
-    thumbnail: Option<Vec<u8>>,
+    /// 行の大きさへ縮めたサムネイル。表示時にHBITMAP化する。無ければ（サムネイルの無い画像・読めない
+    /// ファイル）種別アイコンを出す
+    thumbnail: Option<Arc<ScaledThumb>>,
 }
 
 /// メニュー項目のニーモニック接頭辞。1〜9番目は"&1 "〜"&9 "、10番目のみ"&0 "、
@@ -469,18 +470,18 @@ fn menu_label(meta: &EntryMeta) -> String {
 }
 
 /// エントリのCF_DIBサムネイルのファイル名（一覧と同じ`thumb`参照）。サムネイルが無い
-/// （小画像で生成されなかった）場合は`None`で、その項目はテキストのみのまま表示する。
+/// （小画像で生成されなかった）場合は`None`で、その項目は種別アイコンで表示する。
 fn thumb_name(meta: &EntryMeta) -> Option<String> {
     meta.formats.iter().find_map(|f| f.thumb.clone())
 }
 
-/// メニューの各行のサムネイルのファイルを読む（サービスのロックの外で呼ぶ）。読むときに
-/// ファイルが消えていたら（削除・押し出しと入れ違い）、その行はサムネイルなしで出す。
-fn load_menu_thumbnails(layout: &mut MenuLayout, storage: &crate::storage::Storage) {
+/// メニューの各行のサムネイルを長辺 `thumb_size` px へ縮めて用意する（サービスのロックの外で呼ぶ）。
+/// `use_cache` が真なら縮めたものをキャッシュから引き、無ければ入れる（`Storage::scaled_thumbnail`）。
+/// 読むときにファイルが消えていたら（削除・押し出しと入れ違い）、その行はサムネイルなしで出す。
+fn load_menu_thumbnails(layout: &mut MenuLayout, storage: &crate::storage::Storage, thumb_size: u32, use_cache: bool) {
     for row in &mut layout.rows {
         if let Some(name) = &row.thumb_name {
-            // 縮小して使う（`dib::webp_to_rgba_scaled`）ので、その上限を超えるものは読まない
-            row.thumbnail = storage.load_thumbnail(name, crate::dib::SCALED_WEBP_MAX_BYTES).and_then(|w| w.into_data());
+            row.thumbnail = storage.scaled_thumbnail(name, thumb_size, use_cache);
         }
     }
 }
@@ -599,31 +600,31 @@ fn pinned_menu_nodes(nodes: &[PinnedNode], rows: &mut Vec<MenuRow>) -> Vec<Pinne
 /// メニューに項目を並べる（履歴 → 区切り線 → 「ピン留め(&P)」の子メニュー。`pinned_first` なら
 /// 「ピン留め(&P)」→ 区切り線 → 履歴）。ニーモニックはメニュー・子メニューごとに1から振る（履歴の番号は
 /// 並びによらず履歴の先頭から）。ピン留めのみなら、ピン留めのルートの中身をメニューに直に並べる。
-fn fill_popup_menu(popup: &mut PopupMenu, layout: &MenuLayout, thumb_size: u32) {
+fn fill_popup_menu(popup: &mut PopupMenu, layout: &MenuLayout) {
     let menu = popup.handle();
     if layout.content == MenuContent::PinnedOnly {
         if layout.pinned.is_empty() {
             popup.append_command(menu, 0, NO_PINNED_LABEL, MF_GRAYED, None);
         } else {
-            append_pinned_nodes(popup, menu, &layout.pinned, layout, thumb_size);
+            append_pinned_nodes(popup, menu, &layout.pinned, layout);
         }
         return;
     }
     // ピン留めは履歴と区切り線で分ける（ピン留めが無ければ区切り線も子メニューも出さない）
     let has_pinned = !layout.pinned.is_empty();
     if layout.pinned_first && has_pinned {
-        append_pinned_submenu(popup, layout, thumb_size);
+        append_pinned_submenu(popup, layout);
         popup.append_separator(menu);
     }
-    append_history_rows(popup, layout, thumb_size);
+    append_history_rows(popup, layout);
     if !layout.pinned_first && has_pinned {
         popup.append_separator(menu);
-        append_pinned_submenu(popup, layout, thumb_size);
+        append_pinned_submenu(popup, layout);
     }
 }
 
 /// メニューに履歴を並べる（直下の行 → 階層表示の導出フォルダ。無ければ「（履歴なし）」）。
-fn append_history_rows(popup: &mut PopupMenu, layout: &MenuLayout, thumb_size: u32) {
+fn append_history_rows(popup: &mut PopupMenu, layout: &MenuLayout) {
     let menu = popup.handle();
     if layout.visible == 0 && layout.groups.is_empty() {
         // 「（空）」「（ピン留めなし）」と同じく選べない行
@@ -631,7 +632,7 @@ fn append_history_rows(popup: &mut PopupMenu, layout: &MenuLayout, thumb_size: u
     }
     // 直下の履歴
     for i in 0..layout.visible {
-        append_menu_row(popup, menu, i, i + 1, &layout.rows[i], thumb_size);
+        append_menu_row(popup, menu, i, i + 1, &layout.rows[i]);
     }
     // 階層表示の導出フォルダ（サブメニュー。親の破棄で一緒に破棄される）
     for group in &layout.groups {
@@ -639,20 +640,20 @@ fn append_history_rows(popup: &mut PopupMenu, layout: &MenuLayout, thumb_size: u
             continue;
         };
         for (ordinal, i) in group.range.clone().enumerate() {
-            append_menu_row(popup, sub, i, ordinal + 1, &layout.rows[i], thumb_size);
+            append_menu_row(popup, sub, i, ordinal + 1, &layout.rows[i]);
         }
     }
 }
 
 /// メニューに「ピン留め(&P)」の子メニューを足す。
-fn append_pinned_submenu(popup: &mut PopupMenu, layout: &MenuLayout, thumb_size: u32) {
+fn append_pinned_submenu(popup: &mut PopupMenu, layout: &MenuLayout) {
     if let Some(sub) = popup.add_submenu(PINNED_MENU_LABEL, Some(icons::PINNED)) {
-        append_pinned_nodes(popup, sub, &layout.pinned, layout, thumb_size);
+        append_pinned_nodes(popup, sub, &layout.pinned, layout);
     }
 }
 
 /// `target` の子メニューにピン留めの項目を並べる（フォルダは入れ子の子メニュー）。
-fn append_pinned_nodes(popup: &mut PopupMenu, target: HMENU, nodes: &[PinnedMenuNode], layout: &MenuLayout, thumb_size: u32) {
+fn append_pinned_nodes(popup: &mut PopupMenu, target: HMENU, nodes: &[PinnedMenuNode], layout: &MenuLayout) {
     if nodes.is_empty() {
         popup.append_command(target, 0, EMPTY_FOLDER_LABEL, MF_GRAYED, None);
         return;
@@ -660,11 +661,11 @@ fn append_pinned_nodes(popup: &mut PopupMenu, target: HMENU, nodes: &[PinnedMenu
     for (n, node) in nodes.iter().enumerate() {
         let ordinal = n + 1;
         match node {
-            PinnedMenuNode::Item(i) => append_menu_row(popup, target, *i, ordinal, &layout.rows[*i], thumb_size),
+            PinnedMenuNode::Item(i) => append_menu_row(popup, target, *i, ordinal, &layout.rows[*i]),
             PinnedMenuNode::Folder { title, children } => {
                 let text = format!("{}{}", accel_prefix(ordinal), escape_menu_text(title));
                 if let Some(sub) = popup.add_submenu_to(target, &text, Some(icons::FOLDER)) {
-                    append_pinned_nodes(popup, sub, children, layout, thumb_size);
+                    append_pinned_nodes(popup, sub, children, layout);
                 }
             }
         }
@@ -676,13 +677,12 @@ fn append_pinned_nodes(popup: &mut PopupMenu, target: HMENU, nodes: &[PinnedMenu
 const MENU_THUMB_SIZE: u32 = 32;
 
 /// メニューに1行追加する（自前描画。左の欄に、サムネイルがあればサムネイル、無ければ種別アイコンを
-/// 描く）。画像の画素は `PopupMenu` が持ち、メニューの破棄の後で解放する。`thumb_size`はサムネイルの
-/// 長辺px（DPI に合わせたもの）。
-fn append_menu_row(menu: &mut PopupMenu, target: HMENU, i: usize, ordinal: usize, row: &MenuRow, thumb_size: u32) {
+/// 描く）。サムネイルは、行の大きさへ縮めたもの（`load_menu_thumbnails`）をそのまま使う。画像の画素は
+/// `PopupMenu` が持ち、メニューの破棄の後で解放する。
+fn append_menu_row(menu: &mut PopupMenu, target: HMENU, i: usize, ordinal: usize, row: &MenuRow) {
     let label = format!("{}{}", accel_prefix(ordinal), escape_menu_text(&row.label));
-    let thumbnail = row.thumbnail.as_ref().and_then(|webp| crate::dib::webp_to_rgba_scaled(webp, thumb_size).ok());
-    let image = match &thumbnail {
-        Some((width, height, rgba)) => MenuImage::Thumbnail { width: *width, height: *height, rgba },
+    let image = match &row.thumbnail {
+        Some(thumb) => MenuImage::Thumbnail { width: thumb.width(), height: thumb.height(), bgra: thumb.bgra() },
         None => MenuImage::Icon(icons::for_kind(row.kind)),
     };
     menu.append_command(target, i + 1, &label, MENU_ITEM_FLAGS(0), Some(image));
@@ -729,13 +729,13 @@ fn show_popup_menu(hwnd: HWND, ctx: &HotkeyContext, use_caret: bool, content: Me
     else {
         return;
     };
-    load_menu_thumbnails(&mut layout, &ctx.core.storage());
 
     // 行のサムネイルの大きさを、表示する位置のモニターの DPI に合わせるため、位置を先に決める
     let (x, y) = menu_point(ctx, &config, &focus, use_caret);
     // メニュー全体（子メニューを含む）を、表示する位置のモニターの DPI で描く
     let dpi = menu_tooltip::dpi_at_point(x, y);
     let thumb_size = menu_tooltip::scale_for_dpi(MENU_THUMB_SIZE as i32, dpi) as u32;
+    load_menu_thumbnails(&mut layout, &ctx.core.storage(), thumb_size, config.general.memory_for_speed);
     let has_thumbnails = layout.rows.iter().any(|r| r.thumbnail.is_some());
 
     unsafe {
@@ -743,7 +743,7 @@ fn show_popup_menu(hwnd: HWND, ctx: &HotkeyContext, use_caret: bool, content: Me
             return;
         };
         let menu = popup.handle();
-        fill_popup_menu(&mut popup, &layout, thumb_size);
+        fill_popup_menu(&mut popup, &layout);
 
         // TrackPopupMenuを閉じられるようにするための前面化（トレイメニューと同じ定石）。
         // 二度押し（キーフック）経由ではフォアグラウンド権限がないため強制版を使う
@@ -1452,6 +1452,44 @@ mod tests {
         PinnedNode::Folder(store::PinnedFolder { id: Uuid::new_v4(), title: title.to_string(), children })
     }
 
+    /// メニューの行のサムネイル: 画像の行は長辺 `thumb_size` へ縮めたものになり（キャッシュを使っても使わなくても
+    /// 同じ）、サムネイルの無い行は None のまま（種別アイコンで出す）。縮めたものでメニューを作れる。
+    #[test]
+    fn menu_rows_get_scaled_thumbnails_and_fill_the_menu() {
+        use crate::data::{Entry, Format};
+        use windows::Win32::UI::WindowsAndMessaging::GetMenuItemCount;
+        let _gui = crate::tray::lock_gui_resource_tests();
+        let dir = crate::test_dir::TempDir::unique("clclr-test");
+        let storage = crate::storage::Storage::open(dir.to_path_buf()).unwrap();
+        // 200×50 の 32bpp の CF_DIB（長辺128px超なのでサムネイル 128×32 を作る）
+        let (w, h) = (200u32, 50u32);
+        let mut dib = Vec::new();
+        dib.extend(40u32.to_le_bytes());
+        dib.extend((w as i32).to_le_bytes());
+        dib.extend((h as i32).to_le_bytes());
+        dib.extend(1u16.to_le_bytes());
+        dib.extend(32u16.to_le_bytes());
+        dib.extend(0u32.to_le_bytes());
+        dib.extend((w * h * 4).to_le_bytes());
+        dib.extend([0u8; 16]);
+        dib.extend((0..w * h * 4).map(|i| (i * 37 % 251) as u8));
+        let image = storage.save_entry(&Entry::new(vec![Format { format_name: "CF_DIB".into(), format_id: 8, data: dib }])).unwrap();
+        assert!(image.formats[0].thumb.is_some());
+        let history = history_of(vec![image, meta_with(Some("text"), None, &[])]);
+        let mut first = None;
+        for use_cache in [false, true, true] {
+            let mut layout = build_menu_layout(&history, &[], &Config::default(), MenuContent::All);
+            load_menu_thumbnails(&mut layout, &storage, 32, use_cache);
+            let thumb = layout.rows[0].thumbnail.clone().expect("画像の行にサムネイルが無い");
+            assert_eq!((thumb.width(), thumb.height()), (32, 8));
+            assert_eq!(*thumb, **first.get_or_insert_with(|| Arc::clone(&thumb)), "キャッシュ {use_cache} で画素が違う");
+            assert!(layout.rows[1].thumbnail.is_none(), "サムネイルの無い行");
+            let mut popup = PopupMenu::new(96, Some(32)).unwrap();
+            fill_popup_menu(&mut popup, &layout);
+            assert_eq!(unsafe { GetMenuItemCount(Some(popup.handle())) }, 2);
+        }
+    }
+
     /// ピン留めは、フォルダの中も含めて全部を木の形のまま写す（ルートが空でフォルダの中だけでも出る）。
     /// 行の文字に「[ピン]」は付けない。
     #[test]
@@ -1501,7 +1539,7 @@ mod tests {
         ];
         let layout = build_menu_layout(&history, &pinned, &Config::default(), MenuContent::All);
         let mut popup = PopupMenu::new(96, None).unwrap();
-        fill_popup_menu(&mut popup, &layout, 32);
+        fill_popup_menu(&mut popup, &layout);
         let root = popup.handle();
         unsafe {
             let ids = |menu: HMENU| (0..GetMenuItemCount(Some(menu))).map(|i| GetMenuItemID(menu, i) as i32).collect::<Vec<_>>();
@@ -1520,13 +1558,13 @@ mod tests {
         // ピン留めが無ければ、区切り線も子メニューも出さない
         let layout = build_menu_layout(&history, &[], &Config::default(), MenuContent::All);
         let mut popup = PopupMenu::new(96, None).unwrap();
-        fill_popup_menu(&mut popup, &layout, 32);
+        fill_popup_menu(&mut popup, &layout);
         assert_eq!(unsafe { GetMenuItemCount(Some(popup.handle())) }, 2);
 
         // 履歴が無くピン留めだけなら「（履歴なし）」の後に区切り線と子メニュー
         let layout = build_menu_layout(&history_of(vec![]), &pinned, &Config::default(), MenuContent::All);
         let mut popup = PopupMenu::new(96, None).unwrap();
-        fill_popup_menu(&mut popup, &layout, 32);
+        fill_popup_menu(&mut popup, &layout);
         let root = popup.handle();
         unsafe {
             assert_eq!(GetMenuItemCount(Some(root)), 3);
@@ -1554,7 +1592,7 @@ mod tests {
         let menu_of = |history: &store::History, pinned: &[PinnedNode], content| {
             let layout = build_menu_layout(history, pinned, &config, content);
             let mut popup = PopupMenu::new(96, None).unwrap();
-            fill_popup_menu(&mut popup, &layout, 32);
+            fill_popup_menu(&mut popup, &layout);
             popup
         };
         let ids = |menu: HMENU| unsafe { (0..GetMenuItemCount(Some(menu))).map(|i| GetMenuItemID(menu, i) as i32).collect::<Vec<_>>() };
@@ -1595,7 +1633,7 @@ mod tests {
         let menu_of = |history: &store::History, pinned: &[PinnedNode], content| {
             let layout = build_menu_layout(history, pinned, &Config::default(), content);
             let mut popup = PopupMenu::new(96, None).unwrap();
-            fill_popup_menu(&mut popup, &layout, 32);
+            fill_popup_menu(&mut popup, &layout);
             (layout, popup)
         };
         let ids = |menu: HMENU| unsafe { (0..GetMenuItemCount(Some(menu))).map(|i| GetMenuItemID(menu, i) as i32).collect::<Vec<_>>() };

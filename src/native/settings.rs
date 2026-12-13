@@ -197,13 +197,14 @@ struct CheckField {
     set: fn(&mut Config, bool),
 }
 
-const CHECKS: [CheckField; 17] = [
+const CHECKS: [CheckField; 18] = [
     CheckField { page: PAGE_GENERAL, ctl: IDC_GEN_WATCH, get: |c| c.general.clipboard_watch, set: |c, v| c.general.clipboard_watch = v },
     CheckField { page: PAGE_GENERAL, ctl: IDC_GEN_TRAY, get: |c| c.general.show_trayicon, set: |c, v| c.general.show_trayicon = v },
     CheckField { page: PAGE_GENERAL, ctl: IDC_GEN_START_HIDDEN, get: |c| c.general.start_hidden, set: |c, v| c.general.start_hidden = v },
     CheckField { page: PAGE_GENERAL, ctl: IDC_GEN_SYNC, get: |c| c.general.startup_clipboard_sync, set: |c, v| c.general.startup_clipboard_sync = v },
     CheckField { page: PAGE_GENERAL, ctl: IDC_GEN_NOTIFY, get: |c| c.general.notify_action_errors, set: |c, v| c.general.notify_action_errors = v },
     CheckField { page: PAGE_GENERAL, ctl: IDC_GEN_FOLDER_CHECK, get: |c| c.general.check_folder_permissions, set: |c, v| c.general.check_folder_permissions = v },
+    CheckField { page: PAGE_GENERAL, ctl: IDC_GEN_MEMORY_SPEED, get: |c| c.general.memory_for_speed, set: |c, v| c.general.memory_for_speed = v },
     CheckField { page: PAGE_HISTORY, ctl: IDC_HIS_GROUP, get: |c| c.history.grouping.enabled, set: |c, v| c.history.grouping.enabled = v },
     CheckField { page: PAGE_HISTORY, ctl: IDC_HIS_SAVE_EXIT, get: |c| c.history.save_on_exit, set: |c, v| c.history.save_on_exit = v },
     CheckField { page: PAGE_HISTORY, ctl: IDC_HIS_SAVE_CHANGE, get: |c| c.history.save_on_change, set: |c, v| c.history.save_on_change = v },
@@ -1516,6 +1517,7 @@ mod tests {
         c.history.sound_on_add = !base.history.sound_on_add;
         c.general.notify_action_errors = !base.general.notify_action_errors;
         c.general.check_folder_permissions = !base.general.check_folder_permissions;
+        c.general.memory_for_speed = !base.general.memory_for_speed;
         c.general.clipboard_watch = !base.general.clipboard_watch;
         c.general.show_trayicon = !base.general.show_trayicon;
         assert_eq!(effects(&base, &c), Effects::default());
@@ -1680,6 +1682,7 @@ mod tests {
         c.general.start_hidden = true;
         c.general.notify_action_errors = false;
         c.general.check_folder_permissions = true;
+        c.general.memory_for_speed = true;
         c.history.max = 77;
         c.history.grouping.enabled = true;
         c.history.grouping.visible_items = 12;

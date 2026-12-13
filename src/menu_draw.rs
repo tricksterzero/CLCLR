@@ -115,9 +115,18 @@ struct Thumbnail {
 }
 
 impl Thumbnail {
-    /// RGBA（アルファを掛けていない）から作る。
+    /// RGBA（アルファを掛けていない）から作る。幅・高さが 0 か、長さが幅・高さに合わなければ None。
     fn from_rgba(width: u32, height: u32, rgba: &[u8]) -> Option<Self> {
-        if width == 0 || height == 0 || rgba.len() != (width * height * 4) as usize {
+        // 掛ける処理は 4 バイトに満たない端数を捨てるので、長さは掛ける前に確かめる
+        if rgba.len() as u64 != u64::from(width) * u64::from(height) * 4 {
+            return None;
+        }
+        Self::from_bgra(width, height, &crate::dib::premultiplied_bgra(rgba))
+    }
+
+    /// アルファを掛けた BGRA（トップダウン）から作る。幅・高さが 0 か、長さが幅・高さに合わなければ None。
+    fn from_bgra(width: u32, height: u32, bgra: &[u8]) -> Option<Self> {
+        if width == 0 || height == 0 || bgra.len() as u64 != u64::from(width) * u64::from(height) * 4 {
             return None;
         }
         let info = BITMAPINFO {
@@ -140,7 +149,6 @@ impl Thumbnail {
             }
             return None;
         }
-        let bgra = crate::dib::premultiplied_bgra(rgba);
         unsafe {
             std::ptr::copy_nonoverlapping(bgra.as_ptr(), bits.cast::<u8>(), bgra.len());
         }
@@ -158,8 +166,8 @@ impl Drop for Thumbnail {
 
 /// 項目の左の欄に出す画像。
 pub(crate) enum MenuImage<'a> {
-    /// 画像のサムネイル（RGBA、幅・高さ）。その行だけ高くなる
-    Thumbnail { width: u32, height: u32, rgba: &'a [u8] },
+    /// 画像のサムネイル（アルファを掛けた BGRA、幅・高さ）。その行だけ高くなる
+    Thumbnail { width: u32, height: u32, bgra: &'a [u8] },
     /// アイコン（`icons::SOURCE_SIZE` 角の RGBA）。`ICON_SIZE`（DPI で換算）で描き、行の高さは変えない
     Icon(&'static [u8]),
 }
@@ -233,7 +241,7 @@ impl ItemStore {
     /// 項目のデータを作り、そのアドレスを返す（`Box` の中身は動かない）。
     fn push(&mut self, kind: ItemKind, text: &str, image: Option<MenuImage<'_>>) -> PCWSTR {
         let (thumbnail, icon) = match image {
-            Some(MenuImage::Thumbnail { width, height, rgba }) => (Thumbnail::from_rgba(width, height, rgba), None),
+            Some(MenuImage::Thumbnail { width, height, bgra }) => (Thumbnail::from_bgra(width, height, bgra), None),
             Some(MenuImage::Icon(rgba)) => (None, self.icon(rgba)),
             None => (None, None),
         };
@@ -1130,6 +1138,22 @@ mod tests {
             let diff = (channel(got, shift) - expect(fg, channel(bg, shift))).abs();
             assert!(diff <= 2, "半透明の合成がずれている: got {got:06x} bg {bg:06x}");
         }
+    }
+
+    /// アルファを掛けた BGRA から作るときも、幅・高さが 0 のもの・長さが幅・高さに合わないものは断る（境界: 1×1 は作れる）。
+    #[test]
+    fn thumbnail_from_bgra_rejects_wrong_size() {
+        let _gui = crate::tray::lock_gui_resource_tests();
+        assert!(Thumbnail::from_bgra(1, 1, &[0; 4]).is_some());
+        assert!(Thumbnail::from_bgra(0, 1, &[]).is_none());
+        assert!(Thumbnail::from_bgra(1, 0, &[]).is_none());
+        assert!(Thumbnail::from_bgra(2, 2, &[0; 15]).is_none());
+        assert!(Thumbnail::from_bgra(2, 2, &[0; 17]).is_none());
+        // RGBA から作るときも、端数のある長さは断る（掛ける処理が端数を捨てても通さない）
+        assert!(Thumbnail::from_rgba(1, 1, &[0; 4]).is_some());
+        assert!(Thumbnail::from_rgba(1, 1, &[0; 5]).is_none());
+        assert!(Thumbnail::from_rgba(1, 1, &[0; 7]).is_none());
+        assert!(Thumbnail::from_rgba(1, 1, &[0; 3]).is_none());
     }
 
     /// 実際のメニューの `WM_MENUCHAR`: 自前描画の項目のアクセスキーで位置が返る。灰色の項目・区切り線は

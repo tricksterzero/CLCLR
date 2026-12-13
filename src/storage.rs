@@ -11,6 +11,7 @@ use std::fmt;
 use std::fs;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
@@ -19,6 +20,7 @@ use uuid::Uuid;
 use crate::data::{Entry, Format};
 use crate::dib;
 use crate::store::{PinnedFolder, PinnedNode};
+use crate::thumb_cache::{ScaledThumb, ThumbCache};
 
 // --- Error ---
 
@@ -254,18 +256,20 @@ pub fn base_dir() -> PathBuf {
         .unwrap_or_else(|| PathBuf::from("."))
 }
 
-/// 保存先ディレクトリだけを持つ軽量な値。ロックの外でblobを読むため
-/// （メニューのツールチップ）、`HistoryService::storage_handle`が複製を渡す。
+/// 保存先ディレクトリと、サムネイルの縮小画像のキャッシュ（`thumb_cache`。複製の間で共有する）を持つ値。
+/// ロックの外でblobを読むため（メニュー・ツールチップ・ビューアの画像）、`HistoryService::storage_handle`が
+/// 複製を渡す。複製は安い。
 #[derive(Clone)]
 pub struct Storage {
     data_dir: PathBuf,
+    thumbs: Arc<ThumbCache>,
 }
 
 impl Storage {
     pub fn open(data_dir: PathBuf) -> Result<Self> {
         fs::create_dir_all(&data_dir)?;
         fs::create_dir_all(data_dir.join("blobs"))?;
-        Ok(Self { data_dir })
+        Ok(Self { data_dir, thumbs: Arc::default() })
     }
 
     /// 既定のデータ置き場（= exe と同じフォルダ。`base_dir`参照）。
@@ -473,8 +477,10 @@ impl Storage {
 
     /// entryが参照するblobファイルのみを削除する。history.toml側のインデックスから
     /// エントリ自体を取り除くのは呼び出し側の責務（この関数は行わない）。
+    /// サムネイルの縮小画像のキャッシュからは、ファイルを消せたかに関わらず消す。
     pub fn remove_entry_blobs(&self, meta: &EntryMeta) -> Result<()> {
         for name in meta.formats.iter().flat_map(|f| f.file_names()) {
+            self.thumbs.remove(name);
             let path = self.blob_path(name);
             if path.exists() {
                 fs::remove_file(path)?;
@@ -490,6 +496,28 @@ impl Storage {
             return None;
         }
         self.load_webp(name, max_rgba)
+    }
+
+    /// サムネイル `name`（`FormatMeta.thumb` の値）を長辺 `edge` px 以下へ縮めたもの（ポップアップメニューの行と
+    /// ビューアの一覧の行が使う）。`name` が `.thumb.webp` でない・`edge` が 0・ファイルが無い・読めない・大きすぎる
+    /// （RGBA に換算して `dib::SCALED_WEBP_MAX_BYTES` を超える）ときは None。
+    /// `use_cache` が真なら、先にキャッシュを引き、無ければ読んで縮めたものを入れる。偽ならキャッシュを空にし、
+    /// 読んで縮めたものは入れない（設定をオフにしたら、次に使う時点でメモリを手放す）。
+    pub fn scaled_thumbnail(&self, name: &str, edge: u32, use_cache: bool) -> Option<Arc<ScaledThumb>> {
+        if !name.ends_with(".thumb.webp") || edge == 0 {
+            return None;
+        }
+        if !use_cache {
+            self.thumbs.clear();
+        } else if let Some(cached) = self.thumbs.get(name, edge) {
+            return Some(cached);
+        }
+        let webp = self.load_thumbnail(name, dib::SCALED_WEBP_MAX_BYTES)?.into_data()?;
+        let thumb = Arc::new(scale_thumbnail(&webp, edge)?);
+        if use_cache {
+            self.thumbs.insert(name, edge, Arc::clone(&thumb));
+        }
+        Some(thumb)
     }
 
     /// WebP の blob（サムネイルを含む）を、先に見出しと長さを確かめてから読む。CLCLR が書く形でないもの
@@ -628,8 +656,10 @@ impl Storage {
         }
     }
 
-    /// blob `name` を消す（もう無ければ何もしない）。
+    /// blob `name` を消す（もう無ければ何もしない）。サムネイルの縮小画像のキャッシュからは、ファイルを消せたかに
+    /// 関わらず消す。
     pub(crate) fn remove_blob(&self, name: &str) -> io::Result<()> {
+        self.thumbs.remove(name);
         match fs::remove_file(self.blob_path(name)) {
             Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
             other => other,
@@ -656,6 +686,14 @@ impl Storage {
     fn save_blob(&self, name: &str, data: &[u8]) -> Result<()> {
         Ok(write_atomic(&self.blob_path(name), data)?)
     }
+}
+
+/// サムネイルの WebP を長辺 `edge` px 以下へ縮め、アルファを掛けた BGRA にする（大きくはしない）。読めなければ None。
+/// 縮め方は `dib::webp_to_rgba_scaled` と同じ（ビューアの一覧が正方形の枠に収めて縮めた結果とも同じ画素になる）。
+fn scale_thumbnail(webp: &[u8], edge: u32) -> Option<ScaledThumb> {
+    let (source_width, source_height) = dib::webp_dimensions(webp).ok()?;
+    let (width, height, rgba) = dib::webp_to_rgba_scaled(webp, edge).ok()?;
+    ScaledThumb::new(width, height, source_width, source_height, dib::premultiplied_bgra(&rgba))
 }
 
 /// blob・サムネイルの名前が `blobs` の中のファイル名だけか（区切り文字・ドライブ・`..` を含まない）。
@@ -1229,6 +1267,107 @@ mod tests {
         assert!(!thumb_path.exists());
         assert!(!dir.join("blobs").join(&meta.formats[0].blob).exists());
 
+    }
+
+    /// `w`×`h`（長辺が128pxを超えるとサムネイルを作る）の 32bpp の CF_DIB を保存し、その項目を返す。画素は場所ごとに
+    /// 色とアルファを変える（縮小の平均とアルファの掛け算が結果に出るように）。
+    fn save_image_entry(storage: &Storage, w: u32, h: u32) -> EntryMeta {
+        let mut dib_data = Vec::new();
+        dib_data.extend_from_slice(&40u32.to_le_bytes());
+        dib_data.extend_from_slice(&(w as i32).to_le_bytes());
+        dib_data.extend_from_slice(&(h as i32).to_le_bytes());
+        dib_data.extend_from_slice(&1u16.to_le_bytes());
+        dib_data.extend_from_slice(&32u16.to_le_bytes());
+        dib_data.extend_from_slice(&0u32.to_le_bytes());
+        dib_data.extend_from_slice(&(w * h * 4).to_le_bytes());
+        dib_data.extend_from_slice(&[0u8; 16]);
+        for i in 0..w * h {
+            dib_data.extend_from_slice(&[(i * 7) as u8, (i * 13) as u8, (i * 29) as u8, 60 + (i % 190) as u8]);
+        }
+        let entry = Entry::new(vec![Format { format_name: "CF_DIB".to_string(), format_id: 8, data: dib_data }]);
+        storage.save_entry(&entry).unwrap()
+    }
+
+    /// 縮めたサムネイルは、サムネイルの WebP を `dib::webp_to_rgba_scaled` で縮めてアルファを掛けたものと同じ画素で、
+    /// 元の大きさはサムネイルの大きさ。キャッシュを使っても使わなくても同じ（境界: 長辺 1px、サムネイルより大きい長辺）。
+    #[test]
+    fn scaled_thumbnail_matches_scaling_the_thumbnail_webp() {
+        let (dir, storage) = temp_storage();
+        let meta = save_image_entry(&storage, 200, 50);
+        let name = meta.formats[0].thumb.clone().expect("長辺128px超なのでサムネイルがある");
+        let webp = fs::read(dir.join("blobs").join(&name)).unwrap();
+        for edge in [1, 32, 48, 128, 500] {
+            let (w, h, rgba) = dib::webp_to_rgba_scaled(&webp, edge).unwrap();
+            let expected = ScaledThumb::new(w, h, 128, 32, dib::premultiplied_bgra(&rgba)).unwrap();
+            for use_cache in [false, true, true] {
+                let got = storage.scaled_thumbnail(&name, edge, use_cache).unwrap();
+                assert_eq!(*got, expected, "長辺 {edge}、キャッシュ {use_cache}");
+                assert!(w.max(h) <= edge.max(1) && w.max(h) <= 128);
+            }
+        }
+    }
+
+    /// キャッシュを使うと、2回目からはファイルを読まずに同じものを返す。キャッシュは `Storage` の複製の間で共有する。
+    #[test]
+    fn cached_thumbnail_is_reused_across_clones_without_reading_the_file() {
+        let (dir, storage) = temp_storage();
+        let meta = save_image_entry(&storage, 200, 50);
+        let name = meta.formats[0].thumb.clone().unwrap();
+        let first = storage.scaled_thumbnail(&name, 32, true).unwrap();
+        // Storage を通さずにファイルを消す（キャッシュから引けたことが分かるように）
+        fs::remove_file(dir.join("blobs").join(&name)).unwrap();
+        let other = storage.clone();
+        assert!(Arc::ptr_eq(&other.scaled_thumbnail(&name, 32, true).unwrap(), &first));
+        assert!(other.scaled_thumbnail(&name, 48, true).is_none(), "長辺が違えばファイルを読む（もう無い）");
+    }
+
+    /// キャッシュを使わないときは、キャッシュを空にし、読んだものも入れない。
+    #[test]
+    fn thumbnail_without_cache_clears_and_keeps_nothing() {
+        let (dir, storage) = temp_storage();
+        let (a, b) = (save_image_entry(&storage, 200, 50), save_image_entry(&storage, 150, 300));
+        let (a, b) = (a.formats[0].thumb.clone().unwrap(), b.formats[0].thumb.clone().unwrap());
+        storage.scaled_thumbnail(&a, 32, true).unwrap();
+        assert!(storage.scaled_thumbnail(&b, 32, false).is_some());
+        assert!(storage.thumbs.is_empty(), "使わないときはキャッシュを空にする");
+        fs::remove_file(dir.join("blobs").join(&b)).unwrap();
+        assert!(storage.scaled_thumbnail(&b, 32, false).is_none(), "読んだものを入れていない");
+        assert!(storage.scaled_thumbnail(&b, 32, true).is_none());
+    }
+
+    /// blob を消すと（`remove_entry_blobs`・`remove_blob`）、その名前の縮めたサムネイルをすべての長辺の分だけ
+    /// キャッシュから消す。別の複製で消しても消える。ファイルがもう無くても消す。ほかの名前のものは残る。
+    #[test]
+    fn removing_blobs_drops_cached_thumbnails() {
+        let (dir, storage) = temp_storage();
+        let (a, b, c) = (save_image_entry(&storage, 200, 50), save_image_entry(&storage, 150, 300), save_image_entry(&storage, 300, 300));
+        let names: Vec<String> = [&a, &b, &c].iter().map(|m| m.formats[0].thumb.clone().unwrap()).collect();
+        for name in &names {
+            for edge in [32, 48] {
+                storage.scaled_thumbnail(name, edge, true).unwrap();
+            }
+        }
+        let other = storage.clone();
+        other.remove_entry_blobs(&a).unwrap();
+        fs::remove_file(dir.join("blobs").join(&names[1])).unwrap();
+        other.remove_blob(&names[1]).unwrap();
+        for edge in [32, 48] {
+            assert!(storage.thumbs.get(&names[0], edge).is_none(), "remove_entry_blobs で消える");
+            assert!(storage.thumbs.get(&names[1], edge).is_none(), "remove_blob で消える（ファイルが無くても）");
+            assert!(storage.thumbs.get(&names[2], edge).is_some(), "ほかの名前は残る");
+        }
+    }
+
+    /// サムネイルでない名前・長辺 0 は断り、キャッシュにも入れない。無いファイルも None。
+    #[test]
+    fn scaled_thumbnail_rejects_other_names_and_zero_edge() {
+        let (_dir, storage) = temp_storage();
+        let meta = save_image_entry(&storage, 200, 50);
+        let name = meta.formats[0].thumb.clone().unwrap();
+        assert!(storage.scaled_thumbnail(&meta.formats[0].blob, 32, true).is_none(), "サムネイルでない blob");
+        assert!(storage.scaled_thumbnail(&name, 0, true).is_none(), "長辺 0");
+        assert!(storage.scaled_thumbnail("missing.thumb.webp", 32, true).is_none(), "無いファイル");
+        assert!(storage.thumbs.is_empty());
     }
 
     #[test]
