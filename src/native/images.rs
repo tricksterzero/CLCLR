@@ -416,10 +416,8 @@ mod tests {
         let dir = crate::test_dir::TempDir::unique("clclr-test");
         let storage = Storage::open(dir.to_path_buf()).unwrap();
         for (w, h) in [(400, 200), (150, 300)] {
-            // 画素は場所ごとに色とアルファを変える（縮小の平均とアルファの掛け算が結果に出るように）
-            let mut data = dib_32bpp(w, h);
-            data[40..].iter_mut().enumerate().for_each(|(i, b)| *b = (i * 37 % 251) as u8);
-            let meta = storage.save_entry(&Entry::new(vec![Format { format_name: "CF_DIB".into(), format_id: 8, data }])).unwrap();
+            // 画素は場所ごとに色とアルファを変える（`save_image_entry`。縮小の平均とアルファの掛け算が結果に出るように）
+            let meta = crate::storage::test_support::save_image_entry(&storage, w, h);
             let thumb = meta.formats[0].thumb.clone().unwrap();
             let webp = std::fs::read(dir.join("blobs").join(&thumb)).unwrap();
             for size in [1, 16, 32, 48, 200] {

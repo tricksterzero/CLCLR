@@ -1456,24 +1456,12 @@ mod tests {
     /// 同じ）、サムネイルの無い行は None のまま（種別アイコンで出す）。縮めたものでメニューを作れる。
     #[test]
     fn menu_rows_get_scaled_thumbnails_and_fill_the_menu() {
-        use crate::data::{Entry, Format};
         use windows::Win32::UI::WindowsAndMessaging::GetMenuItemCount;
         let _gui = crate::tray::lock_gui_resource_tests();
         let dir = crate::test_dir::TempDir::unique("clclr-test");
         let storage = crate::storage::Storage::open(dir.to_path_buf()).unwrap();
-        // 200×50 の 32bpp の CF_DIB（長辺128px超なのでサムネイル 128×32 を作る）
-        let (w, h) = (200u32, 50u32);
-        let mut dib = Vec::new();
-        dib.extend(40u32.to_le_bytes());
-        dib.extend((w as i32).to_le_bytes());
-        dib.extend((h as i32).to_le_bytes());
-        dib.extend(1u16.to_le_bytes());
-        dib.extend(32u16.to_le_bytes());
-        dib.extend(0u32.to_le_bytes());
-        dib.extend((w * h * 4).to_le_bytes());
-        dib.extend([0u8; 16]);
-        dib.extend((0..w * h * 4).map(|i| (i * 37 % 251) as u8));
-        let image = storage.save_entry(&Entry::new(vec![Format { format_name: "CF_DIB".into(), format_id: 8, data: dib }])).unwrap();
+        // 200×50 の画像（長辺128px超なのでサムネイル 128×32 を作る）
+        let image = crate::storage::test_support::save_image_entry(&storage, 200, 50);
         assert!(image.formats[0].thumb.is_some());
         let history = history_of(vec![image, meta_with(Some("text"), None, &[])]);
         let mut first = None;

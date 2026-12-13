@@ -927,7 +927,32 @@ fn timestamp_to_system_time(ts: f64) -> Result<SystemTime> {
 }
 
 #[cfg(test)]
+pub(crate) mod test_support {
+    use super::*;
+
+    /// `w`×`h`（長辺が128pxを超えるとサムネイルを作る）の 32bpp の CF_DIB を保存し、その項目を返す。画素は場所ごとに
+    /// 色とアルファを変える（縮小の平均とアルファの掛け算が結果に出るように）。
+    pub(crate) fn save_image_entry(storage: &Storage, w: u32, h: u32) -> EntryMeta {
+        let mut dib_data = Vec::new();
+        dib_data.extend_from_slice(&40u32.to_le_bytes());
+        dib_data.extend_from_slice(&(w as i32).to_le_bytes());
+        dib_data.extend_from_slice(&(h as i32).to_le_bytes());
+        dib_data.extend_from_slice(&1u16.to_le_bytes());
+        dib_data.extend_from_slice(&32u16.to_le_bytes());
+        dib_data.extend_from_slice(&0u32.to_le_bytes());
+        dib_data.extend_from_slice(&(w * h * 4).to_le_bytes());
+        dib_data.extend_from_slice(&[0u8; 16]);
+        for i in 0..w * h {
+            dib_data.extend_from_slice(&[(i * 7) as u8, (i * 13) as u8, (i * 29) as u8, 60 + (i % 190) as u8]);
+        }
+        let entry = Entry::new(vec![Format { format_name: "CF_DIB".to_string(), format_id: 8, data: dib_data }]);
+        storage.save_entry(&entry).unwrap()
+    }
+}
+
+#[cfg(test)]
 mod tests {
+    use super::test_support::save_image_entry;
     use super::*;
 
     fn unicodetext_format(text: &str) -> Format {
@@ -1237,25 +1262,8 @@ mod tests {
         let dir = crate::test_dir::TempDir::unique("clclr-test");
         let storage = Storage::open(dir.to_path_buf()).unwrap();
 
-        // 200x50 32bpp BI_RGB（長辺200 > 128 なのでサムネイル対象）
-        let (w, h) = (200i32, 50i32);
-        let mut dib_data = Vec::new();
-        dib_data.extend_from_slice(&40u32.to_le_bytes());
-        dib_data.extend_from_slice(&w.to_le_bytes());
-        dib_data.extend_from_slice(&h.to_le_bytes());
-        dib_data.extend_from_slice(&1u16.to_le_bytes());
-        dib_data.extend_from_slice(&32u16.to_le_bytes());
-        dib_data.extend_from_slice(&0u32.to_le_bytes());
-        dib_data.extend_from_slice(&((w * h * 4) as u32).to_le_bytes());
-        dib_data.extend_from_slice(&[0u8; 16]);
-        dib_data.extend(std::iter::repeat_n(0x80u8, (w * h * 4) as usize));
-
-        let entry = Entry::new(vec![Format {
-            format_name: "CF_DIB".to_string(),
-            format_id: 8,
-            data: dib_data,
-        }]);
-        let meta = storage.save_entry(&entry).unwrap();
+        // 200x50（長辺200 > 128 なのでサムネイル対象）
+        let meta = save_image_entry(&storage, 200, 50);
 
         let thumb_name = meta.formats[0].thumb.clone().expect("thumbnail expected");
         assert!(thumb_name.ends_with(".thumb.webp"));
@@ -1267,25 +1275,6 @@ mod tests {
         assert!(!thumb_path.exists());
         assert!(!dir.join("blobs").join(&meta.formats[0].blob).exists());
 
-    }
-
-    /// `w`×`h`（長辺が128pxを超えるとサムネイルを作る）の 32bpp の CF_DIB を保存し、その項目を返す。画素は場所ごとに
-    /// 色とアルファを変える（縮小の平均とアルファの掛け算が結果に出るように）。
-    fn save_image_entry(storage: &Storage, w: u32, h: u32) -> EntryMeta {
-        let mut dib_data = Vec::new();
-        dib_data.extend_from_slice(&40u32.to_le_bytes());
-        dib_data.extend_from_slice(&(w as i32).to_le_bytes());
-        dib_data.extend_from_slice(&(h as i32).to_le_bytes());
-        dib_data.extend_from_slice(&1u16.to_le_bytes());
-        dib_data.extend_from_slice(&32u16.to_le_bytes());
-        dib_data.extend_from_slice(&0u32.to_le_bytes());
-        dib_data.extend_from_slice(&(w * h * 4).to_le_bytes());
-        dib_data.extend_from_slice(&[0u8; 16]);
-        for i in 0..w * h {
-            dib_data.extend_from_slice(&[(i * 7) as u8, (i * 13) as u8, (i * 29) as u8, 60 + (i % 190) as u8]);
-        }
-        let entry = Entry::new(vec![Format { format_name: "CF_DIB".to_string(), format_id: 8, data: dib_data }]);
-        storage.save_entry(&entry).unwrap()
     }
 
     /// 縮めたサムネイルは、サムネイルの WebP を `dib::webp_to_rgba_scaled` で縮めてアルファを掛けたものと同じ画素で、
