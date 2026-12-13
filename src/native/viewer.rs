@@ -963,7 +963,7 @@ pub fn modal_is_open(hwnd: HWND) -> bool {
     unsafe { ctx_ref(hwnd) }.is_some_and(|ctx| ctx.menu_open.get() || dialog_active(ctx))
 }
 
-/// TaskDialog を表示している、または開きかけ（呼んだが `TDN_CREATED` がまだ）か。
+/// TaskDialog か名前の入力ダイアログを表示している、または開きかけ（呼んだが `TDN_CREATED`・`WM_INITDIALOG` がまだ）か。
 fn dialog_active(ctx: &WindowCtx) -> bool {
     ctx.dialog.get() != 0 || ctx.dialog_opening.get()
 }

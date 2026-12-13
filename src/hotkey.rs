@@ -4,7 +4,8 @@
 //! WM_HOTKEY を受けた瞬間（UIが動く前）にフォーカス状態を記録し、その場で
 //! ネイティブ TrackPopupMenu を表示する。選択後の送出（フォーカス復帰・
 //! クリップボード書き込み・自動ペースト）もこのスレッド上で完結させる
-//! （send_pick。C版と同じ構造）。UI へは ShowViewer 要求だけを channel で渡す。
+//! （send_pick。C版と同じ構造）。UI へはビューアの表示の要求（ShowViewer）と、登録し直しの結果
+//! （Reregistered）を channel で渡す。
 //!
 //! メニューは C 版と同じくネイティブの TrackPopupMenu（自前描画は `menu_draw.rs`）。
 //!
