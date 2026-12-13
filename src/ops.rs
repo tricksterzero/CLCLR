@@ -288,8 +288,8 @@ impl Core {
     // --- 書く操作 ---
 
     /// クリップボードから取り込んだ項目を履歴に足す（監視スレッドから呼ぶ）。項目を足した後でインデックスを
-    /// 書けなかったときは `CapturedIndexNotSaved`（項目は履歴に入っている）。追加音は鳴らさない（呼び出し側が
-    /// `capture_added` で結果を見て `sound::play_add_sound` を呼ぶ）。
+    /// 書けなかったときは `CapturedIndexNotSaved`（項目は履歴に入っている）。追加音は、設定（取り込みの始めに
+    /// 読んだもの）に従って、項目を足した直後（押し出しの後始末とインデックスの保存の前）に鳴らす。
     pub fn capture(&self, entry: Entry) -> Result<(), OpError> {
         let mut scope = self.begin()?;
         let cfg = self.cfg();
@@ -304,6 +304,9 @@ impl Core {
             let snapshot = (persist && (!evicted.is_empty() || cfg.history.save_on_change)).then(|| s.history_metas());
             (evicted, snapshot)
         })?;
+        if cfg.history.sound_on_add {
+            crate::sound::play_add_sound(&cfg.history.sound_file);
+        }
         if !evicted.is_empty() {
             let retire = snapshot.map_or(Retire::Targeted, Retire::Full);
             // 書けなかった項目は消し直す対象に残る（ログは `retire_items` が書く）
@@ -984,12 +987,6 @@ fn persist_enabled(config: &Config) -> bool {
     config.history.save_on_change || config.history.save_on_exit
 }
 
-/// `Core::capture` の結果で、項目が履歴に入ったか（成功と、足した後にインデックスを書けなかった
-/// `CapturedIndexNotSaved`）。呼び出し側が追加音を鳴らすかを決めるのに使う。
-pub fn capture_added(result: &Result<(), OpError>) -> bool {
-    matches!(result, Ok(()) | Err(OpError::CapturedIndexNotSaved(_)))
-}
-
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
@@ -1099,18 +1096,6 @@ pub(crate) mod tests {
         assert!(!shutdown.is_finished(), "登録が残っているのに終了処理が進んだ");
         drop(ticket);
         shutdown.join().unwrap().unwrap();
-    }
-
-    /// 取り込みの結果のうち、項目が履歴に入ったもの: 成功と、足した後にインデックスを書けなかったもの
-    /// （`CapturedIndexNotSaved`）。ほかの誤り（締め切り・poison・変換や blob の書き込みの失敗）は入っていない。
-    #[test]
-    fn capture_added_is_true_only_when_the_item_entered_history() {
-        let storage_error = || StorageError::Io(std::io::Error::other("書けない"));
-        assert!(capture_added(&Ok(())));
-        assert!(capture_added(&Err(OpError::CapturedIndexNotSaved(storage_error()))));
-        for error in [OpError::Closing, OpError::Poisoned, OpError::Storage(storage_error()), OpError::IndexNotSaved(storage_error())] {
-            assert!(!capture_added(&Err(error)));
-        }
     }
 
     /// 履歴・ピン留めを変える操作のたびに変更番号が変わる。読むだけ・送るための読み込みでは変わらない。

@@ -1,5 +1,5 @@
 //! 履歴に項目を足したときの追加音（C版 CLCL の tool_utl「音を鳴らす」の統合）。鳴らすかは呼び出し側が決める
-//! （監視の取り込みの後に、`ops::capture_added` と設定の `history.sound_on_add` を見て `main` が呼ぶ）。
+//! （`Core::capture` が、設定の `history.sound_on_add` を見て、項目を足した直後に呼ぶ）。
 
 use std::sync::Mutex;
 
