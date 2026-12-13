@@ -220,10 +220,13 @@ pub fn convert_entry_date(
     cfg: &TextToolsConfig,
     now: impl FnOnce() -> DateText,
 ) -> crate::data::Entry {
+    if !cfg.convert_date_on_send {
+        return entry;
+    }
     let is_text = |fmt: &crate::data::Format| fmt.format_name == "CF_UNICODETEXT";
     let placeholders =
         entry.formats.iter().any(|fmt| is_text(fmt) && has_date_placeholder(&crate::data::utf16_text(&fmt.data)));
-    if !cfg.convert_date_on_send || !placeholders {
+    if !placeholders {
         return entry;
     }
     let now = now();
