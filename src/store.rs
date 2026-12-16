@@ -48,20 +48,10 @@ impl PinnedNode {
 
 /// ピン留めツリーから指定フォルダ（Noneはルート）の子リストを引く。
 pub fn find_children(nodes: &[PinnedNode], folder_id: Option<Uuid>) -> Option<&[PinnedNode]> {
-    let Some(target) = folder_id else {
-        return Some(nodes);
-    };
-    for node in nodes {
-        if let PinnedNode::Folder(folder) = node {
-            if folder.id == target {
-                return Some(&folder.children);
-            }
-            if let Some(found) = find_children(&folder.children, Some(target)) {
-                return Some(found);
-            }
-        }
+    match folder_id {
+        None => Some(nodes),
+        Some(id) => find_folder(nodes, id).map(|folder| folder.children.as_slice()),
     }
-    None
 }
 
 /// ピン留めツリーから指定idのノードを取り除いて返す（削除・unpin用）。
@@ -70,10 +60,10 @@ pub fn remove_node(nodes: &mut Vec<PinnedNode>, id: Uuid) -> Option<PinnedNode> 
         return Some(nodes.remove(pos));
     }
     for node in nodes {
-        if let PinnedNode::Folder(folder) = node {
-            if let Some(removed) = remove_node(&mut folder.children, id) {
-                return Some(removed);
-            }
+        if let PinnedNode::Folder(folder) = node
+            && let Some(removed) = remove_node(&mut folder.children, id)
+        {
+            return Some(removed);
         }
     }
     None
@@ -157,10 +147,10 @@ pub fn parent_of(nodes: &[PinnedNode], id: Uuid) -> Option<Option<Uuid>> {
             if node.id() == id {
                 return Some(parent);
             }
-            if let PinnedNode::Folder(folder) = node {
-                if let Some(found) = search(&folder.children, id, Some(folder.id)) {
-                    return Some(found);
-                }
+            if let PinnedNode::Folder(folder) = node
+                && let Some(found) = search(&folder.children, id, Some(folder.id))
+            {
+                return Some(found);
             }
         }
         None
@@ -253,10 +243,10 @@ pub fn move_node(
         if unchanged {
             return Ok(false);
         }
-    } else if let Some(moving) = find_folder(nodes, id) {
-        if has_sibling_folder_named(siblings, normalize_folder_name(&moving.title), None) {
-            return Err(MoveError::DuplicateName);
-        }
+    } else if let Some(moving) = find_folder(nodes, id)
+        && has_sibling_folder_named(siblings, normalize_folder_name(&moving.title), None)
+    {
+        return Err(MoveError::DuplicateName);
     }
     let node = remove_node(nodes, id).ok_or(MoveError::NotFound)?;
     let children = children_mut(nodes, to).ok_or(MoveError::TargetNotFound)?;
