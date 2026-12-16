@@ -83,6 +83,9 @@ const GDI_OBJECT_FORMATS: [u32; 7] = [
     0x008E, // CF_DSPENHMETAFILE
 ];
 
+/// `standard_format_name` が名前を返す最後の形式 ID（CF_DIBV5）。標準形式は 1 からここまで。
+const LAST_STANDARD_FORMAT_ID: u32 = 17;
+
 fn standard_format_name(id: u32) -> Option<&'static str> {
     Some(match id {
         1 => "CF_TEXT",
@@ -241,19 +244,25 @@ impl ClipboardPort {
     }
 }
 
+/// `GlobalLock` したメモリ。確保の大きさ（`GlobalSize`）と一緒に持つので、`as_slice` は確保の外を読まない。
 struct GlobalLockGuard {
     handle: HGLOBAL,
     ptr: *mut core::ffi::c_void,
+    len: usize,
 }
 
 impl GlobalLockGuard {
     fn lock(handle: HGLOBAL) -> Option<Self> {
         let ptr = unsafe { GlobalLock(handle) };
-        if ptr.is_null() { None } else { Some(Self { handle, ptr }) }
+        if ptr.is_null() {
+            return None;
+        }
+        let len = unsafe { GlobalSize(handle) };
+        Some(Self { handle, ptr, len })
     }
 
-    fn as_slice(&self, len: usize) -> &[u8] {
-        unsafe { std::slice::from_raw_parts(self.ptr.cast::<u8>(), len) }
+    fn as_slice(&self) -> &[u8] {
+        unsafe { std::slice::from_raw_parts(self.ptr.cast::<u8>(), self.len) }
     }
 }
 
@@ -388,7 +397,7 @@ fn read_entry(_guard: &ClipboardGuard, config: &Config) -> std::result::Result<O
         let Some(guard) = GlobalLockGuard::lock(hglobal) else {
             continue;
         };
-        formats.push(Format { format_name: name, format_id: id, data: guard.as_slice(size).to_vec() });
+        formats.push(Format { format_name: name, format_id: id, data: guard.as_slice().to_vec() });
     }
     Ok((!formats.is_empty()).then(|| Entry::new(formats)))
 }
@@ -465,12 +474,10 @@ fn read_history_mark(id: u32) -> HistoryMark {
     let Ok(handle) = (unsafe { GetClipboardData(id) }) else {
         return HistoryMark::from_data(None);
     };
-    let hglobal = HGLOBAL(handle.0);
-    let size = unsafe { GlobalSize(hglobal) };
-    let Some(guard) = GlobalLockGuard::lock(hglobal) else {
+    let Some(guard) = GlobalLockGuard::lock(HGLOBAL(handle.0)) else {
         return HistoryMark::from_data(None);
     };
-    HistoryMark::from_data(Some(guard.as_slice(size.min(4))))
+    HistoryMark::from_data(Some(guard.as_slice()))
 }
 
 // --- Write to clipboard ---
@@ -608,10 +615,10 @@ pub fn set_clipboard_if_empty_suppressed(port: &ClipboardPort, formats: &[Format
 /// 形式名から`RegisterClipboardFormat`で引き直す（同名は常に同一IDが返る）。
 /// 名前が取れなかった形式（"0x...."表記）はIDを再現できないためスキップする。
 fn resolve_format_id(fmt: &Format) -> Option<u32> {
-    for id in 1..=17 {
-        if standard_format_name(id) == Some(fmt.format_name.as_str()) {
-            return Some(id);
-        }
+    if let Some(id) =
+        (1..=LAST_STANDARD_FORMAT_ID).find(|&id| standard_format_name(id) == Some(fmt.format_name.as_str()))
+    {
+        return Some(id);
     }
     if fmt.format_name.starts_with("0x") {
         return None;
@@ -671,7 +678,6 @@ fn is_clipboard_source_ignored(config: &Config) -> bool {
 /// 取り込みの1回ごとの判定（テストが `ClipboardWatcher::spawn_observed` で観測する。`seq` は
 /// クリップボードを開いた直後に読んだ変更番号）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) enum Outcome {
     /// 前面のウィンドウ・オーナーのウィンドウがフィルタに一致した（開いていない）
     Ignored,
@@ -961,12 +967,10 @@ impl ClipboardWatcher {
         })?;
 
         let watch = crate::config::read(&config).general.clipboard_watch;
-        if watch {
-            if let Err(e) = unsafe { AddClipboardFormatListener(hwnd) } {
-                // 失敗時はここまでに作ったウィンドウ・スレッドを片付けてから返す（残すとリークする）
-                shutdown_window_thread(hwnd, window_thread);
-                return Err(e.into());
-            }
+        if watch && let Err(e) = unsafe { AddClipboardFormatListener(hwnd) } {
+            // 失敗時はここまでに作ったウィンドウ・スレッドを片付けてから返す（残すとリークする）
+            shutdown_window_thread(hwnd, window_thread);
+            return Err(e.into());
         }
 
         let port = Arc::new(ClipboardPort::new(hwnd));
