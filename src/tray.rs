@@ -35,7 +35,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     GWLP_USERDATA, GetCursorPos, GetWindowLongPtrW, HICON, ICONINFO, KillTimer, MF_CHECKED, MF_UNCHECKED, PostMessageW,
     PostQuitMessage, RegisterClassW, RegisterWindowMessageW, SetForegroundWindow, SetTimer, SetWindowLongPtrW,
     TPM_BOTTOMALIGN, TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenu, WM_CLOSE, WM_DESTROY, WM_DRAWITEM, WM_LBUTTONUP,
-    WM_MEASUREITEM, WM_MENUCHAR, WM_NCCREATE, WM_RBUTTONUP, WM_TIMER, WM_USER, WNDCLASSW, WS_OVERLAPPED,
+    WM_MEASUREITEM, WM_MENUCHAR, WM_NCCREATE, WM_NULL, WM_RBUTTONUP, WM_TIMER, WM_USER, WNDCLASSW, WS_OVERLAPPED,
 };
 use windows::core::{BOOL, Error as WinError, PCWSTR, Result as WinResult, w};
 
@@ -120,10 +120,6 @@ impl ClickTracker {
     }
 }
 
-// --- Error ---
-
-pub type Result<T> = std::result::Result<T, WinError>;
-
 // --- Icon ---
 
 const TRAY_ICON_SIZE: i32 = 32;
@@ -138,8 +134,10 @@ const TRAY_WATCH_OFF_RGBA: &[u8] = include_bytes!("../res/icons/tray_watch_off_3
 /// （リトルエンディアンでメモリ配置するとBGRA）のピクセル配列に詰め替える。
 /// menu_tooltip.rsのツールチップのサムネイルでも共用する。
 pub(crate) fn rgba_to_argb_pixels(rgba: &[u8]) -> Vec<u32> {
-    rgba.chunks_exact(4)
-        .map(|c| (u32::from(c[3]) << 24) | (u32::from(c[0]) << 16) | (u32::from(c[1]) << 8) | u32::from(c[2]))
+    rgba.as_chunks::<4>()
+        .0
+        .iter()
+        .map(|&[r, g, b, a]| (u32::from(a) << 24) | (u32::from(r) << 16) | (u32::from(g) << 8) | u32::from(b))
         .collect()
 }
 
@@ -163,9 +161,8 @@ pub(crate) fn icon_from_rgba(rgba: &[u8], size: i32) -> WinResult<HICON> {
         let mask = CreateBitmap(size, size, 1, 1, Some(mask_bits.as_ptr().cast()));
         let info = ICONINFO { fIcon: true.into(), hbmMask: mask, hbmColor: color, ..Default::default() };
         let icon = CreateIconIndirect(&info);
-        // CreateIconIndirectはビットマップをコピーするだけで所有権を取らない仕様のため、
-        // 成否に関わらずここで解放する（呼び出しのたび=起動時・監視ON/OFF切替のたびに
-        // GDIハンドルが2個ずつリークしていた問題の修正）
+        // CreateIconIndirectはビットマップをコピーするだけで所有権を取らないので、成否に関わらずここで解放する
+        // （解放しないと、アイコンを作るたびに GDI のハンドルが2個ずつ残る）
         let _ = DeleteObject(color.into());
         let _ = DeleteObject(mask.into());
         icon
@@ -301,7 +298,7 @@ fn show_tray_menu(hwnd: HWND, ctx: &TrayContext) {
         } else {
             TrackPopupMenu(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON | TPM_BOTTOMALIGN, pos.x, pos.y, Some(0), hwnd, None)
         };
-        let _ = PostMessageW(Some(hwnd), 0, WPARAM(0), LPARAM(0)); // WM_NULL（メニュー後始末の定石）
+        let _ = PostMessageW(Some(hwnd), WM_NULL, WPARAM(0), LPARAM(0)); // メニュー後始末の定石
         // メニューを破棄してから、項目の描画の材料（フォント）を解放する
         drop(popup);
 
@@ -380,13 +377,14 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
                 LRESULT(0)
             }
             WM_APP_SET_ICON => {
-                if let Some(ctx) = ctx_ref(hwnd) {
-                    if let Ok(icon) = tray_icon(wparam.0 != 0) {
-                        let old = ctx.icon.replace(icon);
-                        show_icon(hwnd, ctx);
-                        let _ = DestroyIcon(old);
-                        ctx.icon_watch.store(wparam.0 != 0, Ordering::SeqCst);
-                    }
+                let watch = wparam.0 != 0;
+                if let Some(ctx) = ctx_ref(hwnd)
+                    && let Ok(icon) = tray_icon(watch)
+                {
+                    let old = ctx.icon.replace(icon);
+                    show_icon(hwnd, ctx);
+                    let _ = DestroyIcon(old);
+                    ctx.icon_watch.store(watch, Ordering::SeqCst);
                 }
                 LRESULT(0)
             }
@@ -436,13 +434,10 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
     }
 }
 
-/// `CreateWindowExW`の結果を受けて、成功なら`ctx`をウィンドウへ結び付け、
-/// 失敗なら`ctx`・`icon`を手動解放する。`ctx`はこの時点でまだどのウィンドウにも
-/// 結び付いていないことが呼び出し元（`Tray::spawn`）側で保証されているため、
-/// 失敗時の解放はWM_DESTROYとの二重解放を起こさない。ロジックをテスト可能に
-/// するため`CreateWindowExW`の呼び出し自体から切り出した
-/// （2026-09-16修正、起動時`CreateWindowExW`失敗でTrayContextとアイコンが
-/// リークしていた問題）。
+/// `CreateWindowExW`の結果を受けて、成功なら`ctx`をウィンドウへ結び付け、失敗なら`ctx`・`icon`を解放する
+/// （作れなかったウィンドウには`WM_DESTROY`が届かないので、ここで解放しないと残る）。`ctx`がまだどのウィンドウにも
+/// 結び付いていないことは呼び出し元（`Tray::spawn`）が保証するので、`WM_DESTROY`との二重解放は起きない。
+/// テストできるよう、`CreateWindowExW`の呼び出しから切り出した。
 fn finish_window_creation(create_result: WinResult<HWND>, ctx: *mut TrayContext, icon: HICON) -> WinResult<HWND> {
     let hwnd = match create_result {
         Ok(hwnd) => hwnd,
@@ -477,7 +472,7 @@ impl Tray {
         watch_state: Arc<AtomicBool>,
         events: Sender<TrayEvent>,
         repaint: impl Fn() + Send + 'static,
-    ) -> Result<Self> {
+    ) -> WinResult<Self> {
         let watch = watch_state.load(Ordering::SeqCst);
         let icon_shown = Arc::new(AtomicBool::new(false));
         let ctx_icon_shown = Arc::clone(&icon_shown);
@@ -509,11 +504,8 @@ impl Tray {
                         menu_open: Cell::new(false),
                         shutdown_pending: Cell::new(false),
                     }));
-                    // ctxはlpCreateParamsで渡さない（＝CreateWindowExW失敗時にWM_DESTROYが
-                    // 一度も走らずTrayContext・iconがリークしていた問題の修正）。成功時のみ
-                    // 明示的にGWLP_USERDATAへ結び付けることで、失敗時は「まだどの
-                    // ウィンドウにも結び付いていない」ことが保証され、finish_window_creation
-                    // 側で迷いなく手動解放できる（WM_DESTROYとの二重解放の心配がない）。
+                    // ctxはlpCreateParamsで渡さず、作れたときだけGWLP_USERDATAへ結び付ける（作れなかったときは
+                    // finish_window_creationが解放する。まだどのウィンドウにも結び付いていないので、二重解放にならない）。
                     // ウィンドウはメッセージ専用ウィンドウ（HWND_MESSAGE）ではなく、表示しない通常のトップレベルウィンドウにする
                     // （メッセージ専用ウィンドウはブロードキャストを受け取らず、`TaskbarCreated` が届かない。
                     // Microsoft Learn「Window Features」）
@@ -772,7 +764,7 @@ impl MenuEventRecorder {
         log.iter()
             .skip(mark)
             .filter_map(|e| e.foreground_pid.filter(|&pid| pid != own_pid))
-            .last()
+            .next_back()
             .map(|pid| format!("pid {pid} {}", process_name(pid)))
     }
 
@@ -1009,7 +1001,7 @@ mod tests {
         // 監視ON/OFFのアイコンが見分けられること
         assert_ne!(TRAY_WATCH_ON_RGBA, TRAY_WATCH_OFF_RGBA);
         // 全面透明（空の素材・変換失敗）でないこと
-        assert!(TRAY_WATCH_ON_RGBA.chunks_exact(4).any(|p| p[3] > 0));
+        assert!(TRAY_WATCH_ON_RGBA.as_chunks::<4>().0.iter().any(|p| p[3] > 0));
     }
 
     /// トレイの最初のアイコンとメニューのチェックは、渡した監視の実際の状態（共有の値）で決まる（設定の値は

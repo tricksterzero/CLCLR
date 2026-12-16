@@ -1117,7 +1117,7 @@ mod tests {
     #[test]
     fn save_entry_filtered_removes_already_written_blobs_on_later_failure() {
         // 複数形式のうち後段の書き込みが失敗した場合、先に本呼び出しで書いた
-        // blobが孤児として残らず削除されること(2026-09-16修正)。
+        // blobが孤児として残らず削除されること。
         // 2番目の形式のblobは`{id}_1.bin`→書き込み時は一時ファイル
         // `{id}_1.bin.tmp`(write_atomic参照)。そこに同名のディレクトリを
         // 事前に作っておくことで、write_atomicの`File::create`を確実に失敗させる。
