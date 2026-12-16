@@ -20,28 +20,25 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use uuid::Uuid;
-use windows::core::{w, PCWSTR};
 use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, POINT, RECT, SIZE, WPARAM};
 use windows::Win32::Graphics::Gdi::{
-    BeginPaint, BitBlt, CreateBitmap, CreateCompatibleDC, CreateFontIndirectW, DeleteDC,
-    DeleteObject, DrawTextW, EndPaint, FillRect, FrameRect, GetDC, GetMonitorInfoW, GetStockObject,
-    GetSysColor, GetSysColorBrush, GetTextExtentExPointW, InvalidateRect, MonitorFromPoint, ReleaseDC, SelectObject,
-    SetBkMode, SetTextColor, COLOR_INFOBK, COLOR_INFOTEXT, COLOR_WINDOWFRAME, DEFAULT_GUI_FONT,
-    DT_CALCRECT, DT_EXPANDTABS, DT_LEFT, DT_NOPREFIX, DT_WORDBREAK, HBITMAP, HFONT, HGDIOBJ, MONITORINFO,
-    MONITOR_DEFAULTTONEAREST, PAINTSTRUCT, SRCCOPY, TRANSPARENT, HALFTONE, SetBrushOrgEx,
-    SetStretchBltMode, StretchBlt,
+    BeginPaint, BitBlt, COLOR_INFOBK, COLOR_INFOTEXT, COLOR_WINDOWFRAME, CreateBitmap, CreateCompatibleDC,
+    CreateFontIndirectW, DEFAULT_GUI_FONT, DT_CALCRECT, DT_EXPANDTABS, DT_LEFT, DT_NOPREFIX, DT_WORDBREAK, DeleteDC,
+    DeleteObject, DrawTextW, EndPaint, FillRect, FrameRect, GetDC, GetMonitorInfoW, GetStockObject, GetSysColor,
+    GetSysColorBrush, GetTextExtentExPointW, HALFTONE, HBITMAP, HFONT, HGDIOBJ, InvalidateRect,
+    MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromPoint, PAINTSTRUCT, ReleaseDC, SRCCOPY, SelectObject, SetBkMode,
+    SetBrushOrgEx, SetStretchBltMode, SetTextColor, StretchBlt, TRANSPARENT,
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
-use windows::Win32::UI::HiDpi::{GetDpiForMonitor, SystemParametersInfoForDpi, MDT_EFFECTIVE_DPI};
+use windows::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI, SystemParametersInfoForDpi};
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, DestroyWindow, GetMenuItemCount, GetMenuItemID,
-    GetMenuItemRect, GetWindowLongPtrW, KillTimer, RegisterClassW, SetTimer, SetWindowLongPtrW,
-    SetWindowPos, ShowWindow, CS_DROPSHADOW, GWLP_USERDATA, HMENU,
-    HWND_TOPMOST, MA_NOACTIVATE, MF_POPUP, MF_SEPARATOR, NONCLIENTMETRICSW, SPI_GETNONCLIENTMETRICS,
-    SWP_NOACTIVATE, SWP_SHOWWINDOW, SW_HIDE, WM_MOUSEACTIVATE,
-    WM_NCDESTROY, WM_NCHITTEST, WM_PAINT, WNDCLASSW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
-    WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
+    CS_DROPSHADOW, CreateWindowExW, DefWindowProcW, DestroyWindow, GWLP_USERDATA, GetMenuItemCount, GetMenuItemID,
+    GetMenuItemRect, GetWindowLongPtrW, HMENU, HWND_TOPMOST, KillTimer, MA_NOACTIVATE, MF_POPUP, MF_SEPARATOR,
+    NONCLIENTMETRICSW, RegisterClassW, SPI_GETNONCLIENTMETRICS, SW_HIDE, SWP_NOACTIVATE, SWP_SHOWWINDOW, SetTimer,
+    SetWindowLongPtrW, SetWindowPos, ShowWindow, WM_MOUSEACTIVATE, WM_NCDESTROY, WM_NCHITTEST, WM_PAINT, WNDCLASSW,
+    WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
 };
+use windows::core::{PCWSTR, w};
 
 use crate::config::MenuTooltipConfig;
 use crate::ops::Core;
@@ -220,10 +217,7 @@ impl Snapshot {
     fn from_source(source: SnapshotSource, cfg: &MenuTooltipConfig) -> Self {
         let resident = &source.resident;
         let head = |name: &str, cap: usize| {
-            resident
-                .iter()
-                .find(|f| f.format_name == name)
-                .map(|f| f.data[..f.data.len().min(cap)].to_vec())
+            resident.iter().find(|f| f.format_name == name).map(|f| f.data[..f.data.len().min(cap)].to_vec())
         };
         Snapshot {
             resident_text: head("CF_UNICODETEXT", text_read_cap(cfg)),
@@ -245,9 +239,7 @@ fn build_content(snap: &Snapshot, cfg: &MenuTooltipConfig) -> Option<TooltipCont
     let format = |name: &str| snap.meta.formats.iter().find(|f| f.format_name == name);
     // persisted形式の先頭だけを読む（residentが先。residentはsave=falseの形式でmetaには無い）
     let head = |resident: &Option<Vec<u8>>, name: &str, cap: usize| {
-        resident
-            .clone()
-            .or_else(|| snap.storage.load_blob_prefix(&format(name)?.blob, cap).ok())
+        resident.clone().or_else(|| snap.storage.load_blob_prefix(&format(name)?.blob, cap).ok())
     };
 
     let image = load_image(snap);
@@ -303,9 +295,7 @@ fn load_image(snap: &Snapshot) -> Option<TooltipImage> {
             crate::dib::dib_to_rgba_scaled(&raw, edge)
         }
     };
-    decoded
-        .ok()
-        .map(|(width, height, rgba)| TooltipImage { width, height, rgba })
+    decoded.ok().map(|(width, height, rgba)| TooltipImage { width, height, rgba })
 }
 
 // --- Placement ---
@@ -363,9 +353,7 @@ impl PaintState {
 }
 
 const TEXT_FLAGS: windows::Win32::Graphics::Gdi::DRAW_TEXT_FORMAT =
-    windows::Win32::Graphics::Gdi::DRAW_TEXT_FORMAT(
-        DT_LEFT.0 | DT_WORDBREAK.0 | DT_NOPREFIX.0 | DT_EXPANDTABS.0,
-    );
+    windows::Win32::Graphics::Gdi::DRAW_TEXT_FORMAT(DT_LEFT.0 | DT_WORDBREAK.0 | DT_NOPREFIX.0 | DT_EXPANDTABS.0);
 
 /// `dpi` に合わせたステータスバー用のフォント（ツールチップの文字に使う）。
 fn create_font(dpi: u32) -> HFONT {
@@ -377,12 +365,7 @@ fn create_font(dpi: u32) -> HFONT {
     }
 }
 
-unsafe extern "system" fn tooltip_wndproc(
-    hwnd: HWND,
-    msg: u32,
-    wparam: WPARAM,
-    lparam: LPARAM,
-) -> LRESULT {
+unsafe extern "system" fn tooltip_wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     unsafe {
         match msg {
             // マウス操作は下のメニューへ素通しし、クリックでメニューが閉じる等の
@@ -440,12 +423,7 @@ unsafe fn paint(hdc: windows::Win32::Graphics::Gdi::HDC, st: &PaintState) {
             let old = SelectObject(hdc, HGDIOBJ(st.font.0));
             SetBkMode(hdc, TRANSPARENT);
             SetTextColor(hdc, COLORREF(GetSysColor(COLOR_INFOTEXT)));
-            let mut rect = RECT {
-                left: st.pad,
-                top: y,
-                right: st.pad + st.text_size.0,
-                bottom: y + st.text_size.1,
-            };
+            let mut rect = RECT { left: st.pad, top: y, right: st.pad + st.text_size.0, bottom: y + st.text_size.1 };
             let mut buf = st.text.clone();
             DrawTextW(hdc, &mut buf, &mut rect, TEXT_FLAGS);
             SelectObject(hdc, old);
@@ -529,11 +507,7 @@ impl TooltipWindow {
         st.max_text_width = scale_for_dpi(MAX_TEXT_WIDTH, dpi);
         let anchor_gap = scale_for_dpi(ANCHOR_GAP, dpi);
         st.free_image();
-        st.text = content
-            .text
-            .as_deref()
-            .map(|t| t.encode_utf16().collect())
-            .unwrap_or_default();
+        st.text = content.text.as_deref().map(|t| t.encode_utf16().collect()).unwrap_or_default();
         st.text_size = Self::measure_text(hwnd, st);
 
         let bg = unsafe { GetSysColor(COLOR_INFOBK) };
@@ -541,16 +515,13 @@ impl TooltipWindow {
         if let Some(img) = &content.image {
             let flat = flatten_on_background(&img.rgba, bg);
             let pixels = crate::tray::rgba_to_argb_pixels(&flat);
-            let bitmap = unsafe {
-                CreateBitmap(img.width as i32, img.height as i32, 1, 32, Some(pixels.as_ptr().cast()))
-            };
+            let bitmap =
+                unsafe { CreateBitmap(img.width as i32, img.height as i32, 1, 32, Some(pixels.as_ptr().cast())) };
             if !bitmap.is_invalid() {
                 st.image = Some((bitmap, img.width as i32, img.height as i32));
             }
         }
-        st.image_draw = st
-            .image
-            .map_or((0, 0), |(_, w, h)| (scale_for_dpi(w, dpi), scale_for_dpi(h, dpi)));
+        st.image_draw = st.image.map_or((0, 0), |(_, w, h)| (scale_for_dpi(w, dpi), scale_for_dpi(h, dpi)));
 
         let (img_w, img_h) = st.image_draw;
         let inner_w = img_w.max(st.text_size.0);
@@ -569,15 +540,7 @@ impl TooltipWindow {
         let work = work_area(anchor);
         let (x, y) = place_tooltip(anchor, size, work, anchor_gap);
         unsafe {
-            let _ = SetWindowPos(
-                hwnd,
-                Some(HWND_TOPMOST),
-                x,
-                y,
-                size.0,
-                size.1,
-                SWP_NOACTIVATE | SWP_SHOWWINDOW,
-            );
+            let _ = SetWindowPos(hwnd, Some(HWND_TOPMOST), x, y, size.0, size.1, SWP_NOACTIVATE | SWP_SHOWWINDOW);
             let _ = InvalidateRect(Some(hwnd), None, true);
         }
     }
@@ -672,25 +635,15 @@ unsafe fn break_long_words(hdc: windows::Win32::Graphics::Gdi::HDC, text: &[u16]
 fn split_point(word: &[u16], fit: i32) -> usize {
     let is_high = |u: u16| (0xD800..0xDC00).contains(&u);
     let n = (fit.max(1) as usize).min(word.len());
-    if n < word.len() && is_high(word[n - 1]) {
-        if n > 1 { n - 1 } else { 2 }
-    } else {
-        n
-    }
+    if n < word.len() && is_high(word[n - 1]) { if n > 1 { n - 1 } else { 2 } } else { n }
 }
 
 /// `anchor`があるモニタの作業領域（取れなければ`anchor`を含む大きな領域）。
 fn work_area(anchor: Bounds) -> Bounds {
     unsafe {
-        let center = POINT {
-            x: (anchor.left + anchor.right) / 2,
-            y: (anchor.top + anchor.bottom) / 2,
-        };
+        let center = POINT { x: (anchor.left + anchor.right) / 2, y: (anchor.top + anchor.bottom) / 2 };
         let monitor = MonitorFromPoint(center, MONITOR_DEFAULTTONEAREST);
-        let mut info = MONITORINFO {
-            cbSize: std::mem::size_of::<MONITORINFO>() as u32,
-            ..Default::default()
-        };
+        let mut info = MONITORINFO { cbSize: std::mem::size_of::<MONITORINFO>() as u32, ..Default::default() };
         if GetMonitorInfoW(monitor, &mut info).as_bool() {
             Bounds {
                 left: info.rcWork.left,
@@ -700,12 +653,7 @@ fn work_area(anchor: Bounds) -> Bounds {
             }
         } else {
             // 負座標のモニタでも`anchor`が領域内に入るよう、原点0ではなくanchorに合わせる
-            Bounds {
-                left: anchor.left.min(0),
-                top: anchor.top.min(0),
-                right: i32::MAX / 2,
-                bottom: i32::MAX / 2,
-            }
+            Bounds { left: anchor.left.min(0), top: anchor.top.min(0), right: i32::MAX / 2, bottom: i32::MAX / 2 }
         }
     }
 }
@@ -756,25 +704,12 @@ thread_local! {
 }
 
 /// メニュー表示の直前に呼ぶ。設定が無効なら何もしない。
-pub fn begin_session(
-    owner: HWND,
-    core: Core,
-    cfg: MenuTooltipConfig,
-    targets: Vec<TooltipTarget>,
-) {
+pub fn begin_session(owner: HWND, core: Core, cfg: MenuTooltipConfig, targets: Vec<TooltipTarget>) {
     if !cfg.enabled {
         return;
     }
     SESSION.with(|s| {
-        *s.borrow_mut() = Some(Session {
-            owner,
-            core,
-            cfg,
-            targets,
-            window: None,
-            pending: None,
-            armed_at: None,
-        });
+        *s.borrow_mut() = Some(Session { owner, core, cfg, targets, window: None, pending: None, armed_at: None });
     });
 }
 
@@ -799,10 +734,7 @@ pub fn on_menu_select(wparam: WPARAM, lparam: LPARAM) {
         session.cancel();
         // メニューが閉じた通知（flags=0xFFFF・lparam=0）、サブメニュー行、区切り線は
         // ツールチップの対象外
-        if (flags == 0xFFFF && lparam.0 == 0)
-            || flags & MF_POPUP.0 != 0
-            || flags & MF_SEPARATOR.0 != 0
-        {
+        if (flags == 0xFFFF && lparam.0 == 0) || flags & MF_POPUP.0 != 0 || flags & MF_SEPARATOR.0 != 0 {
             return;
         }
         let Some(index) = command.checked_sub(1) else {
@@ -886,12 +818,7 @@ fn menu_item_bounds(owner: HWND, menu: HMENU, command: u32) -> Option<Bounds> {
             }
             let mut rect = RECT::default();
             GetMenuItemRect(Some(owner), menu, pos as u32, &mut rect).ok()?;
-            return Some(Bounds {
-                left: rect.left,
-                top: rect.top,
-                right: rect.right,
-                bottom: rect.bottom,
-            });
+            return Some(Bounds { left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom });
         }
         None
     }
@@ -943,13 +870,7 @@ mod tests {
     /// 形式をStorageへ保存し、そのメタから（residentなしの）スナップショットを作る。
     fn snapshot_of(storage: &Storage, formats: Vec<Format>) -> Snapshot {
         let meta = storage.save_entry(&Entry::new(formats)).unwrap();
-        Snapshot {
-            meta,
-            storage: storage.clone(),
-            resident_text: None,
-            resident_hdrop: None,
-            resident_dib: None,
-        }
+        Snapshot { meta, storage: storage.clone(), resident_text: None, resident_hdrop: None, resident_dib: None }
     }
 
     /// 折り返す位置は、少なくとも1文字を置き、サロゲートペアの途中で切らない（先頭の1文字がペアなら、幅を
@@ -994,10 +915,7 @@ mod tests {
         let (storage, _dir) = temp_storage();
         let snap = snapshot_of(
             &storage,
-            vec![
-                format("CF_HDROP", 15, vec![1, 2, 3]),
-                format("CF_UNICODETEXT", 13, crate::data::utf16_bytes("本文")),
-            ],
+            vec![format("CF_HDROP", 15, vec![1, 2, 3]), format("CF_UNICODETEXT", 13, crate::data::utf16_bytes("本文"))],
         );
         let content = build_content(&snap, &MenuTooltipConfig::default()).unwrap();
         assert_eq!(content.text.as_deref(), Some("本文"));
@@ -1077,10 +995,7 @@ mod tests {
     fn remaining_wait_returns_remainder_for_stale_timer() {
         // 項目を切り替えた直後（50ms経過）に届いた古いタイマーは、残り450msで張り直す
         let delay = Duration::from_millis(500);
-        assert_eq!(
-            remaining_wait(delay, Duration::from_millis(50)),
-            Some(Duration::from_millis(450))
-        );
+        assert_eq!(remaining_wait(delay, Duration::from_millis(50)), Some(Duration::from_millis(450)));
     }
 
     /// 広すぎる単語だけに文字単位の改行が入り、通常の単語・空白はそのまま残ること。

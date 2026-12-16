@@ -11,8 +11,8 @@
 //! スレッドは依頼の送り手がすべて無くなると終わる。
 
 use std::collections::{HashMap, HashSet, VecDeque};
-use std::sync::mpsc::{Receiver, Sender, TryRecvError};
 use std::sync::Arc;
+use std::sync::mpsc::{Receiver, Sender, TryRecvError};
 use std::thread::{self, JoinHandle};
 
 use uuid::Uuid;
@@ -129,7 +129,12 @@ impl Worker {
     /// 候補を照合する。1件ごとに新しい依頼が届いていないかを見て、検索の依頼が届いていたら
     /// やめる（届いたものは `queue` へ移す）。依頼の送り手が無くなった（終了）ときもやめる。
     /// キャッシュは今の候補の分だけに絞る。
-    fn search(&mut self, request: &SearchRequest, commands: &Receiver<Command>, queue: &mut VecDeque<Command>) -> Outcome {
+    fn search(
+        &mut self,
+        request: &SearchRequest,
+        commands: &Receiver<Command>,
+        queue: &mut VecDeque<Command>,
+    ) -> Outcome {
         let live: HashSet<Uuid> = request.candidates.iter().map(|c| c.id).collect();
         self.cache.retain(|id, _| live.contains(id));
         let mut matched = Vec::new();
@@ -247,7 +252,11 @@ mod tests {
             let cands = candidates(&service);
             let expected: Vec<TextSource> = cands.iter().map(|c| c.text.clone()).collect();
             assert!(
-                expected.iter().all(|t| if memory_only { *t == TextSource::Resident } else { matches!(t, TextSource::Blob(_)) }),
+                expected.iter().all(|t| if memory_only {
+                    *t == TextSource::Resident
+                } else {
+                    matches!(t, TextSource::Blob(_))
+                }),
                 "前提: 全文の在りか {expected:?}"
             );
             let ids: Vec<Uuid> = cands.iter().map(|c| c.id).collect();
@@ -304,9 +313,13 @@ mod tests {
         let (note_tx, note_rx) = std::sync::mpsc::channel();
         // スレッドを起こす前に溜めておく
         let cands = candidates(&service);
-        cmd_tx.send(Command::Search(SearchRequest { generation: 1, needle: "needle".into(), candidates: cands.clone() })).unwrap();
+        cmd_tx
+            .send(Command::Search(SearchRequest { generation: 1, needle: "needle".into(), candidates: cands.clone() }))
+            .unwrap();
         cmd_tx.send(Command::ClearCache).unwrap();
-        cmd_tx.send(Command::Search(SearchRequest { generation: 2, needle: "nothing".into(), candidates: cands })).unwrap();
+        cmd_tx
+            .send(Command::Search(SearchRequest { generation: 2, needle: "nothing".into(), candidates: cands }))
+            .unwrap();
         let handle = spawn(service.clone(), cmd_rx, res_tx, move || {
             let _ = note_tx.send(());
         });

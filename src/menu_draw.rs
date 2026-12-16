@@ -16,25 +16,25 @@
 
 use std::rc::Rc;
 
-use windows::core::{PCWSTR, Result as WinResult};
 use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{
-    AlphaBlend, BitBlt, CreateCompatibleBitmap, CreateCompatibleDC, CreateDIBSection, CreateFontIndirectW,
-    CreateSolidBrush, DeleteDC, DeleteObject, DrawFrameControl, DrawTextW, FillRect, GetDC, GetStockObject,
-    GetSysColor, GetSysColorBrush, PatBlt, ReleaseDC, SelectObject, SetBkMode, SetTextColor, AC_SRC_ALPHA,
-    AC_SRC_OVER, BITMAPINFO, BITMAPINFOHEADER, BI_RGB, BLENDFUNCTION, COLOR_3DHIGHLIGHT, COLOR_3DSHADOW,
-    COLOR_GRAYTEXT, COLOR_HIGHLIGHT, COLOR_HIGHLIGHTTEXT, COLOR_MENU, COLOR_MENUTEXT, DEFAULT_GUI_FONT,
-    DFCS_MENUCHECK, DFC_MENU, DIB_RGB_COLORS, DSTINVERT, DT_CALCRECT, DT_HIDEPREFIX, DT_SINGLELINE,
-    DT_VCENTER, HBITMAP, HDC, HFONT, HGDIOBJ, ROP_CODE, SRCCOPY, SYS_COLOR_INDEX, TRANSPARENT, RestoreDC, SaveDC,
+    AC_SRC_ALPHA, AC_SRC_OVER, AlphaBlend, BI_RGB, BITMAPINFO, BITMAPINFOHEADER, BLENDFUNCTION, BitBlt,
+    COLOR_3DHIGHLIGHT, COLOR_3DSHADOW, COLOR_GRAYTEXT, COLOR_HIGHLIGHT, COLOR_HIGHLIGHTTEXT, COLOR_MENU,
+    COLOR_MENUTEXT, CreateCompatibleBitmap, CreateCompatibleDC, CreateDIBSection, CreateFontIndirectW,
+    CreateSolidBrush, DEFAULT_GUI_FONT, DFC_MENU, DFCS_MENUCHECK, DIB_RGB_COLORS, DSTINVERT, DT_CALCRECT,
+    DT_HIDEPREFIX, DT_SINGLELINE, DT_VCENTER, DeleteDC, DeleteObject, DrawFrameControl, DrawTextW, FillRect, GetDC,
+    GetStockObject, GetSysColor, GetSysColorBrush, HBITMAP, HDC, HFONT, HGDIOBJ, PatBlt, ROP_CODE, ReleaseDC,
+    RestoreDC, SRCCOPY, SYS_COLOR_INDEX, SaveDC, SelectObject, SetBkMode, SetTextColor, TRANSPARENT,
 };
 use windows::Win32::UI::Controls::{
     DRAWITEMSTRUCT, MEASUREITEMSTRUCT, ODS_CHECKED, ODS_DISABLED, ODS_GRAYED, ODS_NOACCEL, ODS_SELECTED, ODT_MENU,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    AppendMenuW, CreateMenu, CreatePopupMenu, DestroyMenu, GetMenuItemCount, GetMenuItemInfoW, HMENU, MENUITEMINFOW,
-    MENU_ITEM_FLAGS, MFS_DISABLED, MFS_HILITE, MFT_OWNERDRAW, MFT_SEPARATOR, MF_OWNERDRAW, MF_POPUP, MF_SEPARATOR,
+    AppendMenuW, CreateMenu, CreatePopupMenu, DestroyMenu, GetMenuItemCount, GetMenuItemInfoW, HMENU, MENU_ITEM_FLAGS,
+    MENUITEMINFOW, MF_OWNERDRAW, MF_POPUP, MF_SEPARATOR, MFS_DISABLED, MFS_HILITE, MFT_OWNERDRAW, MFT_SEPARATOR,
     MIIM_DATA, MIIM_FTYPE, MIIM_STATE,
 };
+use windows::core::{PCWSTR, Result as WinResult};
 
 /// 寸法（96 DPI 基準。メニューを出すモニターの DPI で換算する）。
 const ITEM_PAD_X: i32 = 4;
@@ -427,7 +427,13 @@ impl MenuBar {
         Ok(dropdown)
     }
 
-    pub(crate) fn append_command(&mut self, target: HMENU, id: usize, text: &str, flags: MENU_ITEM_FLAGS) -> WinResult<()> {
+    pub(crate) fn append_command(
+        &mut self,
+        target: HMENU,
+        id: usize,
+        text: &str,
+        flags: MENU_ITEM_FLAGS,
+    ) -> WinResult<()> {
         self.store.append_command(target, id, text, flags, None)
     }
 
@@ -523,15 +529,13 @@ fn item_size(kind: ItemKind, text_size: (i32, i32), has_thumbnail: bool, resourc
     if kind == ItemKind::Separator {
         return (0, scale(SEPARATOR_HEIGHT, dpi) as u32);
     }
-    let width = scale(ITEM_PAD_X, dpi) + resources.left_column + scale(COLUMN_GAP, dpi) + text_size.0 + scale(RIGHT_PAD, dpi);
+    let width =
+        scale(ITEM_PAD_X, dpi) + resources.left_column + scale(COLUMN_GAP, dpi) + text_size.0 + scale(RIGHT_PAD, dpi);
     let text_height = text_size.1 + 2 * scale(TEXT_PAD_Y, dpi);
     // サムネイルのある行だけを高くする（欄の幅は全部の行でそろえ、文字の始まりをそろえる）。
     // アイコンの行は高さを変えない（アイコンは行に収まる大きさで描く。`paint`）
-    let height = if has_thumbnail {
-        text_height.max(resources.left_column + 2 * scale(THUMB_PAD, dpi))
-    } else {
-        text_height
-    };
+    let height =
+        if has_thumbnail { text_height.max(resources.left_column + 2 * scale(THUMB_PAD, dpi)) } else { text_height };
     (width.max(0) as u32, height.max(0) as u32)
 }
 
@@ -732,7 +736,8 @@ fn guide_rects(guide: &[TreeGuide], left: i32, top: i32, bottom: i32, dpi: u32) 
     for (i, part) in guide.iter().enumerate() {
         let x = left + i as i32 * step + step / 2;
         let vertical = |to: i32| RECT { left: x, top, right: x + thickness, bottom: to };
-        let horizontal = RECT { left: x, top: mid, right: left + (i as i32 + 1) * step - thickness, bottom: mid + thickness };
+        let horizontal =
+            RECT { left: x, top: mid, right: left + (i as i32 + 1) * step - thickness, bottom: mid + thickness };
         match part {
             TreeGuide::Blank => {}
             TreeGuide::Pipe => rects.push(vertical(bottom)),
@@ -750,7 +755,15 @@ fn guide_rects(guide: &[TreeGuide], left: i32, top: i32, bottom: i32, dpi: u32) 
 }
 
 /// ツリーの線を、文字と同じ色（システム色）で描く。
-unsafe fn draw_guide(hdc: HDC, guide: &[TreeGuide], left: i32, top: i32, bottom: i32, dpi: u32, color: SYS_COLOR_INDEX) {
+unsafe fn draw_guide(
+    hdc: HDC,
+    guide: &[TreeGuide],
+    left: i32,
+    top: i32,
+    bottom: i32,
+    dpi: u32,
+    color: SYS_COLOR_INDEX,
+) {
     for r in guide_rects(guide, left, top, bottom, dpi) {
         unsafe {
             FillRect(hdc, &r, GetSysColorBrush(color));
@@ -950,7 +963,7 @@ pub(crate) mod test_support {
 mod tests {
     use super::*;
     use crate::data::EntryKind;
-    use windows::Win32::Graphics::Gdi::{GetDIBits, DIB_RGB_COLORS as RGB_COLORS};
+    use windows::Win32::Graphics::Gdi::{DIB_RGB_COLORS as RGB_COLORS, GetDIBits};
 
     fn w(s: &str) -> Vec<u16> {
         s.encode_utf16().collect()
@@ -1022,10 +1035,16 @@ mod tests {
             ]
         );
         let last = guide_rects(&[TreeGuide::Last], 100, top, bottom, 96);
-        assert_eq!(last, [RECT { left: 108, top, right: 109, bottom: 23 }, RECT { left: 108, top: 22, right: 115, bottom: 23 }]);
+        assert_eq!(
+            last,
+            [RECT { left: 108, top, right: 109, bottom: 23 }, RECT { left: 108, top: 22, right: 115, bottom: 23 }]
+        );
         // 200%: 段の幅 32、太さ 2
         let at_192 = guide_rects(&[TreeGuide::Branch], 0, 0, 48, 192);
-        assert_eq!(at_192, [RECT { left: 16, top: 0, right: 18, bottom: 48 }, RECT { left: 16, top: 24, right: 30, bottom: 26 }]);
+        assert_eq!(
+            at_192,
+            [RECT { left: 16, top: 0, right: 18, bottom: 48 }, RECT { left: 16, top: 24, right: 30, bottom: 26 }]
+        );
     }
 
     /// 32bpp のメモリ DC（`MemoryCanvas` は画面と同じ形式）に描いて画素を読む。
@@ -1090,7 +1109,9 @@ mod tests {
 
         let px = render(&item, w, h, rect, ODS_SELECTED.0);
         assert_eq!(at(&px, rect.right - 2, rect.top + 1), dib_color(COLOR_HIGHLIGHT));
-        for (x, y) in [(rect.left - 1, rect.top), (rect.right, rect.top), (rect.left, rect.top - 1), (rect.left, rect.bottom)] {
+        for (x, y) in
+            [(rect.left - 1, rect.top), (rect.right, rect.top), (rect.left, rect.top - 1), (rect.left, rect.bottom)]
+        {
             assert_eq!(at(&px, x, y), magenta, "矩形の外 ({x},{y}) を書き換えた");
         }
         let px = render(&item, w, h, rect, 0);
@@ -1099,7 +1120,10 @@ mod tests {
         // チェックマーク: 左の欄に文字の色の画素がある（無ければ背景の色だけ）
         let column = |px: &[u32]| {
             let left = rect.left + ITEM_PAD_X;
-            (left..left + CHECK_COLUMN).flat_map(|x| (rect.top..rect.bottom).map(move |y| (x, y))).map(|(x, y)| at(px, x, y)).collect::<Vec<_>>()
+            (left..left + CHECK_COLUMN)
+                .flat_map(|x| (rect.top..rect.bottom).map(move |y| (x, y)))
+                .map(|(x, y)| at(px, x, y))
+                .collect::<Vec<_>>()
         };
         let checked = render(&item, w, h, rect, ODS_CHECKED.0);
         assert!(column(&checked).contains(&dib_color(COLOR_MENUTEXT)), "チェックマークを文字の色で描いていない");
@@ -1194,7 +1218,13 @@ mod tests {
         }
         menu.append_command(root, 6, "file", MENU_ITEM_FLAGS(0), Some(MenuImage::Icon(icons::FILE)));
         let sub = menu.add_submenu("16〜115", Some(icons::FOLDER)).unwrap();
-        menu.append_command(sub, 7, "text", MENU_ITEM_FLAGS(0), Some(MenuImage::Icon(icons::for_kind(EntryKind::Text))));
+        menu.append_command(
+            sub,
+            7,
+            "text",
+            MENU_ITEM_FLAGS(0),
+            Some(MenuImage::Icon(icons::for_kind(EntryKind::Text))),
+        );
         assert_eq!(menu.store.icons.len(), 3, "同じ素材のアイコンを行ごとに作った");
         assert!(Rc::ptr_eq(menu.store.items[0].icon.as_ref().unwrap(), menu.store.items[4].icon.as_ref().unwrap()));
         assert!(Rc::ptr_eq(menu.store.items[0].icon.as_ref().unwrap(), menu.store.items[7].icon.as_ref().unwrap()));
@@ -1203,7 +1233,9 @@ mod tests {
         let rect = RECT { left: 0, top: 0, right: 120, bottom: 24 };
         let px = render(&menu.store.items[0], 120, 24, rect, 0);
         let left = ITEM_PAD_X + (32 - ICON_SIZE) / 2;
-        let drawn = (left..left + ICON_SIZE).flat_map(|x| (4..20).map(move |y| (x, y))).any(|(x, y)| px[(y * 120 + x) as usize] != dib_color(COLOR_MENU));
+        let drawn = (left..left + ICON_SIZE)
+            .flat_map(|x| (4..20).map(move |y| (x, y)))
+            .any(|(x, y)| px[(y * 120 + x) as usize] != dib_color(COLOR_MENU));
         assert!(drawn, "アイコンを描いていない");
     }
 
@@ -1219,7 +1251,11 @@ mod tests {
         let nested = menu.add_submenu_to(sub, "孫", Some(crate::icons::FOLDER)).unwrap();
         menu.append_command(nested, 2, "b", MENU_ITEM_FLAGS(0), None);
         let root = menu.handle();
-        assert_eq!(unsafe { windows::Win32::UI::WindowsAndMessaging::GetSubMenu(sub, 1) }, nested, "入れ子の子メニューが子メニューに付いていない");
+        assert_eq!(
+            unsafe { windows::Win32::UI::WindowsAndMessaging::GetSubMenu(sub, 1) },
+            nested,
+            "入れ子の子メニューが子メニューに付いていない"
+        );
         assert!([root, sub, nested].iter().all(|m| unsafe { IsMenu(*m) }.as_bool()));
         drop(menu);
         assert!([root, sub, nested].iter().all(|m| !unsafe { IsMenu(*m) }.as_bool()));

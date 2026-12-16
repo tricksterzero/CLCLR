@@ -60,7 +60,14 @@ pub(super) fn preview_height_px(h: i32, search_h: i32, dpi: u32, preview_height:
 
 /// クライアント領域 `w`×`h` での配置。左にツリー（ウィンドウの高さいっぱい）、縦の境目、右の一番上に検索欄、
 /// その下に一覧、横の境目、プレビュー。
-pub(super) fn compute_layout(w: i32, h: i32, search_h: i32, dpi: u32, tree_width: Option<u32>, preview_height: Option<u32>) -> PaneLayout {
+pub(super) fn compute_layout(
+    w: i32,
+    h: i32,
+    search_h: i32,
+    dpi: u32,
+    tree_width: Option<u32>,
+    preview_height: Option<u32>,
+) -> PaneLayout {
     let bar = crate::menu_tooltip::scale_for_dpi(SPLITTER_SIZE, dpi);
     let rect = |left: i32, top: i32, width: i32, height: i32| RECT {
         left,

@@ -28,23 +28,23 @@ use std::sync::{Arc, Mutex, RwLock};
 use std::thread::{self, JoinHandle};
 
 use uuid::Uuid;
-use windows::core::PCWSTR;
-use windows::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE};
+use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE, CoInitializeEx, CoUninitialize};
 use windows::Win32::UI::Shell::{
-    ILCreateFromPathW, ILFree, SHOpenFolderAndSelectItems, ShellExecuteExW, SEE_MASK_FLAG_LOG_USAGE,
-    SEE_MASK_FLAG_NO_UI, SEE_MASK_NOASYNC, SHELLEXECUTEINFOW,
+    ILCreateFromPathW, ILFree, SEE_MASK_FLAG_LOG_USAGE, SEE_MASK_FLAG_NO_UI, SEE_MASK_NOASYNC, SHELLEXECUTEINFOW,
+    SHOpenFolderAndSelectItems, ShellExecuteExW,
 };
 use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+use windows::core::PCWSTR;
 
 use crate::clipboard::{ClipboardPort, TooLarge};
 use crate::config::Config;
-use crate::data::{utf16_bytes, utf16_text, Format};
+use crate::data::{Format, utf16_bytes, utf16_text};
 use crate::datacheck::{CleanResult, DataReport};
 use crate::folder_security::FolderReport;
 use crate::ops::{Core, OpError};
 use crate::service::ImageData;
 use crate::store::Direction;
-use crate::tools::text::{convert_entry_date, DateText, TextTransform};
+use crate::tools::text::{DateText, TextTransform, convert_entry_date};
 
 /// 同時に起動中にできる「関連付けで開く」の数（ダイアログを閉じずに開き続けても、Shell
 /// スレッドが増え続けないようにする）。
@@ -334,7 +334,8 @@ impl CaptureReporter {
     /// 取り込みがパニックし、監視を止めた（`stopped` は止めた結果）。
     pub fn panicked(&self, stopped: &windows::core::Result<()>) {
         let log = crate::storage::base_dir().join("panic.log");
-        self.sink.report(ActionFailure { kind: ActionKind::CapturePanic, message: capture_panic_message(stopped, &log) });
+        self.sink
+            .report(ActionFailure { kind: ActionKind::CapturePanic, message: capture_panic_message(stopped, &log) });
     }
 
     /// 取り込む形式の大きさの合計が上限を超えたので、何も取り込まなかった。
@@ -345,7 +346,9 @@ impl CaptureReporter {
     pub fn failed(&self, error: &OpError) {
         let (sent, failure) = match error {
             OpError::Closing => return,
-            OpError::Poisoned => (&self.poisoned_sent, ActionFailure { kind: ActionKind::Capture, message: error.to_string() }),
+            OpError::Poisoned => {
+                (&self.poisoned_sent, ActionFailure { kind: ActionKind::Capture, message: error.to_string() })
+            }
             OpError::CapturedIndexNotSaved(e) => (
                 &self.index_sent,
                 ActionFailure {
@@ -704,7 +707,9 @@ impl<E: Effects> Worker<E> {
         };
         match result {
             Err(Stop::Failed(message)) => self.sink.report(ActionFailure { kind, message }),
-            Err(Stop::IndexNotSaved(message)) => self.sink.report(ActionFailure { kind: ActionKind::SaveHistory, message }),
+            Err(Stop::IndexNotSaved(message)) => {
+                self.sink.report(ActionFailure { kind: ActionKind::SaveHistory, message })
+            }
             Ok(()) | Err(Stop::Closing) => {}
         }
     }
@@ -869,7 +874,8 @@ mod tests {
         let too_large = TooLarge { total: 400 * 1024 * 1024, limit: 320 * 1024 * 1024 };
         reporter.too_large(too_large);
         reporter.too_large(too_large);
-        let index = || OpError::CapturedIndexNotSaved(crate::storage::StorageError::Io(std::io::Error::other("書けない")));
+        let index =
+            || OpError::CapturedIndexNotSaved(crate::storage::StorageError::Io(std::io::Error::other("書けない")));
         reporter.failed(&index());
         reporter.failed(&index());
         let failures: Vec<ActionFailure> = sink
@@ -894,25 +900,42 @@ mod tests {
             ],
             "{failures:?}"
         );
-        assert!(failures[6].message.contains("項目は履歴に入っています") && failures[6].message.contains("書けない"), "{}", failures[6].message);
+        assert!(
+            failures[6].message.contains("項目は履歴に入っています") && failures[6].message.contains("書けない"),
+            "{}",
+            failures[6].message
+        );
         assert!(ActionKind::CaptureIndex.always_notified() && ActionKind::CaptureIndex.is_capture());
         assert_eq!(failures[4], failures[5], "上限を超えたコピーは毎回知らせる");
         let message = &failures[4].message;
         assert!(
-            message.contains("400.0 MB、419430400 バイト") && message.contains("上限（320.0 MB）") && message.contains("「コピーの合計の上限」"),
+            message.contains("400.0 MB、419430400 バイト")
+                && message.contains("上限（320.0 MB）")
+                && message.contains("「コピーの合計の上限」"),
             "{message}"
         );
         assert_eq!(failures[0].message, OpError::Poisoned.to_string());
         assert_eq!(failures[1].message, OpError::NotFound.to_string());
         let log = crate::storage::base_dir().join("panic.log").display().to_string();
-        assert!(failures[2].message.contains("監視を止めました") && failures[2].message.contains(&log), "{}", failures[2].message);
-        assert!(failures[3].message.contains("監視を止められませんでした") && failures[3].message.contains(&log), "{}", failures[3].message);
+        assert!(
+            failures[2].message.contains("監視を止めました") && failures[2].message.contains(&log),
+            "{}",
+            failures[2].message
+        );
+        assert!(
+            failures[3].message.contains("監視を止められませんでした") && failures[3].message.contains(&log),
+            "{}",
+            failures[3].message
+        );
         assert!([ActionKind::Capture, ActionKind::CapturePanic].iter().all(|k| k.always_notified() && k.is_capture()));
     }
 
     #[derive(Debug, PartialEq, Eq)]
     enum Call {
-        Send { formats: Vec<(String, Vec<u8>)>, should_suppress: bool },
+        Send {
+            formats: Vec<(String, Vec<u8>)>,
+            should_suppress: bool,
+        },
         Text(Vec<(String, Vec<u8>)>),
         Clean,
         Launch(PathBuf),
@@ -972,7 +995,13 @@ mod tests {
             self.calls().push(Call::Clean);
         }
 
-        fn launch(&self, path: PathBuf, action: ShellAction, slot: ShellSlot, _sink: FailureSink) -> Result<(), String> {
+        fn launch(
+            &self,
+            path: PathBuf,
+            action: ShellAction,
+            slot: ShellSlot,
+            _sink: FailureSink,
+        ) -> Result<(), String> {
             if let Some(gate) = &self.launch_gate {
                 gate.pass();
             }
@@ -1283,7 +1312,10 @@ mod tests {
         for notice in notices {
             let Notice::FolderReport(report) = notice else { panic!("{notice:?}") };
             assert!(!report.is_clean());
-            assert!(matches!(&report.unverified[..], [Unverified::Unreadable { error, .. }] if error.starts_with("CLCLR.exe の場所が分かりません")), "{report:?}");
+            assert!(
+                matches!(&report.unverified[..], [Unverified::Unreadable { error, .. }] if error.starts_with("CLCLR.exe の場所が分かりません")),
+                "{report:?}"
+            );
         }
     }
 
@@ -1404,13 +1436,20 @@ mod tests {
         let sink = FailureSink::new(|| {});
         let slots: Arc<ShellSlots> = Arc::default();
         let slot = slots.try_acquire().unwrap();
-        shell_thread_body(Path::new("x.bmp"), ActionKind::OpenImage, slot, &sink, |_| Err("COM を初期化できません（テスト）".to_string()));
+        shell_thread_body(Path::new("x.bmp"), ActionKind::OpenImage, slot, &sink, |_| {
+            Err("COM を初期化できません（テスト）".to_string())
+        });
         assert_eq!(sink.drain().len(), 1);
         assert_eq!(*slots.in_use.lock().unwrap(), 0);
         // 書き出してフォルダで表示の失敗は、その種類で知らせる
         let slot = slots.try_acquire().unwrap();
-        shell_thread_body(Path::new("x.webp"), ShellAction::Reveal.failure_kind(), slot, &sink, |_| Err("x".to_string()));
-        assert_eq!(failures_of(sink.drain()).iter().map(|f| f.kind).collect::<Vec<_>>(), [ActionKind::OpenImageLocation]);
+        shell_thread_body(Path::new("x.webp"), ShellAction::Reveal.failure_kind(), slot, &sink, |_| {
+            Err("x".to_string())
+        });
+        assert_eq!(
+            failures_of(sink.drain()).iter().map(|f| f.kind).collect::<Vec<_>>(),
+            [ActionKind::OpenImageLocation]
+        );
         assert_eq!(*slots.in_use.lock().unwrap(), 0);
     }
 
@@ -1500,7 +1539,8 @@ mod tests {
         let folder = crate::ops::tests::folder_id(&h.core, "箱");
         h.handle(Action::Pin { id, to: Some(folder) });
         assert_eq!(h.wakes(), 1);
-        let pinned_id = h.core.read(|s| crate::store::find_folder(&s.pinned, folder).unwrap().children[0].id()).unwrap();
+        let pinned_id =
+            h.core.read(|s| crate::store::find_folder(&s.pinned, folder).unwrap().children[0].id()).unwrap();
         h.handle(Action::MovePinned { id: pinned_id, to: None, before: None });
         assert_eq!(h.wakes(), 2);
         assert_eq!(h.core.read(|s| crate::store::parent_of(&s.pinned, pinned_id)), Some(Some(None)));
@@ -1569,13 +1609,22 @@ mod tests {
         h.handle(Action::CleanData(report.clone()));
         h.handle(Action::CheckData);
         let notices = h.sink.drain();
-        let [Notice::CleanResult(result), Notice::CheckReport(after)] = notices.as_slice() else { panic!("{notices:?}") };
+        let [Notice::CleanResult(result), Notice::CheckReport(after)] = notices.as_slice() else {
+            panic!("{notices:?}")
+        };
         assert_eq!((result.files_removed, result.bytes_removed), (1, 3));
         assert!(after.is_clean());
         assert_eq!(h.wakes(), 3);
 
         // ディスクのインデックスにメモリに無い項目があると、削除は失敗として知らせる
-        let outside = crate::storage::EntryMeta { id: Uuid::new_v4(), title: None, modified: 0.0, hash: 0, preview: None, formats: vec![] };
+        let outside = crate::storage::EntryMeta {
+            id: Uuid::new_v4(),
+            title: None,
+            modified: 0.0,
+            hash: 0,
+            preview: None,
+            formats: vec![],
+        };
         h.core.storage().save_history_index(&[outside]).unwrap();
         h.handle(Action::CleanData(report.clone()));
         let kinds: Vec<ActionKind> = h.failures().iter().map(|f| f.kind).collect();

@@ -8,9 +8,9 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use uuid::Uuid;
 
 use crate::config::HistoryGroupingConfig;
+use crate::menu_draw::TreeGuide;
 use crate::service::HistoryService;
 use crate::storage::EntryMeta;
-use crate::menu_draw::TreeGuide;
 use crate::store::{self, PinnedNode};
 
 /// 一覧に表示する対象（ツリーの項目1つに対応する）。
@@ -147,7 +147,10 @@ pub enum RowCommand {
     Move(Option<Uuid>),
     /// ピン留めの行（項目・フォルダ）を、`to`（None はルート）の `before` の前（None は末尾）へ移す
     /// （ドラッグで落とした位置）
-    Place { to: Option<Uuid>, before: Option<Uuid> },
+    Place {
+        to: Option<Uuid>,
+        before: Option<Uuid>,
+    },
     /// ピン留めの行（項目・フォルダ）を、同じ親の中で隣と入れ替える
     Reorder(store::Direction),
     OpenImage,
@@ -266,12 +269,8 @@ pub fn row_from_meta(meta: &EntryMeta, extra_formats: &[&str]) -> Row {
         .or(meta.preview.as_deref())
         .map(|s| s.lines().next().unwrap_or("").to_string())
         .unwrap_or_else(|| format_fallback_label(meta));
-    let names: Vec<&str> = meta
-        .formats
-        .iter()
-        .map(|f| f.format_name.as_str())
-        .chain(extra_formats.iter().copied())
-        .collect();
+    let names: Vec<&str> =
+        meta.formats.iter().map(|f| f.format_name.as_str()).chain(extra_formats.iter().copied()).collect();
     Row {
         id: meta.id,
         label,
@@ -629,7 +628,8 @@ mod tests {
     #[test]
     fn folder_row_detail_counts_direct_children() {
         let row = row_from_meta(&meta(None, Some("x"), &["CF_UNICODETEXT"], 1000.0), &[]);
-        let detail = |items, folders| Row { folder: Some(FolderCounts { items, folders }), ..row.clone() }.detail(5000.0);
+        let detail =
+            |items, folders| Row { folder: Some(FolderCounts { items, folders }), ..row.clone() }.detail(5000.0);
         assert_eq!(detail(0, 0), "フォルダ — 空");
         assert_eq!(detail(2, 0), "フォルダ — 項目 2 件");
         assert_eq!(detail(0, 1), "フォルダ — フォルダ 1 個");
@@ -654,9 +654,18 @@ mod tests {
         let (outer, inner, missing) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
         let tree = vec![
             node(Source::History, vec![node(Source::HistoryGroup(0), vec![])]),
-            node(Source::Pinned(None), vec![node(Source::Pinned(Some(outer)), vec![node(Source::Pinned(Some(inner)), vec![])])]),
+            node(
+                Source::Pinned(None),
+                vec![node(Source::Pinned(Some(outer)), vec![node(Source::Pinned(Some(inner)), vec![])])],
+            ),
         ];
-        for source in [Source::History, Source::HistoryGroup(0), Source::Pinned(None), Source::Pinned(Some(outer)), Source::Pinned(Some(inner))] {
+        for source in [
+            Source::History,
+            Source::HistoryGroup(0),
+            Source::Pinned(None),
+            Source::Pinned(Some(outer)),
+            Source::Pinned(Some(inner)),
+        ] {
             assert!(tree_contains(&tree, source), "{source:?} が見つからない");
         }
         assert!(!tree_contains(&tree, Source::HistoryGroup(1)));
@@ -699,11 +708,18 @@ mod tests {
         let inner = PinnedNode::Folder(PinnedFolder {
             id: inner_id,
             title: "内".into(),
-            children: vec![item("a"), PinnedNode::Folder(PinnedFolder { id: empty_id, title: "空".into(), children: vec![] })],
+            children: vec![
+                item("a"),
+                PinnedNode::Folder(PinnedFolder { id: empty_id, title: "空".into(), children: vec![] }),
+            ],
         });
         let pinned = vec![
             loose,
-            PinnedNode::Folder(PinnedFolder { id: outer_id, title: "外".into(), children: vec![item("b"), inner, item("c")] }),
+            PinnedNode::Folder(PinnedFolder {
+                id: outer_id,
+                title: "外".into(),
+                children: vec![item("b"), inner, item("c")],
+            }),
         ];
         assert_eq!(
             pinned_folder_menu(&pinned, outer_id),
@@ -731,7 +747,10 @@ mod tests {
             PinnedNode::Folder(PinnedFolder {
                 id: a,
                 title: "A".into(),
-                children: vec![item("y"), PinnedNode::Folder(PinnedFolder { id: a1, title: "A1".into(), children: vec![] })],
+                children: vec![
+                    item("y"),
+                    PinnedNode::Folder(PinnedFolder { id: a1, title: "A1".into(), children: vec![] }),
+                ],
             }),
             PinnedNode::Folder(PinnedFolder { id: b, title: "B".into(), children: vec![] }),
         ];
@@ -772,7 +791,10 @@ mod tests {
             .into_iter()
             .map(|t| format!("{}{}", t.guide.iter().map(draw).collect::<String>(), t.title))
             .collect();
-        assert_eq!(lines, [PIN_ROOT_LABEL, "├仕事", "│├テンプレート", "│└下書き", "│・└古い", "└空のフォルダ", "・└中"]);
+        assert_eq!(
+            lines,
+            [PIN_ROOT_LABEL, "├仕事", "│├テンプレート", "│└下書き", "│・└古い", "└空のフォルダ", "・└中"]
+        );
 
         // 除いたフォルダ（「下書き」）はその中ごと出ず、兄弟にも数えない（「テンプレート」が最後の └ になる）
         let PinnedNode::Folder(work) = &pinned[0] else { unreachable!() };

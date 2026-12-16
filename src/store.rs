@@ -224,11 +224,17 @@ pub enum MoveError {
 /// `TargetNotFound`、フォルダを別の親へ移すとき入れる先に同じ名前のフォルダがある → `DuplicateName`
 /// （同じ親の中の並べ替えでは見ない）。今と同じ位置になるなら何もせず Ok(false)。`before` が自分なら、
 /// 今の位置のまま（入れる先が今の親でなければ `TargetNotFound`）。
-pub fn move_node(nodes: &mut Vec<PinnedNode>, id: Uuid, to: Option<Uuid>, before: Option<Uuid>) -> Result<bool, MoveError> {
+pub fn move_node(
+    nodes: &mut Vec<PinnedNode>,
+    id: Uuid,
+    to: Option<Uuid>,
+    before: Option<Uuid>,
+) -> Result<bool, MoveError> {
     let parent = parent_of(nodes, id).ok_or(MoveError::NotFound)?;
     if let Some(folder) = to {
         find_folder(nodes, folder).ok_or(MoveError::TargetNotFound)?;
-        if folder == id || find_folder(nodes, id).is_some_and(|moving| find_folder(&moving.children, folder).is_some()) {
+        if folder == id || find_folder(nodes, id).is_some_and(|moving| find_folder(&moving.children, folder).is_some())
+        {
             return Err(MoveError::IntoItself);
         }
     }
@@ -291,16 +297,12 @@ pub struct History {
 
 impl History {
     pub fn new() -> Self {
-        Self {
-            items: VecDeque::new(),
-        }
+        Self { items: VecDeque::new() }
     }
 
     /// 永続化された履歴からの復元用。`items`は新しい順で渡す。
     pub fn from_items(items: Vec<HistoryItem>) -> Self {
-        Self {
-            items: items.into(),
-        }
+        Self { items: items.into() }
     }
 
     /// エントリを先頭（最新）に追加し、ポリシーで押し出されたエントリを返す
@@ -315,9 +317,7 @@ impl History {
 
         // hash=0は「ハッシュ未計算」（ハッシュを持たないファイル由来）の意味なので重複判定しない。
         // 実データのFNV-1aが0になる確率は無視できる
-        let dup = |existing: &HistoryItem| {
-            item.meta.hash != 0 && existing.meta.hash == item.meta.hash
-        };
+        let dup = |existing: &HistoryItem| item.meta.hash != 0 && existing.meta.hash == item.meta.hash;
         match config.overlap_check {
             OverlapCheck::None => {}
             OverlapCheck::Last => {
@@ -460,14 +460,7 @@ mod tests {
 
     /// 指定idを持つ最小構成のEntryMeta（ピン留めツリーのアイテムノード用）
     fn entry_meta(id: Uuid) -> EntryMeta {
-        EntryMeta {
-            id,
-            title: None,
-            modified: 0.0,
-            hash: 0,
-            preview: None,
-            formats: Vec::new(),
-        }
+        EntryMeta { id, title: None, modified: 0.0, hash: 0, preview: None, formats: Vec::new() }
     }
 
     fn pinned_item(id: Uuid) -> PinnedNode {
@@ -475,11 +468,7 @@ mod tests {
     }
 
     fn pinned_folder(id: Uuid, children: Vec<PinnedNode>) -> PinnedNode {
-        PinnedNode::Folder(PinnedFolder {
-            id,
-            title: "folder".to_string(),
-            children,
-        })
+        PinnedNode::Folder(PinnedFolder { id, title: "folder".to_string(), children })
     }
 
     /// ルート直下にアイテムA、フォルダ（id=folder_id、直下にアイテムB、
@@ -494,10 +483,7 @@ mod tests {
             pinned_item(item_a),
             pinned_folder(
                 folder_id,
-                vec![
-                    pinned_item(item_b),
-                    pinned_folder(nested_folder_id, vec![pinned_item(item_c)]),
-                ],
+                vec![pinned_item(item_b), pinned_folder(nested_folder_id, vec![pinned_item(item_c)])],
             ),
         ];
         (tree, item_a, item_b, item_c, folder_id, nested_folder_id)
@@ -764,11 +750,7 @@ mod tests {
     }
 
     fn config(max: u32, overlap_check: OverlapCheck) -> HistoryConfig {
-        HistoryConfig {
-            max,
-            overlap_check,
-            ..Default::default()
-        }
+        HistoryConfig { max, overlap_check, ..Default::default() }
     }
 
     #[test]

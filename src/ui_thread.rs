@@ -15,12 +15,12 @@ use std::sync::mpsc;
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
-use windows::core::{Error as WinError, Result as WinResult};
-use windows::Win32::Foundation::{GetLastError, E_FAIL, HANDLE, HWND, LPARAM, WAIT_OBJECT_0, WAIT_TIMEOUT, WPARAM};
+use windows::Win32::Foundation::{E_FAIL, GetLastError, HANDLE, HWND, LPARAM, WAIT_OBJECT_0, WAIT_TIMEOUT, WPARAM};
 use windows::Win32::UI::WindowsAndMessaging::{
-    DispatchMessageW, GetMessageW, MsgWaitForMultipleObjects, PeekMessageW, PostMessageW, TranslateMessage, MSG,
-    PM_NOREMOVE, QS_SENDMESSAGE,
+    DispatchMessageW, GetMessageW, MSG, MsgWaitForMultipleObjects, PM_NOREMOVE, PeekMessageW, PostMessageW,
+    QS_SENDMESSAGE, TranslateMessage,
 };
+use windows::core::{Error as WinError, Result as WinResult};
 
 /// 止める依頼を投げ直す間隔。
 pub(crate) const REPOST_INTERVAL: Duration = Duration::from_millis(500);
@@ -126,18 +126,17 @@ pub(crate) fn join_answering_sent_messages(thread: JoinHandle<()>, interval: Dur
 mod tests {
     use super::*;
     use std::cell::Cell;
+    use std::sync::Arc;
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::mpsc;
-    use std::sync::Arc;
     use std::time::Instant;
-    use windows::core::w;
     use windows::Win32::Foundation::LRESULT;
     use windows::Win32::System::LibraryLoader::GetModuleHandleW;
     use windows::Win32::UI::WindowsAndMessaging::{
-        CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetMessageW, PostQuitMessage,
-        RegisterClassW, SendMessageW, HWND_MESSAGE, PM_REMOVE, WINDOW_EX_STYLE, WM_APP, WM_USER, WNDCLASSW,
-        WS_OVERLAPPED,
+        CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetMessageW, HWND_MESSAGE, PM_REMOVE,
+        PostQuitMessage, RegisterClassW, SendMessageW, WINDOW_EX_STYLE, WM_APP, WM_USER, WNDCLASSW, WS_OVERLAPPED,
     };
+    use windows::core::w;
 
     const WM_TEST_SHUTDOWN: u32 = WM_USER + 50;
     const WM_TEST_PING: u32 = WM_APP + 50;

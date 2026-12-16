@@ -66,7 +66,8 @@ const FILE_ALL_ACCESS: u32 = 0x1F_01FF;
 /// 書き換え・削除・権限の変更に当たる権限。
 const WRITE_RIGHTS: u32 = CONTENT_RIGHTS | PERMISSION_RIGHTS;
 /// 書き換え・削除に当たる権限（`WRITE_RIGHTS` のうち権限・所有者の変更でないもの）。
-const CONTENT_RIGHTS: u32 = FILE_WRITE_DATA | FILE_APPEND_DATA | FILE_WRITE_EA | FILE_DELETE_CHILD | FILE_WRITE_ATTRIBUTES | DELETE;
+const CONTENT_RIGHTS: u32 =
+    FILE_WRITE_DATA | FILE_APPEND_DATA | FILE_WRITE_EA | FILE_DELETE_CHILD | FILE_WRITE_ATTRIBUTES | DELETE;
 /// 権限・所有者の変更に当たる権限。
 const PERMISSION_RIGHTS: u32 = WRITE_DAC | WRITE_OWNER;
 
@@ -365,22 +366,22 @@ mod win {
     use std::os::windows::ffi::OsStrExt;
     use std::path::Path;
 
-    use windows::core::{PCWSTR, PWSTR};
-    use windows::Win32::Foundation::{CloseHandle, LocalFree, ERROR_SUCCESS, HANDLE, HLOCAL};
+    use windows::Win32::Foundation::{CloseHandle, ERROR_SUCCESS, HANDLE, HLOCAL, LocalFree};
     use windows::Win32::Security::Authorization::{
         ConvertSidToStringSidW, ConvertStringSidToSidW, GetNamedSecurityInfoW, SE_FILE_OBJECT,
     };
     use windows::Win32::Security::{
-        GetAce, GetSecurityDescriptorControl, GetTokenInformation, LookupAccountSidW, TokenUser, ACCESS_ALLOWED_ACE,
-        ACE_HEADER, ACL, DACL_SECURITY_INFORMATION, OWNER_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR, PSID,
-        SID_NAME_USE, TOKEN_QUERY, TOKEN_USER,
+        ACCESS_ALLOWED_ACE, ACE_HEADER, ACL, DACL_SECURITY_INFORMATION, GetAce, GetSecurityDescriptorControl,
+        GetTokenInformation, LookupAccountSidW, OWNER_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR, PSID, SID_NAME_USE,
+        TOKEN_QUERY, TOKEN_USER, TokenUser,
     };
     use windows::Win32::Storage::FileSystem::{
-        CreateFileW, FindClose, FindFirstFileW, GetDriveTypeW, GetFinalPathNameByHandleW, GetVolumeInformationW,
-        GetVolumePathNameW, FILE_FLAG_BACKUP_SEMANTICS, FILE_NAME_NORMALIZED, FILE_SHARE_DELETE, FILE_SHARE_READ,
-        FILE_SHARE_WRITE, OPEN_EXISTING, WIN32_FIND_DATAW,
+        CreateFileW, FILE_FLAG_BACKUP_SEMANTICS, FILE_NAME_NORMALIZED, FILE_SHARE_DELETE, FILE_SHARE_READ,
+        FILE_SHARE_WRITE, FindClose, FindFirstFileW, GetDriveTypeW, GetFinalPathNameByHandleW, GetVolumeInformationW,
+        GetVolumePathNameW, OPEN_EXISTING, WIN32_FIND_DATAW,
     };
     use windows::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
+    use windows::core::{PCWSTR, PWSTR};
 
     use super::{Ace, AceKind, Dacl, Security};
 
@@ -475,7 +476,9 @@ mod win {
             let kind = AceKind::from_type(header.AceType);
             // 基本の許可・拒否（ACCESS_ALLOWED_ACE と ACCESS_DENIED_ACE は同じ形）だけ相手と権限を読む（ほかの形の
             // 拒否は判定で使わず、解釈しない種類は確かめられないものにする）
-            let (mask, sid) = if header.AceType == super::ACCESS_ALLOWED_ACE_TYPE || header.AceType == super::ACCESS_DENIED_ACE_TYPE {
+            let (mask, sid) = if header.AceType == super::ACCESS_ALLOWED_ACE_TYPE
+                || header.AceType == super::ACCESS_DENIED_ACE_TYPE
+            {
                 let ace = unsafe { &*(raw as *const ACCESS_ALLOWED_ACE) };
                 (ace.Mask, sid_string(PSID(&ace.SidStart as *const u32 as *mut _))?)
             } else {
@@ -747,7 +750,10 @@ pub(crate) fn check_contents(dir: &Path, exe_name: &OsStr, trusted: &Trusted, re
     let Some(attrs) = attributes(dir, report) else {
         // 読めないときは `attributes` が知らせた。無いときだけここで知らせる
         if is_gone(dir) {
-            report.unverified.push(Unverified::Unreadable { path: dir.to_path_buf(), error: "フォルダが見つかりません".to_string() });
+            report.unverified.push(Unverified::Unreadable {
+                path: dir.to_path_buf(),
+                error: "フォルダが見つかりません".to_string(),
+            });
         }
         return;
     };
@@ -822,7 +828,9 @@ mod tests {
                 allow(SID_CREATOR_OWNER, OBJECT_INHERIT | CONTAINER_INHERIT | INHERIT_ONLY, GENERIC_ALL),
             ],
         );
-        for role in [Role::DataFile, Role::Exe, Role::Folder, Role::Ancestor { root: false }, Role::Ancestor { root: true }] {
+        for role in
+            [Role::DataFile, Role::Exe, Role::Folder, Role::Ancestor { root: false }, Role::Ancestor { root: true }]
+        {
             assert_eq!(evaluate(&s, role, &trusted()), Evaluation::default(), "{role:?}");
         }
     }
@@ -851,9 +859,19 @@ mod tests {
         // ファイルとして（継承された形: 継承専用でない）
         let file = sec(ME, vec![allow(USERS, 0x10, 0x0012_00A9), allow(AUTHENTICATED_USERS, 0x10, m)]);
         let data = evaluate(&file, Role::DataFile, &t);
-        assert_eq!(data.concerns, [(Concern::Read, vec![USERS.to_string(), AUTHENTICATED_USERS.to_string()]), (Concern::Write, vec![AUTHENTICATED_USERS.to_string()])]);
+        assert_eq!(
+            data.concerns,
+            [
+                (Concern::Read, vec![USERS.to_string(), AUTHENTICATED_USERS.to_string()]),
+                (Concern::Write, vec![AUTHENTICATED_USERS.to_string()])
+            ]
+        );
         let exe = evaluate(&file, Role::Exe, &t);
-        assert_eq!(exe.concerns, [(Concern::Write, vec![AUTHENTICATED_USERS.to_string()])], "exe は読めるだけなら問題にしない");
+        assert_eq!(
+            exe.concerns,
+            [(Concern::Write, vec![AUTHENTICATED_USERS.to_string()])],
+            "exe は読めるだけなら問題にしない"
+        );
     }
 
     /// ドライブのルート: 継承専用の ACE は自身に効かない。改名はできないので DELETE は問題にしないが、子の削除・
@@ -905,20 +923,31 @@ mod tests {
     fn null_dacl_owner_unknown_ace_and_owner_rights() {
         let t = trusted();
         let null = Security { owner: ME.to_string(), dacl: Dacl::Null };
-        for role in [Role::DataFile, Role::Exe, Role::Folder, Role::Ancestor { root: false }, Role::Ancestor { root: true }] {
+        for role in
+            [Role::DataFile, Role::Exe, Role::Folder, Role::Ancestor { root: false }, Role::Ancestor { root: true }]
+        {
             assert_eq!(concerns(&evaluate(&null, role, &t)), [Concern::NullDacl], "{role:?}");
         }
         // 所有者がほかのアカウント: OWNER RIGHTS の許可も信頼しない
         let other_owner = sec(OTHER, vec![allow(SID_OWNER_RIGHTS, 0, FILE_GENERIC_READ)]);
         let e = evaluate(&other_owner, Role::DataFile, &t);
-        assert_eq!(e.concerns, [(Concern::Owner, vec![OTHER.to_string()]), (Concern::Read, vec![SID_OWNER_RIGHTS.to_string()])]);
+        assert_eq!(
+            e.concerns,
+            [(Concern::Owner, vec![OTHER.to_string()]), (Concern::Read, vec![SID_OWNER_RIGHTS.to_string()])]
+        );
         // 所有者が自分なら OWNER RIGHTS は自分
         let mine = sec(ME, vec![allow(SID_OWNER_RIGHTS, 0, FILE_ALL_ACCESS)]);
         assert_eq!(evaluate(&mine, Role::DataFile, &t), Evaluation::default());
         // Administrators の所有は問題にしない
         assert_eq!(evaluate(&sec(SID_ADMINISTRATORS, vec![]), Role::Folder, &t), Evaluation::default());
         // 拒否の ACE は考えない（許可があれば問題にする）
-        let denied = sec(ME, vec![Ace { kind: AceKind::Deny, flags: 0, mask: FILE_ALL_ACCESS, sid: OTHER.to_string() }, allow(OTHER, 0, FILE_GENERIC_READ)]);
+        let denied = sec(
+            ME,
+            vec![
+                Ace { kind: AceKind::Deny, flags: 0, mask: FILE_ALL_ACCESS, sid: OTHER.to_string() },
+                allow(OTHER, 0, FILE_GENERIC_READ),
+            ],
+        );
         assert_eq!(concerns(&evaluate(&denied, Role::DataFile, &t)), [Concern::Read]);
         // 解釈できない ACE（条件付きの許可など）は確かめられないもの
         let unknown = sec(ME, vec![Ace { kind: AceKind::from_type(9), flags: 0, mask: 0, sid: String::new() }]);
@@ -946,7 +975,10 @@ mod tests {
         assert_eq!(map_generic(GENERIC_READ), FILE_GENERIC_READ);
         assert_eq!(map_generic(GENERIC_WRITE) & FILE_WRITE_DATA, FILE_WRITE_DATA);
         assert_eq!(map_generic(GENERIC_ALL), FILE_ALL_ACCESS);
-        assert_eq!(map_generic(0xE001_0000) & (DELETE | FILE_READ_DATA | FILE_WRITE_DATA), DELETE | FILE_READ_DATA | FILE_WRITE_DATA);
+        assert_eq!(
+            map_generic(0xE001_0000) & (DELETE | FILE_READ_DATA | FILE_WRITE_DATA),
+            DELETE | FILE_READ_DATA | FILE_WRITE_DATA
+        );
         assert_eq!(map_generic(FILE_READ_DATA), FILE_READ_DATA);
     }
 
@@ -961,7 +993,8 @@ mod tests {
 
     #[test]
     fn data_file_names() {
-        for name in ["config.toml", "History.toml", "pinned.toml.tmp", "panic.log", "panic.log.tmp", "CONFIG.TOML.TMP"] {
+        for name in ["config.toml", "History.toml", "pinned.toml.tmp", "panic.log", "panic.log.tmp", "CONFIG.TOML.TMP"]
+        {
             assert!(is_data_file_name(name), "{name}");
         }
         for name in ["README.md", "LICENSE", "config.toml.bak", "CLCLR.exe"] {
@@ -988,18 +1021,26 @@ mod tests {
         /// `path` の DACL を SDDL のものにする（継承を切る。中の項目は継承し直す）。
         fn set_dacl(&self, path: &Path, sddl: &str) {
             use std::os::windows::ffi::OsStrExt;
-            use windows::core::PCWSTR;
-            use windows::Win32::Foundation::{LocalFree, ERROR_SUCCESS, HLOCAL};
+            use windows::Win32::Foundation::{ERROR_SUCCESS, HLOCAL, LocalFree};
             use windows::Win32::Security::Authorization::{
-                ConvertStringSecurityDescriptorToSecurityDescriptorW, SetNamedSecurityInfoW, SDDL_REVISION_1, SE_FILE_OBJECT,
+                ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1, SE_FILE_OBJECT,
+                SetNamedSecurityInfoW,
             };
             use windows::Win32::Security::{
-                GetSecurityDescriptorDacl, DACL_SECURITY_INFORMATION, PROTECTED_DACL_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR,
+                DACL_SECURITY_INFORMATION, GetSecurityDescriptorDacl, PROTECTED_DACL_SECURITY_INFORMATION,
+                PSECURITY_DESCRIPTOR,
             };
+            use windows::core::PCWSTR;
             let text: Vec<u16> = sddl.encode_utf16().chain([0]).collect();
             let mut sd = PSECURITY_DESCRIPTOR::default();
             unsafe {
-                ConvertStringSecurityDescriptorToSecurityDescriptorW(PCWSTR(text.as_ptr()), SDDL_REVISION_1, &mut sd, None).unwrap();
+                ConvertStringSecurityDescriptorToSecurityDescriptorW(
+                    PCWSTR(text.as_ptr()),
+                    SDDL_REVISION_1,
+                    &mut sd,
+                    None,
+                )
+                .unwrap();
                 let (mut present, mut defaulted) = (Default::default(), Default::default());
                 let mut dacl = std::ptr::null_mut();
                 GetSecurityDescriptorDacl(sd, &mut present, &mut dacl, &mut defaulted).unwrap();
@@ -1045,7 +1086,10 @@ mod tests {
         let clean = contents(&tree.0);
         assert!(clean.is_clean(), "{clean:?}");
 
-        tree.set_dacl(&tree.0, &format!("D:P(A;OICI;FA;;;{me})(A;;0x1301bf;;;AU)(A;OICIIO;GRGWGXSD;;;AU)(A;OICI;0x1200a9;;;BU)"));
+        tree.set_dacl(
+            &tree.0,
+            &format!("D:P(A;OICI;FA;;;{me})(A;;0x1301bf;;;AU)(A;OICIIO;GRGWGXSD;;;AU)(A;OICI;0x1200a9;;;BU)"),
+        );
         let found = contents(&tree.0);
         let at = |name: &str| -> Vec<Concern> {
             found.findings.iter().filter(|f| f.path.file_name().unwrap() == name).map(|f| f.concern).collect()
@@ -1062,7 +1106,10 @@ mod tests {
         tree.set_dacl(&tree.0.join("blobs").join("a_0.bin"), &format!("D:P(A;;FA;;;{me})(A;;FR;;;WD)"));
         let found = contents(&tree.0);
         assert_eq!(found.findings.len(), 1, "{found:?}");
-        assert_eq!((found.findings[0].concern, found.findings[0].sids.clone()), (Concern::Read, vec!["S-1-1-0".to_string()]));
+        assert_eq!(
+            (found.findings[0].concern, found.findings[0].sids.clone()),
+            (Concern::Read, vec!["S-1-1-0".to_string()])
+        );
     }
 
     /// `blobs` の中のフォルダもたどる。`panic.log.tmp` も見る。権限を読めない項目・中を列挙できないフォルダは、
@@ -1086,7 +1133,8 @@ mod tests {
         tree.set_dacl(&nested, &readable);
         tree.set_dacl(&panic_tmp, &readable);
         let found = contents(&tree.0);
-        let mut read: Vec<&Path> = found.findings.iter().filter(|f| f.concern == Concern::Read).map(|f| f.path.as_path()).collect();
+        let mut read: Vec<&Path> =
+            found.findings.iter().filter(|f| f.concern == Concern::Read).map(|f| f.path.as_path()).collect();
         read.sort();
         let mut expected = vec![nested.as_path(), panic_tmp.as_path()];
         expected.sort();
@@ -1097,13 +1145,19 @@ mod tests {
         tree.set_dacl(&nested, "D:P(A;;WDSD;;;OW)");
         let found = contents(&tree.0);
         std::fs::remove_file(&nested).unwrap();
-        assert!(found.unverified.iter().any(|u| matches!(u, Unverified::Unreadable { path, .. } if path == &nested)), "{found:?}");
+        assert!(
+            found.unverified.iter().any(|u| matches!(u, Unverified::Unreadable { path, .. } if path == &nested)),
+            "{found:?}"
+        );
 
         // 中を列挙できないフォルダ（権限は読めるが一覧が無い）。戻せなかったときも消せるよう、中を空にしてから
         tree.set_dacl(&sub, "D:P(A;;WDSDRC;;;OW)");
         let found = contents(&tree.0);
         tree.set_dacl(&sub, &owner_only);
-        assert!(found.unverified.iter().any(|u| matches!(u, Unverified::Unreadable { path, .. } if path == &sub)), "{found:?}");
+        assert!(
+            found.unverified.iter().any(|u| matches!(u, Unverified::Unreadable { path, .. } if path == &sub)),
+            "{found:?}"
+        );
         assert!(!found.findings.iter().any(|f| f.path == sub), "{found:?}");
     }
 

@@ -82,9 +82,7 @@ fn to_halfwidth(text: &str) -> String {
 
 /// 各行頭に引用符を付加する。
 fn quote(text: &str, quote_char: &str) -> String {
-    text.split_inclusive('\n')
-        .map(|line| format!("{quote_char}{line}"))
-        .collect()
+    text.split_inclusive('\n').map(|line| format!("{quote_char}{line}")).collect()
 }
 
 /// 各行頭の引用符を除去する（付いていない行はそのまま）。
@@ -92,9 +90,7 @@ fn unquote(text: &str, quote_char: &str) -> String {
     if quote_char.is_empty() {
         return text.to_string();
     }
-    text.split_inclusive('\n')
-        .map(|line| line.strip_prefix(quote_char).unwrap_or(line))
-        .collect()
+    text.split_inclusive('\n').map(|line| line.strip_prefix(quote_char).unwrap_or(line)).collect()
 }
 
 /// 改行（CR/LF）を除去して1行にする。`trim_leading`なら2行目以降の行頭空白
@@ -105,11 +101,7 @@ fn delete_crlf(text: &str, trim_leading: bool) -> String {
     let mut out = String::with_capacity(text.len());
     for (i, segment) in text.split_inclusive('\n').enumerate() {
         let line = segment.trim_end_matches('\n');
-        let line = if trim_leading && i > 0 {
-            line.trim_start_matches([' ', '\t', '　'])
-        } else {
-            line
-        };
+        let line = if trim_leading && i > 0 { line.trim_start_matches([' ', '\t', '　']) } else { line };
         out.push_str(line);
     }
     out
@@ -119,15 +111,12 @@ fn delete_crlf(text: &str, trim_leading: bool) -> String {
 const KINSOKU_PUSH: &str = "（〔［｛〈《「『【\\$([{￥";
 /// 行頭禁則: 行頭に置けず前行末にぶら下げる文字（句読点・閉じ括弧・小書きかな等。
 /// C版 s_bura/m_bura 相当）
-const KINSOKU_HANG: &str = "、。，．・？！゛゜ヽヾゝゞ々ー）〕］｝〉》」』】,.?!%:;)]}ぁぃぅぇぉっゃゅょゎァィゥェォッャュョヮヵヶ";
+const KINSOKU_HANG: &str =
+    "、。，．・？！゛゜ヽヾゝゞ々ー）〕］｝〉》」』】,.?!%:;)]}ぁぃぅぇぉっゃゅょゎァィゥェォッャュョヮヵヶ";
 
 /// 表示幅の概算（半角=1、全角=2。ASCII と半角カナ以外は全角とみなす）。
 fn char_width(c: char) -> usize {
-    if c.is_ascii() || (0xFF61..=0xFF9F).contains(&(c as u32)) {
-        1
-    } else {
-        2
-    }
+    if c.is_ascii() || (0xFF61..=0xFF9F).contains(&(c as u32)) { 1 } else { 2 }
 }
 
 /// 指定幅（半角換算）でテキストを折り返す。禁則処理つき:
@@ -191,7 +180,10 @@ impl DateText {
     /// 今の日付・時刻を、設定の書式（GetDateFormatW/GetTimeFormatW形式）で文字列にする。書式が空なら
     /// ロケール既定の表記。書式が正しくなければ、書式そのものを入れる（`format_now`）。
     pub fn now(cfg: &TextToolsConfig) -> Self {
-        Self { date: format_now(&cfg.date_format, FormatKind::Date), time: format_now(&cfg.time_format, FormatKind::Time) }
+        Self {
+            date: format_now(&cfg.date_format, FormatKind::Date),
+            time: format_now(&cfg.time_format, FormatKind::Time),
+        }
     }
 }
 
@@ -253,8 +245,8 @@ enum FormatKind {
 /// 現在日時をWin32の書式（GetDateFormatW/GetTimeFormatW、例: "yyyy/MM/dd"）で
 /// 文字列化する。書式が空ならロケール既定。
 fn format_now(format: &str, kind: FormatKind) -> String {
-    use windows::core::PCWSTR;
     use windows::Win32::Globalization::{GetDateFormatW, GetTimeFormatW};
+    use windows::core::PCWSTR;
 
     // LOCALE_USER_DEFAULT（winnls.h）の値
     const LOCALE_USER_DEFAULT: u32 = 0x0400;
@@ -269,12 +261,8 @@ fn format_now(format: &str, kind: FormatKind) -> String {
     let mut buf = [0u16; 128];
     let written = unsafe {
         match kind {
-            FormatKind::Date => {
-                GetDateFormatW(LOCALE_USER_DEFAULT, 0, None, format_ptr, Some(&mut buf))
-            }
-            FormatKind::Time => {
-                GetTimeFormatW(LOCALE_USER_DEFAULT, 0, None, format_ptr, Some(&mut buf))
-            }
+            FormatKind::Date => GetDateFormatW(LOCALE_USER_DEFAULT, 0, None, format_ptr, Some(&mut buf)),
+            FormatKind::Time => GetTimeFormatW(LOCALE_USER_DEFAULT, 0, None, format_ptr, Some(&mut buf)),
         }
     };
     if written <= 0 {
@@ -391,7 +379,10 @@ mod tests {
         assert_eq!(to_halfwidth(&fullwidth), ascii);
         assert_eq!(to_halfwidth("\u{3000}"), " ");
         assert_eq!(to_halfwidth("\u{FFE5}"), "\u{A5}");
-        assert_eq!(TextTransform::ToHalfwidth.apply("ＡＢＣ　１２３＠ｅｘａｍｐｌｅ．ｊｐ", &cfg()), "ABC 123@example.jp");
+        assert_eq!(
+            TextTransform::ToHalfwidth.apply("ＡＢＣ　１２３＠ｅｘａｍｐｌｅ．ｊｐ", &cfg()),
+            "ABC 123@example.jp"
+        );
     }
 
     /// カタカナ・全角チルダ（日本語の「～」）・ほかの全角の形の記号・全角の形でない記号・半角の文字は変えない。
@@ -416,10 +407,7 @@ mod tests {
         c.convert_date_on_send = false;
         let entry = crate::data::Entry::new(vec![unicodetext_format("%d固定")]);
         let converted = convert_entry_date(entry, &c, never);
-        assert_eq!(
-            crate::data::utf16_text(&converted.formats[0].data),
-            "%d固定"
-        );
+        assert_eq!(crate::data::utf16_text(&converted.formats[0].data), "%d固定");
     }
 
     #[test]
@@ -437,7 +425,11 @@ mod tests {
     }
 
     fn html_format(html: &str) -> crate::data::Format {
-        crate::data::Format { format_name: "HTML Format".to_string(), format_id: 0xC0FF, data: html.as_bytes().to_vec() }
+        crate::data::Format {
+            format_name: "HTML Format".to_string(),
+            format_id: 0xC0FF,
+            data: html.as_bytes().to_vec(),
+        }
     }
 
     fn format_names(entry: &crate::data::Entry) -> Vec<&str> {
@@ -481,9 +473,6 @@ mod tests {
         c.convert_date_on_send = true;
         let entry = crate::data::Entry::new(vec![unicodetext_format("プレースホルダなし")]);
         let converted = convert_entry_date(entry, &c, never);
-        assert_eq!(
-            crate::data::utf16_text(&converted.formats[0].data),
-            "プレースホルダなし"
-        );
+        assert_eq!(crate::data::utf16_text(&converted.formats[0].data), "プレースホルダなし");
     }
 }

@@ -6,16 +6,15 @@
 //! 短い時間だけ応答を待って、間に合わなければマウスの位置に出す。専用のスレッドは初めて
 //! 問い合わせるときに作り、`UiaCaret` を捨てるまで残す。
 
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Sender};
-use std::sync::Arc;
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
-use windows::core::{Interface, BOOL};
 use windows::Win32::Foundation::RECT;
 use windows::Win32::System::Com::{
-    CoCreateInstance, CoInitializeEx, CoUninitialize, CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED, SAFEARRAY,
+    CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx, CoUninitialize, SAFEARRAY,
 };
 use windows::Win32::System::Ole::{
     SafeArrayAccessData, SafeArrayDestroy, SafeArrayGetLBound, SafeArrayGetUBound, SafeArrayUnaccessData,
@@ -25,6 +24,7 @@ use windows::Win32::UI::Accessibility::{
     IUIAutomationTextPattern2, IUIAutomationTextRange, TextPatternRangeEndpoint_Start, TextUnit_Character,
     UIA_TextPattern2Id, UIA_TextPatternId,
 };
+use windows::core::{BOOL, Interface};
 
 /// UI Automation の1回の呼び出しで、要素の取得・情報の取得それぞれを待つ時間の上限（ミリ秒。既定は2秒・
 /// 20秒）。キャレットの位置を1つ求めるのに何回も呼ぶので、応答しないアプリでは、問い合わせ全体はこれより長くかかりうる

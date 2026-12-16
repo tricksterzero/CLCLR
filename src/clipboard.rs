@@ -13,25 +13,20 @@ use std::sync::{Arc, Mutex, MutexGuard, RwLock};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
-use windows::core::{w, Error as WinError, PCWSTR, Result as WinResult};
 use windows::Win32::Foundation::{GlobalFree, HANDLE, HGLOBAL, HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::System::DataExchange::{
-    AddClipboardFormatListener, CloseClipboard, CountClipboardFormats, EmptyClipboard,
-    EnumClipboardFormats, GetClipboardData, GetClipboardFormatNameW, GetClipboardOwner,
-    GetClipboardSequenceNumber, OpenClipboard, RegisterClipboardFormatW,
-    RemoveClipboardFormatListener, SetClipboardData,
+    AddClipboardFormatListener, CloseClipboard, CountClipboardFormats, EmptyClipboard, EnumClipboardFormats,
+    GetClipboardData, GetClipboardFormatNameW, GetClipboardOwner, GetClipboardSequenceNumber, OpenClipboard,
+    RegisterClipboardFormatW, RemoveClipboardFormatListener, SetClipboardData,
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
-use windows::Win32::System::Memory::{
-    GlobalAlloc, GlobalLock, GlobalSize, GlobalUnlock, GMEM_MOVEABLE,
-};
+use windows::Win32::System::Memory::{GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalSize, GlobalUnlock};
 use windows::Win32::UI::WindowsAndMessaging::{
-    CREATESTRUCTW, CW_USEDEFAULT, CreateWindowExW, DefWindowProcW, DestroyWindow,
-    GWLP_USERDATA, GetClassNameW, GetForegroundWindow,
-    GetWindowLongPtrW, GetWindowTextW, HWND_MESSAGE, PostQuitMessage,
-    RegisterClassW, SetWindowLongPtrW, WM_CLIPBOARDUPDATE, WM_DESTROY,
-    WM_NCCREATE, WM_USER, WNDCLASSW, WS_OVERLAPPED,
+    CREATESTRUCTW, CW_USEDEFAULT, CreateWindowExW, DefWindowProcW, DestroyWindow, GWLP_USERDATA, GetClassNameW,
+    GetForegroundWindow, GetWindowLongPtrW, GetWindowTextW, HWND_MESSAGE, PostQuitMessage, RegisterClassW,
+    SetWindowLongPtrW, WM_CLIPBOARDUPDATE, WM_DESTROY, WM_NCCREATE, WM_USER, WNDCLASSW, WS_OVERLAPPED,
 };
+use windows::core::{Error as WinError, PCWSTR, Result as WinResult, w};
 
 use crate::config::{Config, FilterAction};
 use crate::data::{Entry, Format};
@@ -117,11 +112,7 @@ fn format_name(id: u32) -> String {
     }
     let mut buf = [0u16; 256];
     let len = unsafe { GetClipboardFormatNameW(id, &mut buf) };
-    if len > 0 {
-        String::from_utf16_lossy(&buf[..len as usize])
-    } else {
-        format!("0x{id:04X}")
-    }
+    if len > 0 { String::from_utf16_lossy(&buf[..len as usize]) } else { format!("0x{id:04X}") }
 }
 
 // --- RAII guards for Win32 resources ---
@@ -258,11 +249,7 @@ struct GlobalLockGuard {
 impl GlobalLockGuard {
     fn lock(handle: HGLOBAL) -> Option<Self> {
         let ptr = unsafe { GlobalLock(handle) };
-        if ptr.is_null() {
-            None
-        } else {
-            Some(Self { handle, ptr })
-        }
+        if ptr.is_null() { None } else { Some(Self { handle, ptr }) }
     }
 
     fn as_slice(&self, len: usize) -> &[u8] {
@@ -517,7 +504,8 @@ pub fn set_clipboard(port: &ClipboardPort, formats: &[Format]) -> Result<()> {
 /// 空にした後の `SetClipboardData` がすべて失敗したときは中身が消えているので、別の
 /// `AllFormatsFailedAfterEmpty` で知らせる（用意できたメモリを渡すだけの段階で、失敗は想定しにくい）。
 fn write_formats(_guard: &ClipboardGuard, formats: &[Format]) -> Result<()> {
-    let prepared: Vec<(u32, HGLOBAL)> = formats.iter().filter_map(|fmt| Some((resolve_format_id(fmt)?, global_copy(&fmt.data)?))).collect();
+    let prepared: Vec<(u32, HGLOBAL)> =
+        formats.iter().filter_map(|fmt| Some((resolve_format_id(fmt)?, global_copy(&fmt.data)?))).collect();
     if !formats.is_empty() && prepared.is_empty() {
         return Err(ClipboardError::AllFormatsFailed);
     }
@@ -575,11 +563,7 @@ pub fn set_clipboard_suppressed(port: &ClipboardPort, formats: &[Format], should
 /// `port` で開いたクリップボードへ `write` で書き、閉じる。`suppress` なら閉じた後の変更番号を
 /// 抑止する番号として記録する。`write` が失敗したら記録せずに返す（破棄で閉じる）。閉じる処理の
 /// 失敗は書き込みの結果に含めない（書いた内容は取り消せない。記録しないので取り込まれうる）。
-fn write_marked(
-    port: &ClipboardPort,
-    suppress: bool,
-    write: impl FnOnce(&ClipboardGuard) -> Result<()>,
-) -> Result<()> {
+fn write_marked(port: &ClipboardPort, suppress: bool, write: impl FnOnce(&ClipboardGuard) -> Result<()>) -> Result<()> {
     let mut guard = port.open()?;
     write(&guard)?;
     let seq = guard.close();
@@ -1181,10 +1165,9 @@ mod tests {
         let _clipboard = lock_clipboard_tests();
         let _gui = crate::tray::lock_gui_resource_tests();
         let (changed_tx, _changed_rx) = mpsc::channel::<Changed>();
-        let (hwnd, (), window_thread) = crate::ui_thread::spawn_window_thread(move || {
-            create_message_window(changed_tx).map(|hwnd| (hwnd, ()))
-        })
-        .unwrap();
+        let (hwnd, (), window_thread) =
+            crate::ui_thread::spawn_window_thread(move || create_message_window(changed_tx).map(|hwnd| (hwnd, ())))
+                .unwrap();
         let hwnd = crate::ui_thread::SendHwnd(hwnd);
 
         let (done_tx, done_rx) = mpsc::channel();
@@ -1290,7 +1273,11 @@ mod tests {
         let mut config = Config::default();
         config.history.add_interval_ms = 50;
         config.window_filters.push(title_filter("除外テスト"));
-        let switch = Arc::new(WatchSwitch { hwnd: HWND::default(), lock: Mutex::new(()), listening: Arc::new(AtomicBool::new(true)) });
+        let switch = Arc::new(WatchSwitch {
+            hwnd: HWND::default(),
+            lock: Mutex::new(()),
+            listening: Arc::new(AtomicBool::new(true)),
+        });
         let (changed_tx, changed_rx) = mpsc::channel();
         let (entry_tx, entries) = mpsc::channel();
         let (outcome_tx, outcomes) = mpsc::channel();
@@ -1386,13 +1373,30 @@ mod tests {
                 lpszClassName: class_name,
                 ..Default::default()
             });
-            CreateWindowExW(Default::default(), class_name, w!("CLCLR 除外テストのウィンドウ（待つ側）"), WS_OVERLAPPED, 0, 0, 10, 10, None, None, None, None)
-                .unwrap()
+            CreateWindowExW(
+                Default::default(),
+                class_name,
+                w!("CLCLR 除外テストのウィンドウ（待つ側）"),
+                WS_OVERLAPPED,
+                0,
+                0,
+                10,
+                10,
+                None,
+                None,
+                None,
+                None,
+            )
+            .unwrap()
         };
         let mut config = Config::default();
         config.window_filters.push(title_filter("除外テスト"));
         // 監視は切ってある扱い（クリップボードは開かない）
-        let switch = Arc::new(WatchSwitch { hwnd: HWND::default(), lock: Mutex::new(()), listening: Arc::new(AtomicBool::new(false)) });
+        let switch = Arc::new(WatchSwitch {
+            hwnd: HWND::default(),
+            lock: Mutex::new(()),
+            listening: Arc::new(AtomicBool::new(false)),
+        });
         let (changed_tx, changed_rx) = mpsc::channel();
         let worker = {
             let (config, port) = (Arc::new(RwLock::new(config)), Arc::new(ClipboardPort::unopenable()));
@@ -1416,18 +1420,12 @@ mod tests {
     /// （`is_clipboard_source_ignored`のOR判定が依拠するWin32連携部分の回帰）。
     #[test]
     fn is_window_handle_ignored_matches_real_window_by_title() {
-        use windows::core::w;
         use windows::Win32::UI::WindowsAndMessaging::{
-            CreateWindowExW, DefWindowProcW, RegisterClassW, CW_USEDEFAULT, WNDCLASSW,
-            WS_OVERLAPPED,
+            CW_USEDEFAULT, CreateWindowExW, DefWindowProcW, RegisterClassW, WNDCLASSW, WS_OVERLAPPED,
         };
+        use windows::core::w;
 
-        unsafe extern "system" fn test_wndproc(
-            hwnd: HWND,
-            msg: u32,
-            wparam: WPARAM,
-            lparam: LPARAM,
-        ) -> LRESULT {
+        unsafe extern "system" fn test_wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
             unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
         }
 
@@ -1623,8 +1621,21 @@ mod tests {
                     lpszClassName: class_name,
                     ..Default::default()
                 });
-                let hwnd = CreateWindowExW(Default::default(), class_name, w!(""), WS_OVERLAPPED, 0, 0, 0, 0, Some(HWND_MESSAGE), None, None, None)
-                    .unwrap();
+                let hwnd = CreateWindowExW(
+                    Default::default(),
+                    class_name,
+                    w!(""),
+                    WS_OVERLAPPED,
+                    0,
+                    0,
+                    0,
+                    0,
+                    Some(HWND_MESSAGE),
+                    None,
+                    None,
+                    None,
+                )
+                .unwrap();
                 let mut opened = false;
                 for _ in 0..10 {
                     if OpenClipboard(Some(hwnd)).is_ok() {
@@ -1681,7 +1692,12 @@ mod tests {
             .filter(|f| f.format_name == "CF_UNICODETEXT")
             .map(|f| crate::data::utf16_text(&f.data))
             .collect();
-        assert_eq!(texts, [DELAYED_RESET_TEXT], "{:?}", entry.formats.iter().map(|f| &f.format_name).collect::<Vec<_>>());
+        assert_eq!(
+            texts,
+            [DELAYED_RESET_TEXT],
+            "{:?}",
+            entry.formats.iter().map(|f| &f.format_name).collect::<Vec<_>>()
+        );
         assert!(entry.formats.iter().any(|f| f.format_name == "CF_HDROP"));
     }
 
@@ -1865,7 +1881,8 @@ mod tests {
             ClipboardError::AllFormatsFailedAfterEmpty.to_string(),
             "どの形式もクリップボードへ書けませんでした（クリップボードは空になっています）"
         );
-        let win32 = ClipboardError::Win32(WinError::from_hresult(windows::Win32::Foundation::E_ACCESSDENIED)).to_string();
+        let win32 =
+            ClipboardError::Win32(WinError::from_hresult(windows::Win32::Foundation::E_ACCESSDENIED)).to_string();
         assert!(win32.starts_with("クリップボードを使えません（") && !win32.contains("Win32"), "{win32}");
     }
 
@@ -2083,7 +2100,11 @@ mod tests {
         // NUL で終える（200 バイト）
         let mut ansi = vec![b'x'; 199];
         ansi.push(0);
-        set_clipboard(&port, &[text("テキスト"), Format { format_name: "CF_TEXT".to_string(), format_id: 1, data: ansi }]).unwrap();
+        set_clipboard(
+            &port,
+            &[text("テキスト"), Format { format_name: "CF_TEXT".to_string(), format_id: 1, data: ansi }],
+        )
+        .unwrap();
         let copied = seq();
         assert_eq!(o.next_outcome(), Outcome::Captured { seq: copied });
         assert_eq!(entry_text(&o.entries.try_recv().unwrap()), "テキスト");

@@ -23,24 +23,24 @@ use std::sync::{Arc, RwLock};
 use std::time::Duration;
 
 use uuid::Uuid;
-use windows::core::HSTRING;
 use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
-use windows::Win32::UI::WindowsAndMessaging::{MessageBoxW, PostMessageW, PostQuitMessage, MB_ICONWARNING, MB_OK};
+use windows::Win32::UI::WindowsAndMessaging::{MB_ICONWARNING, MB_OK, MessageBoxW, PostMessageW, PostQuitMessage};
+use windows::core::HSTRING;
 
 use crate::busy::BusyGuard;
 use crate::clipboard::ClipboardWatcher;
-use crate::config::{merge_edit, Config, ConfigIssue};
-use crate::data::{utf16_text, Format};
-use crate::hotkey::{HotkeyEvent, Hotkeys};
+use crate::config::{Config, ConfigIssue, merge_edit};
+use crate::data::{Format, utf16_text};
 use crate::datacheck::{CleanResult, DataReport};
 use crate::folder_security::FolderReport;
+use crate::hotkey::{HotkeyEvent, Hotkeys};
 use crate::native::actions::{Action, ActionFailure, ActionKind, FailureSink, Notice};
-use crate::native::settings::{self, SettingsWindow};
 use crate::native::images::ImageSource;
 use crate::native::model::{
     self, Reorder, Row, RowCommand, RowMenu, RowTarget, Source, ToolCommand, TreeCommand, TreeMenu, TreeNode,
 };
 use crate::native::search::{self, SearchResult, TextSource};
+use crate::native::settings::{self, SettingsWindow};
 use crate::native::viewer::{self, ViewerHandler};
 use crate::ops::Core;
 use crate::service::HistoryService;
@@ -559,7 +559,13 @@ impl App {
                         }
                         viewer::FolderChoice::Failed => {
                             let show = Rc::clone(&self.show_failures.borrow());
-                            show(hwnd, &format!("保存先のフォルダの権限を見直してください\n\n{}", viewer::folder_report_text(&report).0));
+                            show(
+                                hwnd,
+                                &format!(
+                                    "保存先のフォルダの権限を見直してください\n\n{}",
+                                    viewer::folder_report_text(&report).0
+                                ),
+                            );
                         }
                         // 出せなかった（ほかの表示中）: 先頭へ戻し、次の起床で出し直す
                         viewer::FolderChoice::NotShown => {
@@ -595,7 +601,9 @@ impl App {
         match next.save(&self.config_path) {
             Ok(()) => crate::config::write(&self.config).general.check_folder_permissions = false,
             Err(e) => {
-                let message = format!("「今後は確かめない」を設定ファイルに保存できませんでした（次の起動でまた確かめます）: {e}");
+                let message = format!(
+                    "「今後は確かめない」を設定ファイルに保存できませんでした（次の起動でまた確かめます）: {e}"
+                );
                 self.queue_settings_failure(message);
             }
         }
@@ -621,7 +629,11 @@ impl App {
 
     /// テスト用: データのチェック・削除の結果の出し方を差し替える。
     #[cfg(test)]
-    fn set_check_display(&self, check: impl Fn(HWND, &DataReport) -> bool + 'static, clean: impl Fn(HWND, &CleanResult) + 'static) {
+    fn set_check_display(
+        &self,
+        check: impl Fn(HWND, &DataReport) -> bool + 'static,
+        clean: impl Fn(HWND, &CleanResult) + 'static,
+    ) {
         *self.show_check.borrow_mut() = Rc::new(check);
         *self.show_clean.borrow_mut() = Rc::new(clean);
     }
@@ -729,7 +741,8 @@ impl App {
     /// メッセージを処理しながら待つ）→ トレイが無くビューアが隠れていれば出す。途中の各段の後に終了の要求・
     /// セッションの終了を確かめ、来ていればそこで止める（残りを反映せず、反映できなかったものはログへ）。
     pub fn apply_settings(&self, hwnd: HWND, base: &Config, draft: &Config) -> Result<Vec<String>, ApplyError> {
-        if self.applying.get() || self.exiting.get() || self.notifier.borrow().notifying || viewer::modal_is_open(hwnd) {
+        if self.applying.get() || self.exiting.get() || self.notifier.borrow().notifying || viewer::modal_is_open(hwnd)
+        {
             return Err(ApplyError::Busy);
         }
         let issues = draft.validate();
@@ -751,7 +764,10 @@ impl App {
             // この借用の中では、別のスレッドのウィンドウへ同期で送る呼び出しをしない（監視の登録は Win32 の API、アイコンと
             // ホットキーは投稿）。トレイを作る・一覧を作り直す・トレイを消す前に手放す
             let parts = self.parts.borrow();
-            parts.as_ref().map(|p| p.apply_watch_and_hotkeys(merged.general.clipboard_watch, effects.hotkeys)).unwrap_or_default()
+            parts
+                .as_ref()
+                .map(|p| p.apply_watch_and_hotkeys(merged.general.clipboard_watch, effects.hotkeys))
+                .unwrap_or_default()
         };
         if effects.trim && !self.try_request(Action::Trim) {
             failures.push("保持件数の切り詰めを依頼できません（次の起動で切り詰めます）".to_string());
@@ -884,15 +900,21 @@ impl App {
     }
 
     /// 検索スレッドへ検索を頼む。前に待っていた検索の結果は使わない。
-    fn start_search(&self, needle: String, candidates: Vec<search::Candidate>, rows: Vec<RowSource>, source_changed: bool) {
+    fn start_search(
+        &self,
+        needle: String,
+        candidates: Vec<search::Candidate>,
+        rows: Vec<RowSource>,
+        source_changed: bool,
+    ) {
         let generation = self.search_generation.get().wrapping_add(1);
         self.search_generation.set(generation);
         // 前の検索の結果をまだ出していなければ、先頭を選ぶかどうかも引き継ぐ
-        let source_changed = source_changed
-            || self.pending_search.borrow().as_ref().is_some_and(|p| p.source_changed);
+        let source_changed = source_changed || self.pending_search.borrow().as_ref().is_some_and(|p| p.source_changed);
         *self.pending_search.borrow_mut() = Some(PendingSearch { generation, source_changed, rows });
         if let Some(link) = self.search.borrow().as_ref() {
-            let _ = link.commands.send(search::Command::Search(search::SearchRequest { generation, needle, candidates }));
+            let _ =
+                link.commands.send(search::Command::Search(search::SearchRequest { generation, needle, candidates }));
         }
     }
 
@@ -1263,13 +1285,11 @@ impl ViewerHandler for App {
                 })
                 .flatten();
         }
-        let (source, targets, current, reorder) = self
-            .core
-            .read(|s| {
-                let source = if pinned { s.pinned_source(id) } else { s.history_source(id) };
-                let current = if pinned { store::parent_of(&s.pinned, id) } else { None };
-                (source, model::pin_targets(&s.pinned), current, reorder_of(s))
-            })?;
+        let (source, targets, current, reorder) = self.core.read(|s| {
+            let source = if pinned { s.pinned_source(id) } else { s.history_source(id) };
+            let current = if pinned { store::parent_of(&s.pinned, id) } else { None };
+            (source, model::pin_targets(&s.pinned), current, reorder_of(s))
+        })?;
         let source = source?;
         let names = source.meta.formats.iter().map(|f| f.format_name.as_str());
         let resident = source.resident.iter().map(|f| f.format_name.as_str());
@@ -1402,7 +1422,7 @@ mod tests {
     fn topmost_and_viewer_placement_are_saved_to_config_file() {
         use windows::Win32::Foundation::{LPARAM, WPARAM};
         use windows::Win32::UI::HiDpi::GetDpiForWindow;
-        use windows::Win32::UI::WindowsAndMessaging::{SendMessageW, SIZE_RESTORED, WM_SIZE};
+        use windows::Win32::UI::WindowsAndMessaging::{SIZE_RESTORED, SendMessageW, WM_SIZE};
         let _gui = crate::tray::lock_gui_resource_tests();
         let (dir, service) = temp_service(Config::default());
         let path = dir.join("config.toml");
@@ -1433,7 +1453,7 @@ mod tests {
 
         // 位置だけが変わったときも書く
         unsafe {
-            use windows::Win32::UI::WindowsAndMessaging::{SetWindowPos, SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOZORDER};
+            use windows::Win32::UI::WindowsAndMessaging::{SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOZORDER, SetWindowPos};
             let _ = SetWindowPos(hwnd, None, x + 15, y + 25, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
         }
         app.on_hidden(hwnd);
@@ -1500,7 +1520,7 @@ mod tests {
     fn search_result_replaces_rows_after_it_arrives_from_search_thread() {
         use std::rc::Rc;
         use windows::Win32::UI::WindowsAndMessaging::{
-            DispatchMessageW, PeekMessageW, ShowWindow, MSG, PM_REMOVE, SW_SHOWNOACTIVATE,
+            DispatchMessageW, MSG, PM_REMOVE, PeekMessageW, SW_SHOWNOACTIVATE, ShowWindow,
         };
         let _gui = crate::tray::lock_gui_resource_tests();
         let (_dir, service) = temp_service(Config::default());
@@ -1589,7 +1609,8 @@ mod tests {
         for memory_only in [false, true] {
             let config = if memory_only { memory_only_config() } else { Config::default() };
             let (dir, service) = temp_service(config);
-            let paths: Vec<String> = (0..2000).map(|i| format!("C:\\Users\\test\\Documents\\file_{i:05}.txt")).collect();
+            let paths: Vec<String> =
+                (0..2000).map(|i| format!("C:\\Users\\test\\Documents\\file_{i:05}.txt")).collect();
             service.capture(hdrop_entry(&paths)).unwrap();
             let PreviewContent::Text(text) = text_preview_of(&service) else {
                 panic!("テキストのプレビューになっていない");
@@ -1667,7 +1688,11 @@ mod tests {
             config.format_filter_default = crate::config::FilterAction::Add;
             let (_dir, service) = temp_service(config);
             service
-                .capture(Entry::new(vec![Format { format_name: "CLCLR_Test".to_string(), format_id: 0xC123, data: vec![1, 2, 3] }]))
+                .capture(Entry::new(vec![Format {
+                    format_name: "CLCLR_Test".to_string(),
+                    format_id: 0xC123,
+                    data: vec![1, 2, 3],
+                }]))
                 .unwrap();
             assert!(matches!(text_preview_of(&service), PreviewContent::Nothing), "memory_only={memory_only}");
         }
@@ -1865,7 +1890,11 @@ mod tests {
                 ..RowMenu::default()
             })
         );
-        assert_eq!(app.row_menu(RowTarget { id: Uuid::new_v4(), ..folder_row }), None, "無いフォルダのメニューを出した");
+        assert_eq!(
+            app.row_menu(RowTarget { id: Uuid::new_v4(), ..folder_row }),
+            None,
+            "無いフォルダのメニューを出した"
+        );
 
         let (requests, received) = mpsc::channel();
         app.attach_actions(requests, FailureSink::new(|| {}));
@@ -1955,7 +1984,9 @@ mod tests {
         core.pin(crate::ops::tests::front_id(&core), None).unwrap();
         let grouping = crate::config::HistoryGroupingConfig::default();
         let (history_rows, pinned_rows) = core
-            .read(|s| (model::rows_for(s, Source::History, &grouping), model::rows_for(s, Source::Pinned(None), &grouping)))
+            .read(|s| {
+                (model::rows_for(s, Source::History, &grouping), model::rows_for(s, Source::Pinned(None), &grouping))
+            })
             .unwrap();
         assert!(history_rows.iter().all(|r| !r.pinned) && !history_rows.is_empty());
         assert!(pinned_rows.iter().all(|r| r.pinned) && !pinned_rows.is_empty());
@@ -2107,14 +2138,7 @@ mod tests {
         app.on_wake(HWND::default());
         assert_eq!(
             log.borrow().as_slice(),
-            [
-                "F:データをチェックできませんでした: a",
-                "C:1",
-                "F:データを削除できませんでした: c",
-                "C:2",
-                "R:2",
-                "C:3",
-            ]
+            ["F:データをチェックできませんでした: a", "C:1", "F:データを削除できませんでした: c", "C:2", "R:2", "C:3",]
         );
         let got: Vec<Action> = received.try_iter().collect();
         assert_eq!(got, [Action::CleanData(report(2))]);
@@ -2158,7 +2182,10 @@ mod tests {
         app.on_wake(HWND::default());
         assert_eq!(
             log.borrow().as_slice(),
-            ["reveal", "F:クリップボードへ送れませんでした: 送る\nクリップボードの内容を履歴に取り込めませんでした: 取り込み"]
+            [
+                "reveal",
+                "F:クリップボードへ送れませんでした: 送る\nクリップボードの内容を履歴に取り込めませんでした: 取り込み"
+            ]
         );
 
         // 操作の失敗を知らせない設定でも、パニックの通知は出す（parts が無い = トレイのアイコンは直さない）
@@ -2214,7 +2241,8 @@ mod tests {
         app.attach_actions(requests, sink.clone());
         let log: Rc<RefCell<Vec<String>>> = Rc::default();
         // 1回目は出せない（ほかの表示中）、2回目は「今後は確かめない」
-        let answers = Rc::new(RefCell::new(VecDeque::from([viewer::FolderChoice::NotShown, viewer::FolderChoice::StopChecking])));
+        let answers =
+            Rc::new(RefCell::new(VecDeque::from([viewer::FolderChoice::NotShown, viewer::FolderChoice::StopChecking])));
         {
             let (log_f, log_s, log_r, weak) = (Rc::clone(&log), Rc::clone(&log), Rc::clone(&log), Rc::downgrade(&app));
             app.set_failure_display(move |_hwnd, text| log_f.borrow_mut().push(format!("F:{text}")));
@@ -2230,7 +2258,8 @@ mod tests {
                 },
             );
         }
-        let report = FolderReport { dir: PathBuf::from("X"), unverified: vec![Unverified::Remote], ..FolderReport::default() };
+        let report =
+            FolderReport { dir: PathBuf::from("X"), unverified: vec![Unverified::Remote], ..FolderReport::default() };
         app.mark_viewer_hidden();
         sink.post(Notice::FolderReport(report.clone()));
         app.on_wake(HWND::default());
@@ -2240,7 +2269,10 @@ mod tests {
         app.on_wake(HWND::default());
         assert_eq!(log.borrow().as_slice(), ["reveal", "S:X", "S:X"]);
         assert!(!app.config.read().unwrap().general.check_folder_permissions, "共有の設定に反映していない");
-        assert!(!Config::load(&dir.join("config.toml")).unwrap().general.check_folder_permissions, "設定ファイルに書いていない");
+        assert!(
+            !Config::load(&dir.join("config.toml")).unwrap().general.check_folder_permissions,
+            "設定ファイルに書いていない"
+        );
 
         // 終了の要求の後（トレイなしで閉じる）は、届いても出さず、ビューアも出さない
         app.mark_viewer_hidden();
@@ -2277,7 +2309,10 @@ mod tests {
         app.on_wake(HWND::default());
         let log = log.borrow();
         assert_eq!(log.len(), 1, "{log:?}");
-        assert!(log[0].starts_with("保存先のフォルダの権限を見直してください") && log[0].contains(r"C:\Tools\CLCLR"), "{log:?}");
+        assert!(
+            log[0].starts_with("保存先のフォルダの権限を見直してください") && log[0].contains(r"C:\Tools\CLCLR"),
+            "{log:?}"
+        );
     }
 
     /// 警告のダイアログを作れなかったとき、作ろうとしている間にビューアを隠していれば、メッセージボックスを出さずに
@@ -2298,7 +2333,9 @@ mod tests {
         let during: Rc<RefCell<VecDeque<&'static str>>> = Rc::new(RefCell::new(VecDeque::from(["hide", "", "exit"])));
         {
             let (log_f, log_s, weak) = (Rc::clone(&log), Rc::clone(&log), Rc::downgrade(&app));
-            app.set_failure_display(move |_hwnd, text| log_f.borrow_mut().push(format!("F:{}", text.lines().next().unwrap_or(""))));
+            app.set_failure_display(move |_hwnd, text| {
+                log_f.borrow_mut().push(format!("F:{}", text.lines().next().unwrap_or("")))
+            });
             app.set_folder_display(
                 move |hwnd, _report| {
                     log_s.borrow_mut().push("S".to_string());
@@ -2313,7 +2350,8 @@ mod tests {
                 |_hwnd| {},
             );
         }
-        let report = || Notice::FolderReport(FolderReport { unverified: vec![Unverified::NoAcl], ..FolderReport::default() });
+        let report =
+            || Notice::FolderReport(FolderReport { unverified: vec![Unverified::NoAcl], ..FolderReport::default() });
         sink.post(report());
         app.on_wake(HWND::default());
         assert_eq!(log.borrow().as_slice(), ["S"], "隠したのにメッセージボックスを出した");
@@ -2356,11 +2394,19 @@ mod tests {
                 |_hwnd| {},
             );
         }
-        sink.post(Notice::FolderReport(FolderReport { unverified: vec![Unverified::NoAcl], ..FolderReport::default() }));
+        sink.post(Notice::FolderReport(FolderReport {
+            unverified: vec![Unverified::NoAcl],
+            ..FolderReport::default()
+        }));
         app.on_wake(HWND::default());
         let log = log.borrow();
         assert_eq!(log.len(), 2, "{log:?}");
-        assert!(log[1].starts_with("F:設定の一部を反映できませんでした: 「今後は確かめない」を設定ファイルに保存できませんでした"), "{log:?}");
+        assert!(
+            log[1].starts_with(
+                "F:設定の一部を反映できませんでした: 「今後は確かめない」を設定ファイルに保存できませんでした"
+            ),
+            "{log:?}"
+        );
         assert!(app.config.read().unwrap().general.check_folder_permissions, "書けないのに共有の設定を変えた");
     }
 
@@ -2551,10 +2597,10 @@ mod tests {
     /// メッセージループが抜けられる）。
     #[test]
     fn message_box_closes_on_quit_posted_inside_its_loop_and_reposts_it() {
-        use windows::Win32::UI::WindowsAndMessaging::{
-            FindWindowW, KillTimer, PeekMessageW, PostMessageW, SetTimer, MSG, PM_REMOVE, WM_CLOSE, WM_QUIT,
-        };
         use windows::Win32::Foundation::{LPARAM, WPARAM};
+        use windows::Win32::UI::WindowsAndMessaging::{
+            FindWindowW, KillTimer, MSG, PM_REMOVE, PeekMessageW, PostMessageW, SetTimer, WM_CLOSE, WM_QUIT,
+        };
 
         unsafe extern "system" fn quit_from_timer(_hwnd: HWND, _msg: u32, id: usize, _time: u32) {
             unsafe {
@@ -2680,7 +2726,11 @@ mod tests {
             save: false,
             limit_size: 4096,
         });
-        draft.window_filters.push(crate::config::WindowFilter { title: "秘密".into(), class_name: String::new(), ignore: true });
+        draft.window_filters.push(crate::config::WindowFilter {
+            title: "秘密".into(),
+            class_name: String::new(),
+            ignore: true,
+        });
         let failures = app.apply_settings(HWND::default(), &base, &draft).unwrap();
         assert!(failures.is_empty(), "{failures:?}");
         let shared = app.config.read().unwrap().clone();
@@ -2704,14 +2754,32 @@ mod tests {
         let failures = app.apply_settings(HWND::default(), &base, &draft).unwrap();
         assert_eq!(failures.len(), 1, "{failures:?}");
         assert!(failures[0].contains("切り詰め"), "{failures:?}");
-        let pending: Vec<ActionKind> = app.notifier.borrow_mut().pending.drain(..).map(|n| match n { Notice::Failure(f) => f.kind, other => panic!("{other:?}") }).collect();
+        let pending: Vec<ActionKind> = app
+            .notifier
+            .borrow_mut()
+            .pending
+            .drain(..)
+            .map(|n| match n {
+                Notice::Failure(f) => f.kind,
+                other => panic!("{other:?}"),
+            })
+            .collect();
         assert_eq!(pending, [ActionKind::ApplySettings]);
 
         *app.actions.borrow_mut() = actions;
         sink.report(ActionFailure { kind: ActionKind::ApplySettings, message: "切り詰め".into() });
         sink.report(ActionFailure { kind: ActionKind::Send, message: "送る".into() });
         app.collect_failures();
-        let pending: Vec<ActionKind> = app.notifier.borrow_mut().pending.drain(..).map(|n| match n { Notice::Failure(f) => f.kind, other => panic!("{other:?}") }).collect();
+        let pending: Vec<ActionKind> = app
+            .notifier
+            .borrow_mut()
+            .pending
+            .drain(..)
+            .map(|n| match n {
+                Notice::Failure(f) => f.kind,
+                other => panic!("{other:?}"),
+            })
+            .collect();
         assert_eq!(pending, [ActionKind::ApplySettings], "設定の反映の失敗だけを知らせる");
     }
 
@@ -2762,7 +2830,7 @@ mod tests {
 
     /// 投稿されたメッセージを配送しながら WM_QUIT を探す（WM_QUIT はほかの投稿が残っている間は返らない）。
     fn quit_was_posted() -> bool {
-        use windows::Win32::UI::WindowsAndMessaging::{DispatchMessageW, PeekMessageW, MSG, PM_REMOVE, WM_QUIT};
+        use windows::Win32::UI::WindowsAndMessaging::{DispatchMessageW, MSG, PM_REMOVE, PeekMessageW, WM_QUIT};
         for _ in 0..100 {
             let mut msg = MSG::default();
             if !unsafe { PeekMessageW(&mut msg, None, 0, 0, PM_REMOVE) }.as_bool() {
@@ -2845,7 +2913,9 @@ mod tests {
 
     /// 投稿されたメッセージを `ms` の間、配送する（設定画面の閉じる要求などを処理させる）。
     fn pump_for(ms: u64) {
-        use windows::Win32::UI::WindowsAndMessaging::{DispatchMessageW, PeekMessageW, TranslateMessage, MSG, PM_REMOVE};
+        use windows::Win32::UI::WindowsAndMessaging::{
+            DispatchMessageW, MSG, PM_REMOVE, PeekMessageW, TranslateMessage,
+        };
         let until = std::time::Instant::now() + Duration::from_millis(ms);
         let mut msg = MSG::default();
         while std::time::Instant::now() < until {
@@ -2958,7 +3028,7 @@ mod tests {
     #[test]
     fn reentry_during_settings_ok_keeps_settings_window_safe() {
         use windows::Win32::UI::WindowsAndMessaging::{
-            GetDlgItem, IsWindow, IsWindowVisible, SendMessageW, BM_SETCHECK, IDCANCEL, IDOK, WM_COMMAND,
+            BM_SETCHECK, GetDlgItem, IDCANCEL, IDOK, IsWindow, IsWindowVisible, SendMessageW, WM_COMMAND,
         };
         let _clipboard = crate::clipboard::test_support::lock_clipboard_tests();
         let _gui = crate::tray::lock_gui_resource_tests();
@@ -2969,7 +3039,8 @@ mod tests {
             let (_dir, app, _rx, _sink) = settings_app(base.clone());
             App::bind_self(&app);
             let handler: Rc<dyn ViewerHandler> = app.clone();
-            let window = viewer::ViewerWindow::create("CLCLR settings reentry test", (400, 300), None, handler).unwrap();
+            let window =
+                viewer::ViewerWindow::create("CLCLR settings reentry test", (400, 300), None, handler).unwrap();
             let hwnd = window.hwnd();
             let watcher = ClipboardWatcher::spawn(Arc::clone(&app.config), |_| {}, |_| {}).unwrap();
             let (tray_tx, _tray_rx) = mpsc::channel();
@@ -2980,7 +3051,12 @@ mod tests {
             let dialog = settings_hwnd(&app).unwrap();
             let general = app.settings.borrow().as_ref().unwrap().pages()[0];
             unsafe {
-                SendMessageW(GetDlgItem(Some(general), settings::IDC_GEN_TRAY).unwrap(), BM_SETCHECK, Some(WPARAM(0)), None);
+                SendMessageW(
+                    GetDlgItem(Some(general), settings::IDC_GEN_TRAY).unwrap(),
+                    BM_SETCHECK,
+                    Some(WPARAM(0)),
+                    None,
+                );
             }
 
             let weak = Rc::downgrade(&app);

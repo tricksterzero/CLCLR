@@ -29,8 +29,13 @@ impl ScaledThumb {
     /// 大きさ。幅・高さが 0 か、`bgra` の長さが幅・高さに合わなければ None。
     pub fn new(width: u32, height: u32, source_width: u32, source_height: u32, bgra: Vec<u8>) -> Option<Self> {
         let expected = u64::from(width) * u64::from(height) * 4;
-        (width > 0 && height > 0 && bgra.len() as u64 == expected)
-            .then_some(Self { width, height, source_width, source_height, bgra })
+        (width > 0 && height > 0 && bgra.len() as u64 == expected).then_some(Self {
+            width,
+            height,
+            source_width,
+            source_height,
+            bgra,
+        })
     }
 
     pub fn width(&self) -> u32 {
@@ -106,7 +111,9 @@ mod tests {
     use super::*;
 
     fn thumb(width: u32, height: u32, fill: u8) -> Arc<ScaledThumb> {
-        Arc::new(ScaledThumb::new(width, height, width * 4, height * 4, vec![fill; (width * height * 4) as usize]).unwrap())
+        Arc::new(
+            ScaledThumb::new(width, height, width * 4, height * 4, vec![fill; (width * height * 4) as usize]).unwrap(),
+        )
     }
 
     /// 幅・高さが 0 のもの、画素の長さが幅・高さに合わないものは作れない（境界: 1×1 は作れる）。

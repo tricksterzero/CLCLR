@@ -18,30 +18,26 @@
 //! 確認できないため）。
 
 use std::cell::{Cell, RefCell};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::mpsc::Sender;
-use std::sync::Arc;
 use std::thread::JoinHandle;
 
-use windows::core::{w, Error as WinError, BOOL, PCWSTR, Result as WinResult};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
 use windows::Win32::Graphics::Gdi::{CreateBitmap, DeleteObject};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Input::KeyboardAndMouse::GetDoubleClickTime;
 use windows::Win32::UI::Shell::{
-    Shell_NotifyIconW, NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NIM_MODIFY,
-    NOTIFYICONDATAW,
+    NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NIM_MODIFY, NOTIFYICONDATAW, Shell_NotifyIconW,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, CreateIconIndirect, DefWindowProcW,
-    DestroyIcon, DestroyWindow, EndMenu, GetCursorPos,
-    KillTimer, PostMessageW, PostQuitMessage, RegisterClassW, RegisterWindowMessageW, SetForegroundWindow,
-    SetTimer, SetWindowLongPtrW, TrackPopupMenu, CW_USEDEFAULT, GWLP_USERDATA,
-    GetWindowLongPtrW, HICON, ICONINFO, MF_CHECKED,
-    MF_UNCHECKED, TPM_BOTTOMALIGN, TPM_RETURNCMD, TPM_RIGHTBUTTON, WM_CLOSE, WM_DESTROY,
-    WM_DRAWITEM, WM_LBUTTONUP, WM_MEASUREITEM, WM_MENUCHAR, WM_NCCREATE, WM_RBUTTONUP, WM_TIMER, WM_USER,
-    WNDCLASSW, WS_OVERLAPPED,
+    CW_USEDEFAULT, CreateIconIndirect, CreateWindowExW, DefWindowProcW, DestroyIcon, DestroyWindow, EndMenu,
+    GWLP_USERDATA, GetCursorPos, GetWindowLongPtrW, HICON, ICONINFO, KillTimer, MF_CHECKED, MF_UNCHECKED, PostMessageW,
+    PostQuitMessage, RegisterClassW, RegisterWindowMessageW, SetForegroundWindow, SetTimer, SetWindowLongPtrW,
+    TPM_BOTTOMALIGN, TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenu, WM_CLOSE, WM_DESTROY, WM_DRAWITEM, WM_LBUTTONUP,
+    WM_MEASUREITEM, WM_MENUCHAR, WM_NCCREATE, WM_RBUTTONUP, WM_TIMER, WM_USER, WNDCLASSW, WS_OVERLAPPED,
 };
+use windows::core::{BOOL, Error as WinError, PCWSTR, Result as WinResult, w};
 
 use crate::busy::BusyGuard;
 use crate::menu_draw::{self, PopupMenu};
@@ -165,12 +161,7 @@ pub(crate) fn icon_from_rgba(rgba: &[u8], size: i32) -> WinResult<HICON> {
         // （Microsoft Learn の CreateBitmap の lpBits）
         let mask_bits = vec![0u8; side.div_ceil(16) * 2 * side];
         let mask = CreateBitmap(size, size, 1, 1, Some(mask_bits.as_ptr().cast()));
-        let info = ICONINFO {
-            fIcon: true.into(),
-            hbmMask: mask,
-            hbmColor: color,
-            ..Default::default()
-        };
+        let info = ICONINFO { fIcon: true.into(), hbmMask: mask, hbmColor: color, ..Default::default() };
         let icon = CreateIconIndirect(&info);
         // CreateIconIndirectはビットマップをコピーするだけで所有権を取らない仕様のため、
         // 成否に関わらずここで解放する（呼び出しのたび=起動時・監視ON/OFF切替のたびに
@@ -183,11 +174,7 @@ pub(crate) fn icon_from_rgba(rgba: &[u8], size: i32) -> WinResult<HICON> {
 
 /// 監視ON/OFFに応じたトレイアイコンを取得する。
 fn tray_icon(watch_enabled: bool) -> WinResult<HICON> {
-    let rgba = if watch_enabled {
-        TRAY_WATCH_ON_RGBA
-    } else {
-        TRAY_WATCH_OFF_RGBA
-    };
+    let rgba = if watch_enabled { TRAY_WATCH_ON_RGBA } else { TRAY_WATCH_OFF_RGBA };
     icon_from_rgba(rgba, TRAY_ICON_SIZE)
 }
 
@@ -312,15 +299,7 @@ fn show_tray_menu(hwnd: HWND, ctx: &TrayContext) {
         let cmd = if ctx.shutdown_pending.get() {
             BOOL(0)
         } else {
-            TrackPopupMenu(
-                menu,
-                TPM_RETURNCMD | TPM_RIGHTBUTTON | TPM_BOTTOMALIGN,
-                pos.x,
-                pos.y,
-                Some(0),
-                hwnd,
-                None,
-            )
+            TrackPopupMenu(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON | TPM_BOTTOMALIGN, pos.x, pos.y, Some(0), hwnd, None)
         };
         let _ = PostMessageW(Some(hwnd), 0, WPARAM(0), LPARAM(0)); // WM_NULL（メニュー後始末の定石）
         // メニューを破棄してから、項目の描画の材料（フォント）を解放する
@@ -341,8 +320,7 @@ fn show_tray_menu(hwnd: HWND, ctx: &TrayContext) {
 /// メニューのモーダルループ中に再入したwndprocから呼ばれても`menu_open`で弾かれ、
 /// 外側の`show_tray_menu`が戻った後の呼び出しで実行される。
 unsafe fn run_deferred_shutdown(hwnd: HWND) {
-    let due = unsafe { ctx_ref(hwnd) }
-        .is_some_and(|ctx| ctx.shutdown_pending.get() && !ctx.menu_open.get());
+    let due = unsafe { ctx_ref(hwnd) }.is_some_and(|ctx| ctx.shutdown_pending.get() && !ctx.menu_open.get());
     if due {
         unsafe {
             let _ = DestroyWindow(hwnd);
@@ -465,11 +443,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
 /// するため`CreateWindowExW`の呼び出し自体から切り出した
 /// （2026-09-16修正、起動時`CreateWindowExW`失敗でTrayContextとアイコンが
 /// リークしていた問題）。
-fn finish_window_creation(
-    create_result: WinResult<HWND>,
-    ctx: *mut TrayContext,
-    icon: HICON,
-) -> WinResult<HWND> {
+fn finish_window_creation(create_result: WinResult<HWND>, ctx: *mut TrayContext, icon: HICON) -> WinResult<HWND> {
     let hwnd = match create_result {
         Ok(hwnd) => hwnd,
         Err(e) => {
@@ -563,11 +537,7 @@ impl Tray {
             create().map(|hwnd| (hwnd, ()))
         })?;
 
-        Ok(Self {
-            hwnd,
-            thread: Some(thread),
-            icon_shown,
-        })
+        Ok(Self { hwnd, thread: Some(thread), icon_shown })
     }
 
     /// 通知領域にアイコンを付けられているか（最後の登録・付け直しの結果）。付けられていない間は、ビューアを
@@ -586,12 +556,7 @@ impl Tray {
     /// 監視ON/OFFに合わせてアイコンを差し替える。
     pub fn set_watch_icon(&self, watch_enabled: bool) {
         unsafe {
-            let _ = PostMessageW(
-                Some(self.hwnd),
-                WM_APP_SET_ICON,
-                WPARAM(usize::from(watch_enabled)),
-                LPARAM(0),
-            );
+            let _ = PostMessageW(Some(self.hwnd), WM_APP_SET_ICON, WPARAM(usize::from(watch_enabled)), LPARAM(0));
         }
     }
 }
@@ -886,12 +851,7 @@ unsafe extern "system" fn on_win_event(
 /// 出し直すのはメニューを開くところまで。開いた後にほかのアプリが前面を取ってメニューが閉じた場合は出し直さ
 /// ないので、その後の「閉じた」の確かめが、保留の処理を通らずに通ることがある。
 #[cfg(test)]
-pub(crate) fn open_test_menu(
-    show: impl Fn(),
-    menu_thread: u32,
-    recorder: &MenuEventRecorder,
-    items: usize,
-) -> u32 {
+pub(crate) fn open_test_menu(show: impl Fn(), menu_thread: u32, recorder: &MenuEventRecorder, items: usize) -> u32 {
     use std::time::Duration;
 
     const ATTEMPTS: u32 = 3;
@@ -944,13 +904,21 @@ pub(crate) fn open_test_menu(
                 continue;
             }
         }
-        assert!(shown, "メニューが表示されなかった（デスクトップが使えない環境では検証できない）: {}", recorder.situation());
+        assert!(
+            shown,
+            "メニューが表示されなかった（デスクトップが使えない環境では検証できない）: {}",
+            recorder.situation()
+        );
         assert!(
             measured_after >= measured + items,
             "項目を測っていない: {measured} → {measured_after}（{}）",
             recorder.situation()
         );
-        assert!(drawn_after >= drawn + items, "項目を描いていない: {drawn} → {drawn_after}（{}）", recorder.situation());
+        assert!(
+            drawn_after >= drawn + items,
+            "項目を描いていない: {drawn} → {drawn_after}（{}）",
+            recorder.situation()
+        );
         panic!("メニューが開いた後すぐに閉じた: {}", recorder.situation());
     }
     unreachable!("試みの回数の上限で必ず戻るか失敗する")
@@ -993,9 +961,7 @@ fn process_name(pid: u32) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use windows::Win32::System::Threading::{
-        GetCurrentProcess, GetGuiResources, GR_GDIOBJECTS, GR_USEROBJECTS,
-    };
+    use windows::Win32::System::Threading::{GR_GDIOBJECTS, GR_USEROBJECTS, GetCurrentProcess, GetGuiResources};
 
     #[test]
     fn click_tracker_first_up_starts_timer() {
@@ -1087,7 +1053,8 @@ mod tests {
         let _guard = lock_gui_resource_tests();
         let popup = build_tray_menu(96, false).expect("メニューを作れない");
         let menu = popup.handle();
-        let ids: Vec<usize> = unsafe { (0..GetMenuItemCount(Some(menu))).map(|i| GetMenuItemID(menu, i) as usize).collect() };
+        let ids: Vec<usize> =
+            unsafe { (0..GetMenuItemCount(Some(menu))).map(|i| GetMenuItemID(menu, i) as usize).collect() };
         assert_eq!(ids, [MENU_ID_VIEWER, 0, MENU_ID_SETTINGS, MENU_ID_WATCH, 0, MENU_ID_EXIT]);
     }
 
@@ -1109,8 +1076,8 @@ mod tests {
     #[test]
     fn taskbar_created_re_adds_removed_icon() {
         use std::time::{Duration, Instant};
-        use windows::Win32::UI::Shell::{Shell_NotifyIconGetRect, NOTIFYICONIDENTIFIER};
-        use windows::Win32::UI::WindowsAndMessaging::{GetAncestor, GetDesktopWindow, GA_PARENT};
+        use windows::Win32::UI::Shell::{NOTIFYICONIDENTIFIER, Shell_NotifyIconGetRect};
+        use windows::Win32::UI::WindowsAndMessaging::{GA_PARENT, GetAncestor, GetDesktopWindow};
 
         let _guard = lock_gui_resource_tests();
         let (tx, _rx) = std::sync::mpsc::channel::<TrayEvent>();
@@ -1175,19 +1142,13 @@ mod tests {
         // 単クリック: 判定時間経過後にLeftClickが1回だけ届く
         post_up();
         assert!(matches!(rx.recv_timeout(wait), Ok(TrayEvent::LeftClick)));
-        assert!(matches!(
-            rx.recv_timeout(Duration::from_millis(300)),
-            Err(RecvTimeoutError::Timeout)
-        ));
+        assert!(matches!(rx.recv_timeout(Duration::from_millis(300)), Err(RecvTimeoutError::Timeout)));
 
         // ダブルクリック: ShowViewerだけが届き、LeftClickは後から来ない
         post_up();
         post_up();
         assert!(matches!(rx.recv_timeout(wait), Ok(TrayEvent::ShowViewer)));
-        assert!(matches!(
-            rx.recv_timeout(wait),
-            Err(RecvTimeoutError::Timeout)
-        ));
+        assert!(matches!(rx.recv_timeout(wait), Err(RecvTimeoutError::Timeout)));
     }
 
     /// メニュー表示中の終了・アイコン差し替えの回帰（解放後参照の修正）。右クリック通知で
@@ -1260,10 +1221,7 @@ mod tests {
             drop(wrapped.into_inner());
             let _ = done_tx.send(());
         });
-        assert!(
-            done_rx.recv_timeout(Duration::from_secs(5)).is_ok(),
-            "メニュー表示中の終了でDropが完了しなかった"
-        );
+        assert!(done_rx.recv_timeout(Duration::from_secs(5)).is_ok(), "メニュー表示中の終了でDropが完了しなかった");
         dropper.join().unwrap();
         assert!(
             wait_for_menu_window_gone(menu_thread, Duration::from_secs(3)),
@@ -1286,10 +1244,7 @@ mod tests {
     #[test]
     fn rgba_to_argb_pixels_handles_multiple_pixels_and_alpha() {
         let rgba = [0xFF, 0x00, 0x00, 0x80, 0x00, 0xFF, 0x00, 0x40];
-        assert_eq!(
-            rgba_to_argb_pixels(&rgba),
-            vec![0x80FF_0000, 0x4000_FF00]
-        );
+        assert_eq!(rgba_to_argb_pixels(&rgba), vec![0x80FF_0000, 0x4000_FF00]);
     }
 
     /// `icon_from_rgba` は、大きさが 1 未満か、RGBA の長さが `size × size × 4` でなければ、ビットマップを作らずに
@@ -1299,7 +1254,8 @@ mod tests {
         // 断れずに作ってしまう誤りのときは GUI リソースを作るので、ロックを取る
         let _guard = lock_gui_resource_tests();
         let invalid = |rgba: &[u8], size: i32| {
-            icon_from_rgba(rgba, size).expect_err("断るはずの引数で作れた").code() == windows::Win32::Foundation::E_INVALIDARG
+            icon_from_rgba(rgba, size).expect_err("断るはずの引数で作れた").code()
+                == windows::Win32::Foundation::E_INVALIDARG
         };
         let pixels = |size: usize| vec![0xFFu8; size * size * 4];
         assert!(invalid(&pixels(32)[..32 * 32 * 4 - 1], 32), "1バイト足りない");
@@ -1347,10 +1303,7 @@ mod tests {
 
         // HICON自体の生成/破棄コストによる多少の変動は許容する。修正前はcolor/mask
         // ビットマップが解放されないため50回で最低100個リークしていた
-        assert!(
-            after <= before + 10,
-            "GDIオブジェクトがリークしている可能性: before={before}, after={after}"
-        );
+        assert!(after <= before + 10, "GDIオブジェクトがリークしている可能性: before={before}, after={after}");
     }
 
     /// `CreateWindowExW`失敗時にTrayContext・iconがリークしていた問題の回帰。
@@ -1380,17 +1333,10 @@ mod tests {
             shutdown_pending: Cell::new(false),
         }));
 
-        let result = finish_window_creation(
-            Err(WinError::from_hresult(windows::Win32::Foundation::E_FAIL)),
-            ctx,
-            icon,
-        );
+        let result = finish_window_creation(Err(WinError::from_hresult(windows::Win32::Foundation::E_FAIL)), ctx, icon);
         let after = unsafe { GetGuiResources(GetCurrentProcess(), GR_USEROBJECTS) };
 
         assert!(result.is_err());
-        assert!(
-            after <= before,
-            "CreateWindowExW失敗時にiconが孤児として残っている: before={before}, after={after}"
-        );
+        assert!(after <= before, "CreateWindowExW失敗時にiconが孤児として残っている: before={before}, after={after}");
     }
 }

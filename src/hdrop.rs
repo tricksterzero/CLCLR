@@ -15,10 +15,7 @@ pub fn parse_hdrop(data: &[u8]) -> Vec<String> {
         return paths;
     }
     if f_wide {
-        let units: Vec<u16> = data[p_files..]
-            .chunks_exact(2)
-            .map(|c| u16::from_le_bytes([c[0], c[1]]))
-            .collect();
+        let units: Vec<u16> = data[p_files..].chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect();
         for chunk in units.split(|&u| u == 0) {
             if chunk.is_empty() {
                 break; // 連続NUL＝リスト終端
@@ -67,7 +64,6 @@ mod tests {
         data.push(0);
         data
     }
-
 
     #[test]
     fn parse_hdrop_wide_extracts_multiple_paths() {

@@ -20,36 +20,33 @@ use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
 use uuid::Uuid;
-use windows::core::{w, Error as WinError, BOOL, PCWSTR, Result as WinResult};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
-use windows::Win32::UI::Input::KeyboardAndMouse::{
-    GetDoubleClickTime, RegisterHotKey, UnregisterHotKey, HOT_KEY_MODIFIERS, MOD_ALT,
-    MOD_CONTROL, MOD_SHIFT, MOD_WIN, VK_CONTROL, VK_LCONTROL, VK_LMENU, VK_LSHIFT, VK_MENU,
-    VK_RCONTROL, VK_RMENU, VK_RSHIFT, VK_SHIFT,
-};
 use windows::Win32::System::Threading::GetCurrentThreadId;
-use windows::Win32::UI::WindowsAndMessaging::{
-    CallNextHookEx, CreateWindowExW, DefWindowProcW,
-    DestroyWindow, DispatchMessageW, EndMenu, GetMessageW, GetWindowLongPtrW,
-    KillTimer, PeekMessageW, PostMessageW, PostQuitMessage, PostThreadMessageW, RegisterClassW,
-    SetTimer, SetWindowLongPtrW, SetWindowsHookExW,
-    TrackPopupMenu, UnhookWindowsHookEx, CREATESTRUCTW, CW_USEDEFAULT,
-    GWLP_USERDATA, HMENU, KBDLLHOOKSTRUCT, LLKHF_INJECTED, MENU_ITEM_FLAGS, MF_GRAYED, MSG, PM_NOREMOVE, WM_QUIT,
-    TPM_LEFTALIGN, TPM_RETURNCMD, TPM_TOPALIGN, WH_KEYBOARD_LL, WM_CLOSE, WM_DESTROY, WM_DRAWITEM, WM_HOTKEY,
-    WM_KEYUP, WM_MEASUREITEM, WM_MENUCHAR,
-    WM_MENUSELECT, WM_NCCREATE, WM_SYSKEYUP, WM_TIMER, WM_USER, WNDCLASSW, WS_OVERLAPPED,
+use windows::Win32::UI::Input::KeyboardAndMouse::{
+    GetDoubleClickTime, HOT_KEY_MODIFIERS, MOD_ALT, MOD_CONTROL, MOD_SHIFT, MOD_WIN, RegisterHotKey, UnregisterHotKey,
+    VK_CONTROL, VK_LCONTROL, VK_LMENU, VK_LSHIFT, VK_MENU, VK_RCONTROL, VK_RMENU, VK_RSHIFT, VK_SHIFT,
 };
+use windows::Win32::UI::WindowsAndMessaging::{
+    CREATESTRUCTW, CW_USEDEFAULT, CallNextHookEx, CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW,
+    EndMenu, GWLP_USERDATA, GetMessageW, GetWindowLongPtrW, HMENU, KBDLLHOOKSTRUCT, KillTimer, LLKHF_INJECTED,
+    MENU_ITEM_FLAGS, MF_GRAYED, MSG, PM_NOREMOVE, PeekMessageW, PostMessageW, PostQuitMessage, PostThreadMessageW,
+    RegisterClassW, SetTimer, SetWindowLongPtrW, SetWindowsHookExW, TPM_LEFTALIGN, TPM_RETURNCMD, TPM_TOPALIGN,
+    TrackPopupMenu, UnhookWindowsHookEx, WH_KEYBOARD_LL, WM_CLOSE, WM_DESTROY, WM_DRAWITEM, WM_HOTKEY, WM_KEYUP,
+    WM_MEASUREITEM, WM_MENUCHAR, WM_MENUSELECT, WM_NCCREATE, WM_QUIT, WM_SYSKEYUP, WM_TIMER, WM_USER, WNDCLASSW,
+    WS_OVERLAPPED,
+};
+use windows::core::{BOOL, Error as WinError, PCWSTR, Result as WinResult, w};
 
 use crate::busy::BusyGuard;
 use crate::clipboard::ClipboardPort;
 use crate::config::{Config, DoublePressAction, Hotkey, MenuPosition};
 use crate::data::EntryKind;
 use crate::icons;
-use crate::menu_draw::{self, escape_menu_text, MenuImage, PopupMenu};
+use crate::menu_draw::{self, MenuImage, PopupMenu, escape_menu_text};
 use crate::menu_tooltip;
 use crate::ops::Core;
-use crate::paste::{capture_focus, cursor_pos, restore_focus, FocusInfo};
+use crate::paste::{FocusInfo, capture_focus, cursor_pos, restore_focus};
 use crate::storage::EntryMeta;
 use crate::store::{self, PinnedNode};
 use crate::thumb_cache::ScaledThumb;
@@ -274,20 +271,12 @@ unsafe extern "system" fn ll_hook_proc(ncode: i32, wparam: WPARAM, lparam: LPARA
 /// 64ビットでだけ組むので、どちらも欠けない。
 const _: () = assert!(usize::BITS == 64, "WM_APP_KEY_EVENT の詰め方は 64 ビットの WPARAM・LPARAM が前提");
 fn pack_key_event(vk: u32, generation: u32, time: u32, up: bool) -> (WPARAM, LPARAM) {
-    (
-        WPARAM(vk as usize | (generation as usize) << 32),
-        LPARAM(((time as isize) << 1) | isize::from(up)),
-    )
+    (WPARAM(vk as usize | (generation as usize) << 32), LPARAM(((time as isize) << 1) | isize::from(up)))
 }
 
 /// `pack_key_event` の逆（VK・世代・時刻・key up）。
 fn unpack_key_event(wparam: WPARAM, lparam: LPARAM) -> (u32, u32, u32, bool) {
-    (
-        wparam.0 as u32,
-        (wparam.0 >> 32) as u32,
-        (lparam.0 >> 1) as u32,
-        lparam.0 & 1 != 0,
-    )
+    (wparam.0 as u32, (wparam.0 >> 32) as u32, (lparam.0 >> 1) as u32, lparam.0 & 1 != 0)
 }
 
 /// 二度押しの判定の状態とタイマーを捨てる（フックを張る・外すとき。前のフックの間に数えたものと合わせない）。
@@ -453,20 +442,16 @@ fn accel_prefix(ordinal: usize) -> String {
 
 /// メニュー行の表示ラベル（1行・50文字まで）。
 fn menu_label(meta: &EntryMeta) -> String {
-    let base = meta
-        .title
-        .clone()
-        .or_else(|| meta.preview.clone())
-        .unwrap_or_else(|| {
-            let has = |name: &str| meta.formats.iter().any(|f| f.format_name == name);
-            if has("CF_DIB") {
-                "（画像）".to_string()
-            } else if has("CF_HDROP") {
-                "（ファイル）".to_string()
-            } else {
-                "（データ）".to_string()
-            }
-        });
+    let base = meta.title.clone().or_else(|| meta.preview.clone()).unwrap_or_else(|| {
+        let has = |name: &str| meta.formats.iter().any(|f| f.format_name == name);
+        if has("CF_DIB") {
+            "（画像）".to_string()
+        } else if has("CF_HDROP") {
+            "（ファイル）".to_string()
+        } else {
+            "（データ）".to_string()
+        }
+    });
     base.lines().next().unwrap_or("").chars().take(50).collect()
 }
 
@@ -521,7 +506,10 @@ struct MenuLayout {
 enum PinnedMenuNode {
     /// `MenuLayout::rows` の添字
     Item(usize),
-    Folder { title: String, children: Vec<PinnedMenuNode> },
+    Folder {
+        title: String,
+        children: Vec<PinnedMenuNode>,
+    },
 }
 
 /// ピン留めの子メニューの入口の名前（C版の「登録アイテム(&R)」）。
@@ -534,7 +522,12 @@ const EMPTY_FOLDER_LABEL: &str = "（空）";
 /// 階層表示が有効な間は履歴全件を区画つきで出し、`menu_max_items`は使わない
 /// （メニューの構造をビューアの階層表示と一致させるため）。ピン留めは全部（フォルダの中も）出す。
 /// `content` が出さないと決めた側（ピン留めのみの履歴、履歴のみのピン留め）はコピーしない。
-fn build_menu_layout(history: &store::History, pinned: &[PinnedNode], config: &Config, content: MenuContent) -> MenuLayout {
+fn build_menu_layout(
+    history: &store::History,
+    pinned: &[PinnedNode],
+    config: &Config,
+    content: MenuContent,
+) -> MenuLayout {
     let grouping = &config.history.grouping;
     let history_take = if content == MenuContent::PinnedOnly {
         0
@@ -552,26 +545,20 @@ fn build_menu_layout(history: &store::History, pinned: &[PinnedNode], config: &C
             label: menu_label(&item.meta),
             // ディスクに書かない形式（resident）も含めて決める（ビューアの一覧と同じ）
             kind: EntryKind::from_format_names(
-                item.meta.formats.iter().map(|f| f.format_name.as_str()).chain(item.resident.iter().map(|f| f.format_name.as_str())),
+                item.meta
+                    .formats
+                    .iter()
+                    .map(|f| f.format_name.as_str())
+                    .chain(item.resident.iter().map(|f| f.format_name.as_str())),
             ),
             thumb_name: thumb_name(&item.meta),
             thumbnail: None,
         })
         .collect();
-    let (visible, groups) = if grouping.enabled {
-        store::group_history(rows.len(), grouping)
-    } else {
-        (rows.len(), Vec::new())
-    };
+    let (visible, groups) =
+        if grouping.enabled { store::group_history(rows.len(), grouping) } else { (rows.len(), Vec::new()) };
     let pinned = if content == MenuContent::HistoryOnly { Vec::new() } else { pinned_menu_nodes(pinned, &mut rows) };
-    MenuLayout {
-        content,
-        rows,
-        visible,
-        groups,
-        pinned,
-        pinned_first: config.hotkey.menu_pinned_first,
-    }
+    MenuLayout { content, rows, visible, groups, pinned, pinned_first: config.hotkey.menu_pinned_first }
 }
 
 /// ピン留めの木を、`rows` にアイテムの行を足しながら子メニューの形に組み直す。
@@ -755,26 +742,14 @@ fn show_popup_menu(hwnd: HWND, ctx: &HotkeyContext, use_caret: bool, content: Me
             hwnd,
             ctx.core.clone(),
             config.hotkey.tooltip.clone(),
-            layout
-                .rows
-                .iter()
-                .map(|r| menu_tooltip::TooltipTarget { id: r.id, pinned: r.pinned })
-                .collect(),
+            layout.rows.iter().map(|r| menu_tooltip::TooltipTarget { id: r.id, pinned: r.pinned }).collect(),
         );
         // 表示前に終了が依頼されていた場合（`EndMenu`は閉じる対象がなく空振りする）は、
         // メニューを開かない。開くと閉じる契機がなくなり、`Drop`のjoinが戻らなくなる
         let cmd = if ctx.shutdown_pending.get() {
             BOOL(0)
         } else {
-            TrackPopupMenu(
-                menu,
-                TPM_RETURNCMD | TPM_LEFTALIGN | TPM_TOPALIGN,
-                x,
-                y,
-                Some(0),
-                hwnd,
-                None,
-            )
+            TrackPopupMenu(menu, TPM_RETURNCMD | TPM_LEFTALIGN | TPM_TOPALIGN, x, y, Some(0), hwnd, None)
         };
         // 修飾キーは選んだ直後に読む（`PickKeys`）
         let keys = PickKeys::read();
@@ -788,9 +763,7 @@ fn show_popup_menu(hwnd: HWND, ctx: &HotkeyContext, use_caret: bool, content: Me
         if ctx.shutdown_pending.get() {
             return;
         }
-        let picked = (cmd.0 as usize)
-            .checked_sub(1)
-            .and_then(|i| layout.rows.get(i));
+        let picked = (cmd.0 as usize).checked_sub(1).and_then(|i| layout.rows.get(i));
         match picked {
             Some(row) => send_pick(hwnd, ctx, row.id, row.pinned, keys, &focus),
             // キャンセル時は元ウィンドウへフォーカスを返すだけ（C版準拠）。戻り値（復帰成否）は
@@ -900,7 +873,7 @@ fn entry_for_send(
     if text_only {
         entry.retain_text_only();
     }
-    use crate::tools::text::{convert_entry_date, DateText};
+    use crate::tools::text::{DateText, convert_entry_date};
     if pinned { convert_entry_date(entry, text_cfg, || DateText::now(text_cfg)) } else { entry }
 }
 
@@ -913,10 +886,7 @@ fn register_from_config(hwnd: HWND, config: &Arc<RwLock<Config>>) -> Option<Stri
         Err(reason) => return Some(format!("ホットキー {} を登録できません（{reason}）", hotkey_label(&hotkey))),
     };
     unsafe { RegisterHotKey(Some(hwnd), HOTKEY_ID_POPUP, modifiers, vk) }.err().map(|e| {
-        format!(
-            "ホットキー {} を登録できません（他のアプリが使っている可能性があります）: {e}",
-            hotkey_label(&hotkey)
-        )
+        format!("ホットキー {} を登録できません（他のアプリが使っている可能性があります）: {e}", hotkey_label(&hotkey))
     })
 }
 
@@ -1170,11 +1140,7 @@ impl Hotkeys {
             create()
         })?;
 
-        Ok(Self {
-            hwnd,
-            thread: Some(thread),
-            startup_problems,
-        })
+        Ok(Self { hwnd, thread: Some(thread), startup_problems })
     }
 
     /// 起動時にできなかったこと（ホットキーの登録・キーフックの設定の失敗）の説明。
@@ -1275,11 +1241,8 @@ mod tests {
     fn startup_problems_report_hotkey_already_taken() {
         let _guard = crate::tray::lock_gui_resource_tests();
         let config = test_config();
-        config.write().unwrap().hotkey.popup_menu = Hotkey {
-            enabled: true,
-            modifiers: vec!["ctrl".into(), "alt".into(), "shift".into()],
-            key: "Q".into(),
-        };
+        config.write().unwrap().hotkey.popup_menu =
+            Hotkey { enabled: true, modifiers: vec!["ctrl".into(), "alt".into(), "shift".into()], key: "Q".into() };
         let (modifiers, vk) = to_win32(&config.read().unwrap().hotkey.popup_menu).unwrap().unwrap();
 
         let (dir, hotkeys, _rx) = spawn_test_hotkeys(Arc::clone(&config));
@@ -1355,10 +1318,7 @@ mod tests {
             drop(wrapped.into_inner());
             let _ = done_tx.send(());
         });
-        assert!(
-            done_rx.recv_timeout(Duration::from_secs(5)).is_ok(),
-            "メニュー表示中の終了でDropが完了しなかった"
-        );
+        assert!(done_rx.recv_timeout(Duration::from_secs(5)).is_ok(), "メニュー表示中の終了でDropが完了しなかった");
         dropper.join().unwrap();
         assert!(
             crate::tray::wait_for_menu_window_gone(menu_thread, Duration::from_secs(3)),
@@ -1471,7 +1431,11 @@ mod tests {
             load_menu_thumbnails(&mut layout, &storage, 32, use_cache);
             let thumb = layout.rows[0].thumbnail.clone().expect("画像の行にサムネイルが無い");
             assert_eq!((thumb.width(), thumb.height()), (32, 8));
-            assert_eq!(*thumb, **first.get_or_insert_with(|| Arc::clone(&thumb)), "キャッシュ {use_cache} で画素が違う");
+            assert_eq!(
+                *thumb,
+                **first.get_or_insert_with(|| Arc::clone(&thumb)),
+                "キャッシュ {use_cache} で画素が違う"
+            );
             assert!(layout.rows[1].thumbnail.is_none(), "サムネイルの無い行");
             let mut popup = PopupMenu::new(96, Some(32)).unwrap();
             fill_popup_menu(&mut popup, &layout);
@@ -1484,7 +1448,8 @@ mod tests {
     #[test]
     fn menu_layout_keeps_whole_pinned_tree() {
         let history = history_of(vec![meta_with(Some("h1"), None, &[]), meta_with(Some("h2"), None, &[])]);
-        let (a, b, c) = (meta_with(Some("a"), None, &[]), meta_with(Some("b"), None, &["CF_DIB"]), meta_with(Some("c"), None, &[]));
+        let (a, b, c) =
+            (meta_with(Some("a"), None, &[]), meta_with(Some("b"), None, &["CF_DIB"]), meta_with(Some("c"), None, &[]));
         let ids = [a.id, b.id, c.id];
         let pinned = vec![
             PinnedNode::Item(a),
@@ -1499,7 +1464,10 @@ mod tests {
                 PinnedMenuNode::Item(2),
                 PinnedMenuNode::Folder {
                     title: "外".into(),
-                    children: vec![PinnedMenuNode::Item(3), PinnedMenuNode::Folder { title: "空".into(), children: vec![] }],
+                    children: vec![
+                        PinnedMenuNode::Item(3),
+                        PinnedMenuNode::Folder { title: "空".into(), children: vec![] }
+                    ],
                 },
                 PinnedMenuNode::Item(4),
             ]
@@ -1511,14 +1479,18 @@ mod tests {
         // ルートにアイテムが無く、フォルダの中だけでも出る
         let only_folder = vec![folder("F", vec![PinnedNode::Item(meta_with(Some("x"), None, &[]))])];
         let layout = build_menu_layout(&history, &only_folder, &Config::default(), MenuContent::All);
-        assert!(matches!(&layout.pinned[..], [PinnedMenuNode::Folder { children, .. }] if children == &[PinnedMenuNode::Item(2)]));
+        assert!(
+            matches!(&layout.pinned[..], [PinnedMenuNode::Folder { children, .. }] if children == &[PinnedMenuNode::Item(2)])
+        );
     }
 
     /// メニューの並び: 履歴 → 区切り線 → 「ピン留め(&P)」の子メニュー。フォルダは入れ子の子メニュー、
     /// 空のフォルダには選べない行が1つ。コマンド ID は `rows` の添字 + 1。
     #[test]
     fn popup_menu_puts_pinned_tree_in_nested_submenus() {
-        use windows::Win32::UI::WindowsAndMessaging::{GetMenuItemCount, GetMenuItemID, GetMenuState, GetSubMenu, MF_BYPOSITION, MF_SEPARATOR};
+        use windows::Win32::UI::WindowsAndMessaging::{
+            GetMenuItemCount, GetMenuItemID, GetMenuState, GetSubMenu, MF_BYPOSITION, MF_SEPARATOR,
+        };
         let _gui = crate::tray::lock_gui_resource_tests();
         let history = history_of(vec![meta_with(Some("h1"), None, &[]), meta_with(Some("h2"), None, &[])]);
         let pinned = vec![
@@ -1531,7 +1503,9 @@ mod tests {
         fill_popup_menu(&mut popup, &layout);
         let root = popup.handle();
         unsafe {
-            let ids = |menu: HMENU| (0..GetMenuItemCount(Some(menu))).map(|i| GetMenuItemID(menu, i) as i32).collect::<Vec<_>>();
+            let ids = |menu: HMENU| {
+                (0..GetMenuItemCount(Some(menu))).map(|i| GetMenuItemID(menu, i) as i32).collect::<Vec<_>>()
+            };
             // 子メニューの入口の ID は -1
             assert_eq!(ids(root), [1, 2, 0, -1]);
             assert_ne!(GetMenuState(root, 2, MF_BYPOSITION) & MF_SEPARATOR.0, 0, "区切り線が無い");
@@ -1569,7 +1543,9 @@ mod tests {
     /// 「（履歴なし）」。ピン留めのみ・履歴のみのメニューには効かない。
     #[test]
     fn pinned_first_puts_pinned_submenu_above_history() {
-        use windows::Win32::UI::WindowsAndMessaging::{GetMenuItemCount, GetMenuItemID, GetMenuState, GetSubMenu, MF_BYPOSITION, MF_SEPARATOR};
+        use windows::Win32::UI::WindowsAndMessaging::{
+            GetMenuItemCount, GetMenuItemID, GetMenuState, GetSubMenu, MF_BYPOSITION, MF_SEPARATOR,
+        };
         let _gui = crate::tray::lock_gui_resource_tests();
         let history = history_of(vec![meta_with(Some("h1"), None, &[]), meta_with(Some("h2"), None, &[])]);
         let pinned = vec![
@@ -1584,7 +1560,9 @@ mod tests {
             fill_popup_menu(&mut popup, &layout);
             popup
         };
-        let ids = |menu: HMENU| unsafe { (0..GetMenuItemCount(Some(menu))).map(|i| GetMenuItemID(menu, i) as i32).collect::<Vec<_>>() };
+        let ids = |menu: HMENU| unsafe {
+            (0..GetMenuItemCount(Some(menu))).map(|i| GetMenuItemID(menu, i) as i32).collect::<Vec<_>>()
+        };
 
         let popup = menu_of(&history, &pinned, MenuContent::All);
         let root = popup.handle();
@@ -1612,7 +1590,9 @@ mod tests {
     /// 選べない「（ピン留めなし）」）、履歴のみは「ピン留め(&P)」を付けない。
     #[test]
     fn menu_content_selects_pinned_or_history_only() {
-        use windows::Win32::UI::WindowsAndMessaging::{GetMenuItemCount, GetMenuItemID, GetMenuState, GetSubMenu, MF_BYPOSITION};
+        use windows::Win32::UI::WindowsAndMessaging::{
+            GetMenuItemCount, GetMenuItemID, GetMenuState, GetSubMenu, MF_BYPOSITION,
+        };
         let _gui = crate::tray::lock_gui_resource_tests();
         let history = history_of(vec![meta_with(Some("h1"), None, &[]), meta_with(Some("h2"), None, &[])]);
         let pinned = vec![
@@ -1625,7 +1605,9 @@ mod tests {
             fill_popup_menu(&mut popup, &layout);
             (layout, popup)
         };
-        let ids = |menu: HMENU| unsafe { (0..GetMenuItemCount(Some(menu))).map(|i| GetMenuItemID(menu, i) as i32).collect::<Vec<_>>() };
+        let ids = |menu: HMENU| unsafe {
+            (0..GetMenuItemCount(Some(menu))).map(|i| GetMenuItemID(menu, i) as i32).collect::<Vec<_>>()
+        };
 
         let (layout, popup) = menu_of(&history, &pinned, MenuContent::PinnedOnly);
         assert!(layout.rows.iter().all(|r| r.pinned), "ピン留めのみに履歴の行がある");
@@ -1634,7 +1616,11 @@ mod tests {
 
         let (_layout, popup) = menu_of(&history, &[], MenuContent::PinnedOnly);
         assert_eq!(ids(popup.handle()), [0]);
-        assert_ne!(unsafe { GetMenuState(popup.handle(), 0, MF_BYPOSITION) } & MF_GRAYED.0, 0, "（ピン留めなし）が選べる");
+        assert_ne!(
+            unsafe { GetMenuState(popup.handle(), 0, MF_BYPOSITION) } & MF_GRAYED.0,
+            0,
+            "（ピン留めなし）が選べる"
+        );
 
         let (layout, popup) = menu_of(&history, &pinned, MenuContent::HistoryOnly);
         assert!(layout.rows.iter().all(|r| !r.pinned), "履歴のみにピン留めの行がある");
@@ -1714,19 +1700,10 @@ mod tests {
             modifiers: mods.iter().map(|s| s.to_string()).collect(),
             key: key.to_string(),
         };
-        assert_eq!(
-            to_win32(&hk(true, &["alt"], "C")),
-            Ok(Some((MOD_ALT, u32::from('C'))))
-        );
-        assert_eq!(
-            to_win32(&hk(true, &["ctrl", "shift"], "v")),
-            Ok(Some((MOD_CONTROL | MOD_SHIFT, u32::from('V'))))
-        );
+        assert_eq!(to_win32(&hk(true, &["alt"], "C")), Ok(Some((MOD_ALT, u32::from('C')))));
+        assert_eq!(to_win32(&hk(true, &["ctrl", "shift"], "v")), Ok(Some((MOD_CONTROL | MOD_SHIFT, u32::from('V')))));
         // 修飾キーの名前は大文字小文字を区別しない
-        assert_eq!(
-            to_win32(&hk(true, &["ALT", "Win"], "7")),
-            Ok(Some((MOD_ALT | MOD_WIN, u32::from('7'))))
-        );
+        assert_eq!(to_win32(&hk(true, &["ALT", "Win"], "7")), Ok(Some((MOD_ALT | MOD_WIN, u32::from('7')))));
         assert_eq!(to_win32(&hk(true, &[], "C")), Ok(Some((HOT_KEY_MODIFIERS(0), u32::from('C'))))); // 修飾なし
         assert_eq!(to_win32(&hk(false, &["alt"], "C")), Ok(None)); // 無効
         // 無効なら、ほかの値が正しくなくても登録しないだけ（誤りにしない）
@@ -1900,10 +1877,12 @@ mod tests {
     /// ピン留めは、テキストだけにしても日時を置き換える。
     #[test]
     fn entry_for_send_keeps_text_only_when_asked() {
-        use crate::data::{utf16_bytes, utf16_text, Entry, Format};
+        use crate::data::{Entry, Format, utf16_bytes, utf16_text};
         let format = |name: &str, data: Vec<u8>| Format { format_name: name.to_string(), format_id: 0, data };
         let names = |entry: &Entry| entry.formats.iter().map(|f| f.format_name.clone()).collect::<Vec<_>>();
-        let both = || Entry::new(vec![format("HTML Format", b"<b>%d</b>".to_vec()), format("CF_UNICODETEXT", utf16_bytes("%d"))]);
+        let both = || {
+            Entry::new(vec![format("HTML Format", b"<b>%d</b>".to_vec()), format("CF_UNICODETEXT", utf16_bytes("%d"))])
+        };
         let mut cfg = crate::config::TextToolsConfig::default();
         cfg.convert_date_on_send = false;
 

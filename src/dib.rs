@@ -92,11 +92,7 @@ pub fn dib_to_bmp_file(dib: &[u8]) -> Result<Vec<u8>> {
         0
     };
     // biSize=40のBI_BITFIELDSはヘッダ直後に3DWORDのマスクが付く（parse_dibと同じ規則）
-    let masks_extra = if compression == BI_BITFIELDS && header_size == INFO_HEADER_SIZE {
-        12
-    } else {
-        0
-    };
+    let masks_extra = if compression == BI_BITFIELDS && header_size == INFO_HEADER_SIZE { 12 } else { 0 };
     let pixel_offset = FILE_HEADER_SIZE + header_size + masks_extra + palette_entries * 4;
 
     let mut bmp = Vec::with_capacity(FILE_HEADER_SIZE + dib.len());
@@ -388,9 +384,7 @@ struct DecodedWebp {
 fn decode_webp(webp: &[u8]) -> Result<DecodedWebp> {
     let mut decoder = open_webp(webp)?;
     let (width, height) = decoder.dimensions();
-    let size = decoder
-        .output_buffer_size()
-        .ok_or(DibError::Invalid("WebP画像が大きすぎる"))?;
+    let size = decoder.output_buffer_size().ok_or(DibError::Invalid("WebP画像が大きすぎる"))?;
     let mut pixels = vec![0u8; size];
     decoder.read_image(&mut pixels)?;
     Ok(DecodedWebp { width, height, pixels, has_alpha: decoder.has_alpha() })
@@ -663,7 +657,10 @@ mod tests {
     /// 画面に出る文言は日本語（頭の英語の「invalid DIB:」などは付けない）。
     #[test]
     fn dib_error_messages_are_japanese() {
-        assert_eq!(dib_to_webp(&[]).unwrap_err().to_string(), "画像のデータが壊れています（BITMAPINFOHEADERに満たない長さ）");
+        assert_eq!(
+            dib_to_webp(&[]).unwrap_err().to_string(),
+            "画像のデータが壊れています（BITMAPINFOHEADERに満たない長さ）"
+        );
         assert_eq!(
             DibError::Unsupported("24/32bpp以外のビット深度").to_string(),
             "対応していない画像の形式です（24/32bpp以外のビット深度）"
@@ -868,10 +865,7 @@ mod tests {
         paletted[4..8].copy_from_slice(&1i32.to_le_bytes());
         paletted[8..12].copy_from_slice(&1i32.to_le_bytes());
         paletted[14..16].copy_from_slice(&8u16.to_le_bytes());
-        assert!(matches!(
-            dib_to_webp(&paletted),
-            Err(DibError::Unsupported(_))
-        ));
+        assert!(matches!(dib_to_webp(&paletted), Err(DibError::Unsupported(_))));
 
         // ピクセル不足 → Invalid
         let truncated = &canonical_32bpp_dib()[..48];
@@ -922,7 +916,11 @@ mod tests {
         vp8x.extend(b"VP8 ");
         vp8x.extend(0u32.to_le_bytes());
         assert!(matches!(webp_dimensions(&vp8x), Err(DibError::Unsupported(_))));
-        assert!(webp_to_dib(&vp8x).is_err() && webp_to_rgba(&vp8x).is_err() && webp_to_rgba_downscaled(&vp8x, 8, 8).is_err());
+        assert!(
+            webp_to_dib(&vp8x).is_err()
+                && webp_to_rgba(&vp8x).is_err()
+                && webp_to_rgba_downscaled(&vp8x, 8, 8).is_err()
+        );
 
         // 後ろにチャンクを足したもの・長さの合わないもの・短いもの
         let mut trailing = webp.clone();

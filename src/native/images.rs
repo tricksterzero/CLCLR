@@ -175,7 +175,9 @@ fn load_limited(storage: &Storage, request: &ImageRequest, limit: u64, use_cache
             }
         }
         // WebP は見出しと長さを確かめてから読む（上限を超えるものは全体を読まない。`Storage::load_webp`）
-        ImageSource::Blob(name) if name.ends_with(".webp") => loaded_webp(storage.load_webp(name, limit)?, request, limit)?,
+        ImageSource::Blob(name) if name.ends_with(".webp") => {
+            loaded_webp(storage.load_webp(name, limit)?, request, limit)?
+        }
         ImageSource::Blob(name) => {
             // WebP にできなかった元の DIB（`.bin`）。先頭のヘッダーで大きさを判定してから全体を読む
             let (w, h) = crate::dib::dib_header_dimensions(&storage.load_blob_prefix(name, 64).ok()?).ok()?;
@@ -217,7 +219,13 @@ fn fitted_webp(webp: &[u8], request: &ImageRequest, limit: u64) -> Option<ImageC
     }
     let (tw, th) = fit_size(w, h, request.max_width, request.max_height);
     let (width, height, rgba) = crate::dib::webp_to_rgba_downscaled(webp, tw, th).ok()?;
-    Some(ImageContent::Pixels { width, height, bgra: crate::dib::premultiplied_bgra(&rgba), source_width: w, source_height: h })
+    Some(ImageContent::Pixels {
+        width,
+        height,
+        bgra: crate::dib::premultiplied_bgra(&rgba),
+        source_width: w,
+        source_height: h,
+    })
 }
 
 fn fitted_dib(dib: &[u8], request: &ImageRequest, limit: u64) -> Option<ImageContent> {
@@ -227,7 +235,13 @@ fn fitted_dib(dib: &[u8], request: &ImageRequest, limit: u64) -> Option<ImageCon
     }
     let (tw, th) = fit_size(w, h, request.max_width, request.max_height);
     let (width, height, rgba) = crate::dib::dib_to_rgba_downscaled(dib, tw, th).ok()?;
-    Some(ImageContent::Pixels { width, height, bgra: crate::dib::premultiplied_bgra(&rgba), source_width: w, source_height: h })
+    Some(ImageContent::Pixels {
+        width,
+        height,
+        bgra: crate::dib::premultiplied_bgra(&rgba),
+        source_width: w,
+        source_height: h,
+    })
 }
 
 /// 縦横比を保って `max_width` × `max_height` に収まる大きさ（元より大きくはしない。最小1px）。
@@ -341,7 +355,8 @@ mod tests {
         let dir = crate::test_dir::TempDir::unique("clclr-test");
         let storage = Storage::open(dir.to_path_buf()).unwrap();
         let dib = dib_32bpp(400, 200);
-        let webp_blob = storage.save_entry(&Entry::new(vec![Format { format_name: "CF_DIB".into(), format_id: 8, data: dib.clone() }]))
+        let webp_blob = storage
+            .save_entry(&Entry::new(vec![Format { format_name: "CF_DIB".into(), format_id: 8, data: dib.clone() }]))
             .unwrap()
             .formats[0]
             .blob
@@ -350,7 +365,9 @@ mod tests {
         std::fs::write(dir.join("blobs").join("raw.bin"), &dib).unwrap();
         let resident = Arc::new(vec![Format { format_name: "CF_DIB".into(), format_id: 8, data: dib }]);
         let exact = 400 * 200 * 4;
-        for source in [ImageSource::Blob(webp_blob), ImageSource::Blob("raw.bin".into()), ImageSource::Resident(resident)] {
+        for source in
+            [ImageSource::Blob(webp_blob), ImageSource::Blob("raw.bin".into()), ImageSource::Resident(resident)]
+        {
             let over = load_limited(&storage, &request(source.clone(), 100), exact - 1, false).unwrap();
             assert!(
                 matches!(over.content, ImageContent::TooLarge { width: 400, height: 200 }),
@@ -404,7 +421,11 @@ mod tests {
             let (w, h, full) = crate::dib::webp_to_rgba(&webp).unwrap();
             for (tw, th) in [(37, 23), (10, 6)] {
                 let expected = crate::dib::scale_rgba_to(w, h, &full, tw, th);
-                assert_eq!(crate::dib::webp_to_rgba_downscaled(&webp, tw, th).unwrap(), (tw, th, expected), "WebP → {tw}×{th}");
+                assert_eq!(
+                    crate::dib::webp_to_rgba_downscaled(&webp, tw, th).unwrap(),
+                    (tw, th, expected),
+                    "WebP → {tw}×{th}"
+                );
             }
         }
     }
@@ -430,10 +451,16 @@ mod tests {
                 };
                 for use_cache in [false, true, true] {
                     let got = load(&storage, &req, use_cache).unwrap();
-                    let ImageContent::Pixels { width: gw, height: gh, bgra: gb, source_width: sw, source_height: sh } = got.content else {
+                    let ImageContent::Pixels { width: gw, height: gh, bgra: gb, source_width: sw, source_height: sh } =
+                        got.content
+                    else {
                         panic!("縮小した画像ではない: {:?}", got.content);
                     };
-                    assert_eq!((gw, gh, sw, sh), (width, height, source_width, source_height), "{w}×{h} 枠 {size} キャッシュ {use_cache}");
+                    assert_eq!(
+                        (gw, gh, sw, sh),
+                        (width, height, source_width, source_height),
+                        "{w}×{h} 枠 {size} キャッシュ {use_cache}"
+                    );
                     assert!(gb == bgra, "{w}×{h} 枠 {size} キャッシュ {use_cache}: 画素が違う");
                 }
             }
@@ -459,7 +486,8 @@ mod tests {
         let dir = crate::test_dir::TempDir::unique("clclr-test");
         let storage = Storage::open(dir.to_path_buf()).unwrap();
         let save = || {
-            let entry = Entry::new(vec![Format { format_name: "CF_DIB".into(), format_id: 8, data: dib_32bpp(400, 200) }]);
+            let entry =
+                Entry::new(vec![Format { format_name: "CF_DIB".into(), format_id: 8, data: dib_32bpp(400, 200) }]);
             storage.save_entry(&entry).unwrap()
         };
         let (kept, dropped) = (save(), save());

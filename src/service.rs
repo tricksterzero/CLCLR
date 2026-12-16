@@ -32,7 +32,10 @@ impl HistoryService {
     /// データディレクトリを開いて履歴とピン留めを読む。前回の起動から設定の保持件数が
     /// 縮んでいれば切り詰め、押し出した項目を返す（その後始末＝インデックスの更新と blob の
     /// 削除は、呼び出し元の `Core` が他の押し出しと同じ経路で行う）。
-    pub(crate) fn open_at(data_dir: std::path::PathBuf, cfg: &Config) -> Result<(Self, Vec<HistoryItem>), StorageError> {
+    pub(crate) fn open_at(
+        data_dir: std::path::PathBuf,
+        cfg: &Config,
+    ) -> Result<(Self, Vec<HistoryItem>), StorageError> {
         let storage = Storage::open(data_dir)?;
         let items = storage
             .load_history_index()?

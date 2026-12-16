@@ -26,18 +26,16 @@ mod test_dir;
 mod thumb_cache;
 mod tools;
 mod tray;
-mod uia_caret;
 mod ui_thread;
+mod uia_caret;
 
 use std::rc::Rc;
 use std::sync::mpsc;
 use std::sync::{Arc, RwLock};
 
-use windows::core::{w, PCWSTR};
 use windows::Win32::Foundation::HANDLE;
-use windows::Win32::UI::WindowsAndMessaging::{
-    DispatchMessageW, GetMessageW, IsDialogMessageW, TranslateMessage, MSG,
-};
+use windows::Win32::UI::WindowsAndMessaging::{DispatchMessageW, GetMessageW, IsDialogMessageW, MSG, TranslateMessage};
+use windows::core::{PCWSTR, w};
 
 use clipboard::{ClipboardPort, ClipboardWatcher};
 use config::Config;
@@ -57,7 +55,7 @@ const SINGLE_INSTANCE_MUTEX_NAME: PCWSTR = w!("CLCLR_SingleInstanceMutex");
 /// 表示要求は、先に起動した側がウィンドウを作るまで待ってから送る（起動の途中の二重起動）。届けられな
 /// ければ、その旨を知らせる。
 fn acquire_single_instance() -> Option<HANDLE> {
-    use windows::Win32::Foundation::{CloseHandle, GetLastError, ERROR_ALREADY_EXISTS};
+    use windows::Win32::Foundation::{CloseHandle, ERROR_ALREADY_EXISTS, GetLastError};
     use windows::Win32::System::Threading::CreateMutexW;
 
     unsafe {
@@ -118,20 +116,12 @@ fn install_panic_hook() {
     let default_hook = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
         default_hook(info);
-        let timestamp = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.as_secs())
-            .unwrap_or(0);
-        let line = format_panic_log_line(
-            timestamp,
-            &panic_location_string(info),
-            &panic_message_string(info),
-        );
+        let timestamp =
+            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+        let line = format_panic_log_line(timestamp, &panic_location_string(info), &panic_message_string(info));
         use std::io::Write;
-        if let Ok(mut f) = std::fs::OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(storage::base_dir().join("panic.log"))
+        if let Ok(mut f) =
+            std::fs::OpenOptions::new().create(true).append(true).open(storage::base_dir().join("panic.log"))
         {
             let _ = f.write_all(line.as_bytes());
         }
@@ -142,8 +132,8 @@ fn install_panic_hook() {
 /// eprintlnに加えてメッセージボックスでも報告する。
 fn report_error(message: &str) {
     eprintln!("{message}");
+    use windows::Win32::UI::WindowsAndMessaging::{MB_ICONERROR, MB_OK, MessageBoxW};
     use windows::core::HSTRING;
-    use windows::Win32::UI::WindowsAndMessaging::{MessageBoxW, MB_ICONERROR, MB_OK};
     let text = HSTRING::from(message);
     let caption = HSTRING::from(APP_DISPLAY_NAME);
     unsafe {
@@ -164,9 +154,8 @@ fn config_load_failure_message(path: &std::path::Path, e: &config::ConfigError) 
 /// 起動時にホットキー・二度押しでできなかったこと（`Hotkeys::startup_problems`）を知らせる文。
 /// 1行目に何が起きたか・この後どうなるか、空行の後に1件1行の詳細（起動時のダイアログの形）。問題が無ければ `None`。
 fn hotkey_problems_message(problems: &[String]) -> Option<String> {
-    (!problems.is_empty()).then(|| {
-        format!("一部のホットキーを使えません。ほかの機能はそのまま使えます。\n\n{}", problems.join("\n"))
-    })
+    (!problems.is_empty())
+        .then(|| format!("一部のホットキーを使えません。ほかの機能はそのまま使えます。\n\n{}", problems.join("\n")))
 }
 
 /// 起動時のクリップボード同期:空なら履歴の最新を復元し、データがあれば履歴へ取り込む
@@ -373,13 +362,7 @@ fn main() {
     // `core.shutdown(None)` が成功したときは、受け付けの中の処理はそれが待ち終えている）
     {
         let (request_tx, request_rx) = mpsc::channel();
-        match native::actions::spawn(
-            core.clone(),
-            Arc::clone(&config),
-            watcher.port(),
-            failures.clone(),
-            request_rx,
-        ) {
+        match native::actions::spawn(core.clone(), Arc::clone(&config), watcher.port(), failures.clone(), request_rx) {
             Ok(_detached) => app.attach_actions(request_tx, failures.clone()),
             Err(e) => report_error(&format!(
                 "ビューアの操作（送る・変換・ピン留めなど）のスレッドを作れないため、これらの操作は使えません。\n\n{e}"
@@ -479,9 +462,9 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::format_panic_log_line;
-    use windows::core::w;
-    use windows::Win32::Foundation::{CloseHandle, GetLastError, ERROR_ALREADY_EXISTS};
+    use windows::Win32::Foundation::{CloseHandle, ERROR_ALREADY_EXISTS, GetLastError};
     use windows::Win32::System::Threading::CreateMutexW;
+    use windows::core::w;
 
     /// `acquire_single_instance`が依拠するWin32の前提を検証する回帰テスト:
     /// 同名のMutexを2回作成すると、2回目は既存ハンドルを返しつつ
@@ -537,7 +520,10 @@ mod tests {
         std::fs::write(&path, "[general\n").unwrap();
         let e = crate::config::Config::load(&path).unwrap_err();
         let message = super::config_load_failure_message(&path, &e);
-        assert!(message.starts_with("設定ファイルを読み込めないため、起動をやめます。履歴は変えていません。"), "{message}");
+        assert!(
+            message.starts_with("設定ファイルを読み込めないため、起動をやめます。履歴は変えていません。"),
+            "{message}"
+        );
         assert!(message.contains(&path.display().to_string()), "{message}");
         assert!(message.contains("1 行目"), "書式の誤りの位置が無い: {message}");
         assert!(message.contains("名前を変えてから（既定の設定で起動します）"), "{message}");

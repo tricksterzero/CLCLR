@@ -99,7 +99,9 @@ pub(super) unsafe fn tree_drop_mark(ctx: &WindowCtx, tree: HWND, point: POINT, d
 
 /// ツリーの項目の親の項目（無ければ 0）。
 pub(super) unsafe fn tree_parent_item(tree: HWND, item: HTREEITEM) -> HTREEITEM {
-    HTREEITEM(unsafe { SendMessageW(tree, TVM_GETNEXTITEM, Some(WPARAM(TVGN_PARENT as usize)), Some(LPARAM(item.0))).0 })
+    HTREEITEM(unsafe {
+        SendMessageW(tree, TVM_GETNEXTITEM, Some(WPARAM(TVGN_PARENT as usize)), Some(LPARAM(item.0))).0
+    })
 }
 
 /// ツリーの項目が、ピン留めのフォルダ `folder` 自身かその中か（項目から根へ辿って探す）。
@@ -138,11 +140,17 @@ pub(super) unsafe fn drop_mark_at(hwnd: HWND, ctx: &WindowCtx, drag: &RowDrag, p
                     return None;
                 }
                 let mut hit = LVHITTESTINFO { pt: p, ..Default::default() };
-                let index = SendMessageW(list, LVM_HITTEST, Some(WPARAM(0)), Some(LPARAM(&mut hit as *mut _ as isize))).0;
+                let index =
+                    SendMessageW(list, LVM_HITTEST, Some(WPARAM(0)), Some(LPARAM(&mut hit as *mut _ as isize))).0;
                 let hit = match usize::try_from(index) {
                     Ok(index) => {
                         let mut rc = RECT { left: LVIR_BOUNDS as i32, ..Default::default() };
-                        SendMessageW(list, LVM_GETITEMRECT, Some(WPARAM(index)), Some(LPARAM(&mut rc as *mut _ as isize)));
+                        SendMessageW(
+                            list,
+                            LVM_GETITEMRECT,
+                            Some(WPARAM(index)),
+                            Some(LPARAM(&mut rc as *mut _ as isize)),
+                        );
                         Some((index, p.y - rc.top, (rc.bottom - rc.top).max(1)))
                     }
                     Err(_) => None,
@@ -192,7 +200,9 @@ pub(super) unsafe fn refresh_drop_mark(hwnd: HWND, ctx: &WindowCtx, mark: Option
                 let index = {
                     let view = ctx.view.borrow();
                     match mark {
-                        DropMark::Before(Some(id)) | DropMark::Into(id) => crate::native::model::index_of(&view.rows, id),
+                        DropMark::Before(Some(id)) | DropMark::Into(id) => {
+                            crate::native::model::index_of(&view.rows, id)
+                        }
                         _ => view.rows.len().checked_sub(1),
                     }
                 };
@@ -233,7 +243,11 @@ pub(super) fn begin_row_drag(hwnd: HWND, ctx: &WindowCtx, index: i32) {
     let Some((target, look)) = usize::try_from(index).ok().and_then(|i| {
         let view = ctx.view.borrow();
         view.rows.get(i).map(|row| {
-            let look = DragLook { icon: ctx.row_icon(row), thumb: row.thumb.as_ref().map(|_| row.id), label: row.label.clone() };
+            let look = DragLook {
+                icon: ctx.row_icon(row),
+                thumb: row.thumb.as_ref().map(|_| row.id),
+                label: row.label.clone(),
+            };
             (row.target(), look)
         })
     }) else {
@@ -371,7 +385,9 @@ pub(super) unsafe fn render_drag_image(hwnd: HWND, ctx: &WindowCtx, look: &DragL
         FillRect(mem, &RECT { left: 0, top: 0, right: width, bottom: height }, GetSysColorBrush(COLOR_HIGHLIGHT));
         match look.thumb.and_then(|id| view.thumbs.get(&id)) {
             // サムネイルは長辺 icon に収めてあるので、アイコンの枠の中央に原寸で描く（一覧の行と同じ）
-            Some(Some(bmp)) => bmp.draw(mem, pad + (icon - bmp.width) / 2, pad + (icon - bmp.height) / 2, bmp.width, bmp.height),
+            Some(Some(bmp)) => {
+                bmp.draw(mem, pad + (icon - bmp.width) / 2, pad + (icon - bmp.height) / 2, bmp.width, bmp.height)
+            }
             _ => {
                 let _ = DrawIconEx(mem, pad, pad, look.icon, icon, icon, 0, None, DI_NORMAL);
             }

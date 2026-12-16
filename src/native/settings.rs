@@ -12,33 +12,33 @@
 use std::cell::{Cell, Ref, RefCell, RefMut};
 use std::rc::Rc;
 
-use windows::core::{PCWSTR, PWSTR};
 use windows::Win32::Foundation::{HWND, LPARAM, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::MapWindowPoints;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Controls::{
-    InitCommonControlsEx, ICC_LISTVIEW_CLASSES, ICC_TAB_CLASSES, ICC_UPDOWN_CLASS, INITCOMMONCONTROLSEX,
-    LIST_VIEW_ITEM_STATE_FLAGS, LVCFMT_LEFT, LVCF_FMT, LVCF_TEXT, LVCF_WIDTH, LVCOLUMNW, LVIF_STATE, LVIF_TEXT,
+    ICC_LISTVIEW_CLASSES, ICC_TAB_CLASSES, ICC_UPDOWN_CLASS, INITCOMMONCONTROLSEX, InitCommonControlsEx,
+    LIST_VIEW_ITEM_STATE_FLAGS, LVCF_FMT, LVCF_TEXT, LVCF_WIDTH, LVCFMT_LEFT, LVCOLUMNW, LVIF_STATE, LVIF_TEXT,
     LVIS_FOCUSED, LVIS_SELECTED, LVITEMW, LVM_DELETEITEM, LVM_ENSUREVISIBLE, LVM_GETNEXTITEM, LVM_INSERTCOLUMNW,
     LVM_INSERTITEMW, LVM_SETCOLUMNWIDTH, LVM_SETEXTENDEDLISTVIEWSTYLE, LVM_SETITEMSTATE, LVM_SETITEMTEXTW,
-    LVNI_SELECTED, LVN_ITEMCHANGED, LVS_EX_FULLROWSELECT, NMHDR, NMLISTVIEW, TCIF_TEXT, TCITEMW, TCM_ADJUSTRECT,
+    LVN_ITEMCHANGED, LVNI_SELECTED, LVS_EX_FULLROWSELECT, NMHDR, NMLISTVIEW, TCIF_TEXT, TCITEMW, TCM_ADJUSTRECT,
     TCM_GETCURSEL, TCM_INSERTITEMW, TCM_SETCURSEL, TCN_SELCHANGE,
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::{EnableWindow, GetKeyState, SetFocus, VK_CONTROL, VK_SHIFT, VK_TAB};
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateDialogParamW, DestroyWindow, GetClientRect, GetDlgItem, GetParent, GetWindowLongPtrW, GetWindowRect,
-    GetWindowTextLengthW, GetWindowTextW, IsChild, IsDialogMessageW, IsWindow, PostMessageW, SendMessageW,
-    SetForegroundWindow, SetWindowLongPtrW, SetWindowPos, SetWindowTextW, ShowWindow, BM_GETCHECK, BM_SETCHECK,
-    BN_CLICKED, CBN_SELCHANGE, CB_ADDSTRING, CB_GETCURSEL, CB_SETCURSEL, EN_CHANGE, MSG, SWP_NOACTIVATE, SW_HIDE,
-    SW_SHOW, WINDOW_LONG_PTR_INDEX, WM_APP, WM_CLOSE, WM_COMMAND, WM_DPICHANGED, WM_INITDIALOG, WM_KEYDOWN,
-    WM_NCDESTROY, WM_NOTIFY,
+    BM_GETCHECK, BM_SETCHECK, BN_CLICKED, CB_ADDSTRING, CB_GETCURSEL, CB_SETCURSEL, CBN_SELCHANGE, CreateDialogParamW,
+    DestroyWindow, EN_CHANGE, GetClientRect, GetDlgItem, GetParent, GetWindowLongPtrW, GetWindowRect,
+    GetWindowTextLengthW, GetWindowTextW, IsChild, IsDialogMessageW, IsWindow, MSG, PostMessageW, SW_HIDE, SW_SHOW,
+    SWP_NOACTIVATE, SendMessageW, SetForegroundWindow, SetWindowLongPtrW, SetWindowPos, SetWindowTextW, ShowWindow,
+    WINDOW_LONG_PTR_INDEX, WM_APP, WM_CLOSE, WM_COMMAND, WM_DPICHANGED, WM_INITDIALOG, WM_KEYDOWN, WM_NCDESTROY,
+    WM_NOTIFY,
 };
+use windows::core::{PCWSTR, PWSTR};
 
+use crate::busy::BusyGuard;
 use crate::config::{
     self, Config, ConfigIssue, DoublePressAction, FilterAction, FormatFilter, MenuPosition, NumberField, OverlapCheck,
     WindowFilter,
 };
-use crate::busy::BusyGuard;
 use crate::native::app::ApplyError;
 use crate::native::model::readable_bytes;
 
@@ -119,14 +119,49 @@ struct NumField {
 
 const NUMS: [NumField; 10] = [
     NumField { number: &config::HISTORY_MAX, page: PAGE_HISTORY, ctl: IDC_HIS_MAX, spin: IDC_HIS_MAX_SPIN },
-    NumField { number: &config::GROUPING_VISIBLE_ITEMS, page: PAGE_HISTORY, ctl: IDC_HIS_VISIBLE, spin: IDC_HIS_VISIBLE_SPIN },
-    NumField { number: &config::GROUPING_FOLDERS, page: PAGE_HISTORY, ctl: IDC_HIS_FOLDERS, spin: IDC_HIS_FOLDERS_SPIN },
-    NumField { number: &config::GROUPING_ITEMS_PER_FOLDER, page: PAGE_HISTORY, ctl: IDC_HIS_PER_FOLDER, spin: IDC_HIS_PER_FOLDER_SPIN },
-    NumField { number: &config::HISTORY_ADD_INTERVAL, page: PAGE_CAPTURE, ctl: IDC_HIS_INTERVAL, spin: IDC_HIS_INTERVAL_SPIN },
-    NumField { number: &config::MENU_MAX_ITEMS, page: PAGE_HOTKEY, ctl: IDC_HK_MENU_ITEMS, spin: IDC_HK_MENU_ITEMS_SPIN },
+    NumField {
+        number: &config::GROUPING_VISIBLE_ITEMS,
+        page: PAGE_HISTORY,
+        ctl: IDC_HIS_VISIBLE,
+        spin: IDC_HIS_VISIBLE_SPIN,
+    },
+    NumField {
+        number: &config::GROUPING_FOLDERS,
+        page: PAGE_HISTORY,
+        ctl: IDC_HIS_FOLDERS,
+        spin: IDC_HIS_FOLDERS_SPIN,
+    },
+    NumField {
+        number: &config::GROUPING_ITEMS_PER_FOLDER,
+        page: PAGE_HISTORY,
+        ctl: IDC_HIS_PER_FOLDER,
+        spin: IDC_HIS_PER_FOLDER_SPIN,
+    },
+    NumField {
+        number: &config::HISTORY_ADD_INTERVAL,
+        page: PAGE_CAPTURE,
+        ctl: IDC_HIS_INTERVAL,
+        spin: IDC_HIS_INTERVAL_SPIN,
+    },
+    NumField {
+        number: &config::MENU_MAX_ITEMS,
+        page: PAGE_HOTKEY,
+        ctl: IDC_HK_MENU_ITEMS,
+        spin: IDC_HK_MENU_ITEMS_SPIN,
+    },
     NumField { number: &config::TOOLTIP_DELAY, page: PAGE_HOTKEY, ctl: IDC_HK_TIP_DELAY, spin: IDC_HK_TIP_DELAY_SPIN },
-    NumField { number: &config::TOOLTIP_MAX_CHARS, page: PAGE_HOTKEY, ctl: IDC_HK_TIP_CHARS, spin: IDC_HK_TIP_CHARS_SPIN },
-    NumField { number: &config::TOOLTIP_MAX_LINES, page: PAGE_HOTKEY, ctl: IDC_HK_TIP_LINES, spin: IDC_HK_TIP_LINES_SPIN },
+    NumField {
+        number: &config::TOOLTIP_MAX_CHARS,
+        page: PAGE_HOTKEY,
+        ctl: IDC_HK_TIP_CHARS,
+        spin: IDC_HK_TIP_CHARS_SPIN,
+    },
+    NumField {
+        number: &config::TOOLTIP_MAX_LINES,
+        page: PAGE_HOTKEY,
+        ctl: IDC_HK_TIP_LINES,
+        spin: IDC_HK_TIP_LINES_SPIN,
+    },
     NumField { number: &config::WORD_BREAK_WIDTH, page: PAGE_TEXT, ctl: IDC_TX_WRAP, spin: IDC_TX_WRAP_SPIN },
 ];
 
@@ -146,32 +181,84 @@ const PLACES: [FieldPlace; 15] = [
     FieldPlace { field: "capture_total_limit", page: PAGE_FORMAT, ctl: IDC_FMT_TOTAL, enabler: None },
     FieldPlace { field: "window_filters.title", page: PAGE_WINDOW, ctl: IDC_WIN_TITLE, enabler: None },
     FieldPlace { field: "history.max", page: PAGE_HISTORY, ctl: IDC_HIS_MAX, enabler: None },
-    FieldPlace { field: "history.grouping.visible_items", page: PAGE_HISTORY, ctl: IDC_HIS_VISIBLE, enabler: Some((IDC_HIS_GROUP, "古い履歴をフォルダにまとめる")) },
-    FieldPlace { field: "history.grouping.folders", page: PAGE_HISTORY, ctl: IDC_HIS_FOLDERS, enabler: Some((IDC_HIS_GROUP, "古い履歴をフォルダにまとめる")) },
-    FieldPlace { field: "history.grouping.items_per_folder", page: PAGE_HISTORY, ctl: IDC_HIS_PER_FOLDER, enabler: Some((IDC_HIS_GROUP, "古い履歴をフォルダにまとめる")) },
+    FieldPlace {
+        field: "history.grouping.visible_items",
+        page: PAGE_HISTORY,
+        ctl: IDC_HIS_VISIBLE,
+        enabler: Some((IDC_HIS_GROUP, "古い履歴をフォルダにまとめる")),
+    },
+    FieldPlace {
+        field: "history.grouping.folders",
+        page: PAGE_HISTORY,
+        ctl: IDC_HIS_FOLDERS,
+        enabler: Some((IDC_HIS_GROUP, "古い履歴をフォルダにまとめる")),
+    },
+    FieldPlace {
+        field: "history.grouping.items_per_folder",
+        page: PAGE_HISTORY,
+        ctl: IDC_HIS_PER_FOLDER,
+        enabler: Some((IDC_HIS_GROUP, "古い履歴をフォルダにまとめる")),
+    },
     FieldPlace { field: "history.add_interval_ms", page: PAGE_CAPTURE, ctl: IDC_HIS_INTERVAL, enabler: None },
     FieldPlace { field: "hotkey.menu_max_items", page: PAGE_HOTKEY, ctl: IDC_HK_MENU_ITEMS, enabler: None },
-    FieldPlace { field: "hotkey.tooltip.delay_ms", page: PAGE_HOTKEY, ctl: IDC_HK_TIP_DELAY, enabler: Some((IDC_HK_TOOLTIP, "メニュー項目にツールチップを表示する")) },
-    FieldPlace { field: "hotkey.tooltip.max_chars", page: PAGE_HOTKEY, ctl: IDC_HK_TIP_CHARS, enabler: Some((IDC_HK_TOOLTIP, "メニュー項目にツールチップを表示する")) },
-    FieldPlace { field: "hotkey.tooltip.max_lines", page: PAGE_HOTKEY, ctl: IDC_HK_TIP_LINES, enabler: Some((IDC_HK_TOOLTIP, "メニュー項目にツールチップを表示する")) },
+    FieldPlace {
+        field: "hotkey.tooltip.delay_ms",
+        page: PAGE_HOTKEY,
+        ctl: IDC_HK_TIP_DELAY,
+        enabler: Some((IDC_HK_TOOLTIP, "メニュー項目にツールチップを表示する")),
+    },
+    FieldPlace {
+        field: "hotkey.tooltip.max_chars",
+        page: PAGE_HOTKEY,
+        ctl: IDC_HK_TIP_CHARS,
+        enabler: Some((IDC_HK_TOOLTIP, "メニュー項目にツールチップを表示する")),
+    },
+    FieldPlace {
+        field: "hotkey.tooltip.max_lines",
+        page: PAGE_HOTKEY,
+        ctl: IDC_HK_TIP_LINES,
+        enabler: Some((IDC_HK_TOOLTIP, "メニュー項目にツールチップを表示する")),
+    },
     FieldPlace { field: "tools.text.word_break_width", page: PAGE_TEXT, ctl: IDC_TX_WRAP, enabler: None },
-    FieldPlace { field: "hotkey.popup_menu.key", page: PAGE_HOTKEY, ctl: IDC_HK_KEY, enabler: Some((IDC_HK_POPUP, "ポップアップメニューのホットキー")) },
+    FieldPlace {
+        field: "hotkey.popup_menu.key",
+        page: PAGE_HOTKEY,
+        ctl: IDC_HK_KEY,
+        enabler: Some((IDC_HK_POPUP, "ポップアップメニューのホットキー")),
+    },
 ];
 
 /// チェックボックスで入力できる・できないを切り替える欄（機能が無効な間は隠さずに灰色）。
 const ENABLERS: [(usize, i32, &[i32]); 6] = [
     // トレイのアイコンが無いと、ビューアを出さずに起動する設定は効かない（`main.rs` の `start_hidden`）
     (PAGE_GENERAL, IDC_GEN_TRAY, &[IDC_GEN_START_HIDDEN]),
-    (PAGE_HISTORY, IDC_HIS_GROUP, &[
-        IDC_HIS_VISIBLE, IDC_HIS_VISIBLE_SPIN, IDC_HIS_FOLDERS, IDC_HIS_FOLDERS_SPIN, IDC_HIS_PER_FOLDER,
-        IDC_HIS_PER_FOLDER_SPIN, IDC_HIS_FORMAT,
-    ]),
+    (
+        PAGE_HISTORY,
+        IDC_HIS_GROUP,
+        &[
+            IDC_HIS_VISIBLE,
+            IDC_HIS_VISIBLE_SPIN,
+            IDC_HIS_FOLDERS,
+            IDC_HIS_FOLDERS_SPIN,
+            IDC_HIS_PER_FOLDER,
+            IDC_HIS_PER_FOLDER_SPIN,
+            IDC_HIS_FORMAT,
+        ],
+    ),
     (PAGE_CAPTURE, IDC_HIS_SOUND, &[IDC_HIS_SOUND_FILE]),
     (PAGE_HOTKEY, IDC_HK_POPUP, &[IDC_HK_CTRL, IDC_HK_SHIFT, IDC_HK_ALT, IDC_HK_WIN, IDC_HK_KEY]),
-    (PAGE_HOTKEY, IDC_HK_TOOLTIP, &[
-        IDC_HK_TIP_DELAY, IDC_HK_TIP_DELAY_SPIN, IDC_HK_TIP_CHARS, IDC_HK_TIP_CHARS_SPIN, IDC_HK_TIP_LINES,
-        IDC_HK_TIP_LINES_SPIN,
-    ]),
+    (
+        PAGE_HOTKEY,
+        IDC_HK_TOOLTIP,
+        &[
+            IDC_HK_TIP_DELAY,
+            IDC_HK_TIP_DELAY_SPIN,
+            IDC_HK_TIP_CHARS,
+            IDC_HK_TIP_CHARS_SPIN,
+            IDC_HK_TIP_LINES,
+            IDC_HK_TIP_LINES_SPIN,
+        ],
+    ),
     (PAGE_TEXT, IDC_TX_DATE, &[IDC_TX_DATE_FMT, IDC_TX_TIME_FMT]),
 ];
 
@@ -190,7 +277,8 @@ const MENU_POSITIONS: [(MenuPosition, &str); 3] = [
     (MenuPosition::Mouse, "マウスの位置"),
 ];
 /// ホットキーの修飾キー（設定の文字と、チェックボックス）。読み戻すときはこの順。
-const MODIFIERS: [(&str, i32); 4] = [("ctrl", IDC_HK_CTRL), ("shift", IDC_HK_SHIFT), ("alt", IDC_HK_ALT), ("win", IDC_HK_WIN)];
+const MODIFIERS: [(&str, i32); 4] =
+    [("ctrl", IDC_HK_CTRL), ("shift", IDC_HK_SHIFT), ("alt", IDC_HK_ALT), ("win", IDC_HK_WIN)];
 const ACTIONS: [(FilterAction, &str); 2] = [(FilterAction::Add, "取り込む"), (FilterAction::Ignore, "無視")];
 
 /// 履歴の保存の仕方。設定は `history.save_on_change`・`save_on_exit` の2つの真偽値だが、動きは3通り:
@@ -247,22 +335,102 @@ struct CheckField {
 }
 
 const CHECKS: [CheckField; 16] = [
-    CheckField { page: PAGE_CAPTURE, ctl: IDC_GEN_WATCH, get: |c| c.general.clipboard_watch, set: |c, v| c.general.clipboard_watch = v },
-    CheckField { page: PAGE_GENERAL, ctl: IDC_GEN_TRAY, get: |c| c.general.show_trayicon, set: |c, v| c.general.show_trayicon = v },
-    CheckField { page: PAGE_GENERAL, ctl: IDC_GEN_START_HIDDEN, get: |c| c.general.start_hidden, set: |c, v| c.general.start_hidden = v },
-    CheckField { page: PAGE_CAPTURE, ctl: IDC_GEN_SYNC, get: |c| c.general.startup_clipboard_sync, set: |c, v| c.general.startup_clipboard_sync = v },
-    CheckField { page: PAGE_GENERAL, ctl: IDC_GEN_NOTIFY, get: |c| c.general.notify_action_errors, set: |c, v| c.general.notify_action_errors = v },
-    CheckField { page: PAGE_GENERAL, ctl: IDC_GEN_FOLDER_CHECK, get: |c| c.general.check_folder_permissions, set: |c, v| c.general.check_folder_permissions = v },
-    CheckField { page: PAGE_GENERAL, ctl: IDC_GEN_MEMORY_SPEED, get: |c| c.general.memory_for_speed, set: |c, v| c.general.memory_for_speed = v },
-    CheckField { page: PAGE_HISTORY, ctl: IDC_HIS_GROUP, get: |c| c.history.grouping.enabled, set: |c, v| c.history.grouping.enabled = v },
-    CheckField { page: PAGE_CAPTURE, ctl: IDC_HIS_DELETE_ON_SEND, get: |c| c.history.delete_on_send, set: |c, v| c.history.delete_on_send = v },
-    CheckField { page: PAGE_CAPTURE, ctl: IDC_HIS_SOUND, get: |c| c.history.sound_on_add, set: |c, v| c.history.sound_on_add = v },
-    CheckField { page: PAGE_HOTKEY, ctl: IDC_HK_POPUP, get: |c| c.hotkey.popup_menu.enabled, set: |c, v| c.hotkey.popup_menu.enabled = v },
-    CheckField { page: PAGE_HOTKEY, ctl: IDC_HK_AUTOPASTE, get: |c| c.hotkey.auto_paste, set: |c, v| c.hotkey.auto_paste = v },
-    CheckField { page: PAGE_HOTKEY, ctl: IDC_HK_PINNED_FIRST, get: |c| c.hotkey.menu_pinned_first, set: |c, v| c.hotkey.menu_pinned_first = v },
-    CheckField { page: PAGE_HOTKEY, ctl: IDC_HK_TOOLTIP, get: |c| c.hotkey.tooltip.enabled, set: |c, v| c.hotkey.tooltip.enabled = v },
-    CheckField { page: PAGE_TEXT, ctl: IDC_TX_TRIM, get: |c| c.tools.text.delete_crlf_trim_leading, set: |c, v| c.tools.text.delete_crlf_trim_leading = v },
-    CheckField { page: PAGE_TEXT, ctl: IDC_TX_DATE, get: |c| c.tools.text.convert_date_on_send, set: |c, v| c.tools.text.convert_date_on_send = v },
+    CheckField {
+        page: PAGE_CAPTURE,
+        ctl: IDC_GEN_WATCH,
+        get: |c| c.general.clipboard_watch,
+        set: |c, v| c.general.clipboard_watch = v,
+    },
+    CheckField {
+        page: PAGE_GENERAL,
+        ctl: IDC_GEN_TRAY,
+        get: |c| c.general.show_trayicon,
+        set: |c, v| c.general.show_trayicon = v,
+    },
+    CheckField {
+        page: PAGE_GENERAL,
+        ctl: IDC_GEN_START_HIDDEN,
+        get: |c| c.general.start_hidden,
+        set: |c, v| c.general.start_hidden = v,
+    },
+    CheckField {
+        page: PAGE_CAPTURE,
+        ctl: IDC_GEN_SYNC,
+        get: |c| c.general.startup_clipboard_sync,
+        set: |c, v| c.general.startup_clipboard_sync = v,
+    },
+    CheckField {
+        page: PAGE_GENERAL,
+        ctl: IDC_GEN_NOTIFY,
+        get: |c| c.general.notify_action_errors,
+        set: |c, v| c.general.notify_action_errors = v,
+    },
+    CheckField {
+        page: PAGE_GENERAL,
+        ctl: IDC_GEN_FOLDER_CHECK,
+        get: |c| c.general.check_folder_permissions,
+        set: |c, v| c.general.check_folder_permissions = v,
+    },
+    CheckField {
+        page: PAGE_GENERAL,
+        ctl: IDC_GEN_MEMORY_SPEED,
+        get: |c| c.general.memory_for_speed,
+        set: |c, v| c.general.memory_for_speed = v,
+    },
+    CheckField {
+        page: PAGE_HISTORY,
+        ctl: IDC_HIS_GROUP,
+        get: |c| c.history.grouping.enabled,
+        set: |c, v| c.history.grouping.enabled = v,
+    },
+    CheckField {
+        page: PAGE_CAPTURE,
+        ctl: IDC_HIS_DELETE_ON_SEND,
+        get: |c| c.history.delete_on_send,
+        set: |c, v| c.history.delete_on_send = v,
+    },
+    CheckField {
+        page: PAGE_CAPTURE,
+        ctl: IDC_HIS_SOUND,
+        get: |c| c.history.sound_on_add,
+        set: |c, v| c.history.sound_on_add = v,
+    },
+    CheckField {
+        page: PAGE_HOTKEY,
+        ctl: IDC_HK_POPUP,
+        get: |c| c.hotkey.popup_menu.enabled,
+        set: |c, v| c.hotkey.popup_menu.enabled = v,
+    },
+    CheckField {
+        page: PAGE_HOTKEY,
+        ctl: IDC_HK_AUTOPASTE,
+        get: |c| c.hotkey.auto_paste,
+        set: |c, v| c.hotkey.auto_paste = v,
+    },
+    CheckField {
+        page: PAGE_HOTKEY,
+        ctl: IDC_HK_PINNED_FIRST,
+        get: |c| c.hotkey.menu_pinned_first,
+        set: |c, v| c.hotkey.menu_pinned_first = v,
+    },
+    CheckField {
+        page: PAGE_HOTKEY,
+        ctl: IDC_HK_TOOLTIP,
+        get: |c| c.hotkey.tooltip.enabled,
+        set: |c, v| c.hotkey.tooltip.enabled = v,
+    },
+    CheckField {
+        page: PAGE_TEXT,
+        ctl: IDC_TX_TRIM,
+        get: |c| c.tools.text.delete_crlf_trim_leading,
+        set: |c, v| c.tools.text.delete_crlf_trim_leading = v,
+    },
+    CheckField {
+        page: PAGE_TEXT,
+        ctl: IDC_TX_DATE,
+        get: |c| c.tools.text.convert_date_on_send,
+        set: |c, v| c.tools.text.convert_date_on_send = v,
+    },
 ];
 
 /// 文字の入力欄と、設定の文字列の項目の対応（`load` が画面へ入れ、`read_draft` が読み戻す）。欄（ページと ID）は
@@ -275,14 +443,54 @@ struct TextField {
 }
 
 const TEXTS: [TextField; 8] = [
-    TextField { page: PAGE_HISTORY, ctl: IDC_HIS_FORMAT, get: |c| c.history.grouping.folder_name_format.as_str(), set: |c, v| c.history.grouping.folder_name_format = v },
-    TextField { page: PAGE_CAPTURE, ctl: IDC_HIS_SOUND_FILE, get: |c| c.history.sound_file.as_str(), set: |c, v| c.history.sound_file = v },
-    TextField { page: PAGE_HOTKEY, ctl: IDC_HK_KEY, get: |c| c.hotkey.popup_menu.key.as_str(), set: |c, v| c.hotkey.popup_menu.key = v },
-    TextField { page: PAGE_TEXT, ctl: IDC_TX_QUOTE, get: |c| c.tools.text.quote_char.as_str(), set: |c, v| c.tools.text.quote_char = v },
-    TextField { page: PAGE_TEXT, ctl: IDC_TX_OPEN, get: |c| c.tools.text.put_text_open.as_str(), set: |c, v| c.tools.text.put_text_open = v },
-    TextField { page: PAGE_TEXT, ctl: IDC_TX_CLOSE, get: |c| c.tools.text.put_text_close.as_str(), set: |c, v| c.tools.text.put_text_close = v },
-    TextField { page: PAGE_TEXT, ctl: IDC_TX_DATE_FMT, get: |c| c.tools.text.date_format.as_str(), set: |c, v| c.tools.text.date_format = v },
-    TextField { page: PAGE_TEXT, ctl: IDC_TX_TIME_FMT, get: |c| c.tools.text.time_format.as_str(), set: |c, v| c.tools.text.time_format = v },
+    TextField {
+        page: PAGE_HISTORY,
+        ctl: IDC_HIS_FORMAT,
+        get: |c| c.history.grouping.folder_name_format.as_str(),
+        set: |c, v| c.history.grouping.folder_name_format = v,
+    },
+    TextField {
+        page: PAGE_CAPTURE,
+        ctl: IDC_HIS_SOUND_FILE,
+        get: |c| c.history.sound_file.as_str(),
+        set: |c, v| c.history.sound_file = v,
+    },
+    TextField {
+        page: PAGE_HOTKEY,
+        ctl: IDC_HK_KEY,
+        get: |c| c.hotkey.popup_menu.key.as_str(),
+        set: |c, v| c.hotkey.popup_menu.key = v,
+    },
+    TextField {
+        page: PAGE_TEXT,
+        ctl: IDC_TX_QUOTE,
+        get: |c| c.tools.text.quote_char.as_str(),
+        set: |c, v| c.tools.text.quote_char = v,
+    },
+    TextField {
+        page: PAGE_TEXT,
+        ctl: IDC_TX_OPEN,
+        get: |c| c.tools.text.put_text_open.as_str(),
+        set: |c, v| c.tools.text.put_text_open = v,
+    },
+    TextField {
+        page: PAGE_TEXT,
+        ctl: IDC_TX_CLOSE,
+        get: |c| c.tools.text.put_text_close.as_str(),
+        set: |c, v| c.tools.text.put_text_close = v,
+    },
+    TextField {
+        page: PAGE_TEXT,
+        ctl: IDC_TX_DATE_FMT,
+        get: |c| c.tools.text.date_format.as_str(),
+        set: |c, v| c.tools.text.date_format = v,
+    },
+    TextField {
+        page: PAGE_TEXT,
+        ctl: IDC_TX_TIME_FMT,
+        get: |c| c.tools.text.time_format.as_str(),
+        set: |c, v| c.tools.text.time_format = v,
+    },
 ];
 
 /// 選択肢の表（値と見出し）で `value` が何番目か。表に無ければ先頭（0）。
@@ -701,7 +909,7 @@ fn get_text(page: HWND, id: i32) -> String {
 /// 入力欄のすぐ前に置く）も合わせる: 灰色の欄を指すアクセスキーを押すと、ダイアログはその先の入力できる項目を探し、
 /// 親の OK まで進んで押してしまう（ユーザーの実機の報告とテストで確認）。灰色の見出しはアクセスキーで選ばれない。
 fn enable_field(page: HWND, id: i32, on: bool) {
-    use windows::Win32::UI::WindowsAndMessaging::{GetClassNameW, GetWindow, GW_HWNDPREV};
+    use windows::Win32::UI::WindowsAndMessaging::{GW_HWNDPREV, GetClassNameW, GetWindow};
     let Some(ctl) = item(page, id) else {
         return;
     };
@@ -716,7 +924,9 @@ fn enable_field(page: HWND, id: i32, on: bool) {
     let len = unsafe { GetWindowTextLengthW(prev) } as usize;
     let mut buf = vec![0u16; len + 1];
     let m = unsafe { GetWindowTextW(prev, &mut buf) } as usize;
-    if String::from_utf16_lossy(&class[..n]).eq_ignore_ascii_case("Static") && String::from_utf16_lossy(&buf[..m]).contains("(&") {
+    if String::from_utf16_lossy(&class[..n]).eq_ignore_ascii_case("Static")
+        && String::from_utf16_lossy(&buf[..m]).contains("(&")
+    {
         unsafe {
             let _ = EnableWindow(prev, on);
         }
@@ -796,7 +1006,11 @@ fn load(ctx: &Ctx) {
         set_check(hotkey, id, k.popup_menu.modifiers.iter().any(|m| m.eq_ignore_ascii_case(name)));
     }
     fill_choices(hotkey, IDC_HK_MENU_POS, &MENU_POSITIONS, &k.menu_position);
-    for (id, value) in [(IDC_HK_DP_CTRL, k.double_press_ctrl), (IDC_HK_DP_SHIFT, k.double_press_shift), (IDC_HK_DP_ALT, k.double_press_alt)] {
+    for (id, value) in [
+        (IDC_HK_DP_CTRL, k.double_press_ctrl),
+        (IDC_HK_DP_SHIFT, k.double_press_shift),
+        (IDC_HK_DP_ALT, k.double_press_alt),
+    ] {
         fill_choices(hotkey, id, &DOUBLE_PRESSES, &value);
     }
 
@@ -870,7 +1084,8 @@ fn fit_columns(list: HWND, rl: &RowList) {
 
 fn insert_row(list: HWND, index: usize, cells: &[String]) {
     let mut first = wide(cells.first().map_or("", String::as_str));
-    let lvitem = LVITEMW { mask: LVIF_TEXT, iItem: index as i32, pszText: PWSTR(first.as_mut_ptr()), ..Default::default() };
+    let lvitem =
+        LVITEMW { mask: LVIF_TEXT, iItem: index as i32, pszText: PWSTR(first.as_mut_ptr()), ..Default::default() };
     unsafe {
         SendMessageW(list, LVM_INSERTITEMW, None, Some(LPARAM(&lvitem as *const LVITEMW as isize)));
     }
@@ -888,7 +1103,9 @@ fn set_cells(list: HWND, index: usize, cells: &[String]) {
 }
 
 fn selected_row(list: HWND) -> Option<usize> {
-    let i = unsafe { SendMessageW(list, LVM_GETNEXTITEM, Some(WPARAM(usize::MAX)), Some(LPARAM(LVNI_SELECTED as isize))) }.0;
+    let i =
+        unsafe { SendMessageW(list, LVM_GETNEXTITEM, Some(WPARAM(usize::MAX)), Some(LPARAM(LVNI_SELECTED as isize))) }
+            .0;
     usize::try_from(i).ok()
 }
 
@@ -903,7 +1120,12 @@ fn select_row(list: HWND, index: Option<usize>) {
             ..Default::default()
         };
         unsafe {
-            SendMessageW(list, LVM_SETITEMSTATE, Some(WPARAM(i as usize)), Some(LPARAM(&lvitem as *const LVITEMW as isize)));
+            SendMessageW(
+                list,
+                LVM_SETITEMSTATE,
+                Some(WPARAM(i as usize)),
+                Some(LPARAM(&lvitem as *const LVITEMW as isize)),
+            );
         }
     };
     match index {
@@ -1087,7 +1309,12 @@ fn read_num(pages: &[HWND], num: &NumField, draft: &mut Config, issues: &mut Vec
 /// 画面からドラフトを作る（`base` のコピーから、設定画面にある項目だけを書き換える）。数値として読めない入力は
 /// その項目の誤りとして返す（範囲は返さない。`Config::validate` が確かめる）。フィルタは `formats`・`windows`
 /// （コンテキストの行のコピー）から作る。触っていなければ `base` と同じになる（上限は `to_string` から読み戻す）。
-fn read_draft(pages: &[HWND], base: &Config, formats: &[FormatRow], windows: &[WindowFilter]) -> Result<Config, Vec<ConfigIssue>> {
+fn read_draft(
+    pages: &[HWND],
+    base: &Config,
+    formats: &[FormatRow],
+    windows: &[WindowFilter],
+) -> Result<Config, Vec<ConfigIssue>> {
     let hotkey = pages[PAGE_HOTKEY];
     let mut c = base.clone();
     let mut issues = Vec::new();
@@ -1107,9 +1334,11 @@ fn read_draft(pages: &[HWND], base: &Config, formats: &[FormatRow], windows: &[W
 
     // 修飾キーは、チェックの集合が開いたときと同じなら開いたときの並びのまま（並びの違いで「変えた」と
     // 見なされ、合わせ方で今の値を上書きしないため）。違えば ctrl・shift・alt・win の順
-    let chosen: Vec<String> = MODIFIERS.iter().filter(|(_, id)| get_check(hotkey, *id)).map(|(n, _)| n.to_string()).collect();
+    let chosen: Vec<String> =
+        MODIFIERS.iter().filter(|(_, id)| get_check(hotkey, *id)).map(|(n, _)| n.to_string()).collect();
     let same = MODIFIERS.iter().all(|(name, _)| {
-        chosen.iter().any(|m| m == name) == base.hotkey.popup_menu.modifiers.iter().any(|m| m.eq_ignore_ascii_case(name))
+        chosen.iter().any(|m| m == name)
+            == base.hotkey.popup_menu.modifiers.iter().any(|m| m.eq_ignore_ascii_case(name))
     });
     if !same {
         c.hotkey.popup_menu.modifiers = chosen;
@@ -1167,10 +1396,9 @@ fn sync_page(page: HWND, index: usize) {
     if index == PAGE_HISTORY {
         let read = |id| get_text(page, id).trim().parse::<u64>().ok();
         let text = match (read(IDC_HIS_VISIBLE), read(IDC_HIS_FOLDERS), read(IDC_HIS_PER_FOLDER)) {
-            (Some(v), Some(f), Some(p)) => format!(
-                "まとめている間に残す件数: {}件（「最大件数」より優先）",
-                v.saturating_add(f.saturating_mul(p))
-            ),
+            (Some(v), Some(f), Some(p)) => {
+                format!("まとめている間に残す件数: {}件（「最大件数」より優先）", v.saturating_add(f.saturating_mul(p)))
+            }
             _ => "まとめている間に残す件数: —".to_string(),
         };
         set_text(page, IDC_HIS_TOTAL, &text);
@@ -1370,14 +1598,26 @@ unsafe extern "system" fn settings_proc(dialog: HWND, msg: u32, wparam: WPARAM, 
                 if let Some(tab) = item(dialog, IDC_SET_TAB) {
                     for (i, (_, name)) in PAGES.iter().enumerate() {
                         let mut text = wide(name);
-                        let tcitem = TCITEMW { mask: TCIF_TEXT, pszText: PWSTR(text.as_mut_ptr()), ..Default::default() };
-                        SendMessageW(tab, TCM_INSERTITEMW, Some(WPARAM(i)), Some(LPARAM(&tcitem as *const TCITEMW as isize)));
+                        let tcitem =
+                            TCITEMW { mask: TCIF_TEXT, pszText: PWSTR(text.as_mut_ptr()), ..Default::default() };
+                        SendMessageW(
+                            tab,
+                            TCM_INSERTITEMW,
+                            Some(WPARAM(i)),
+                            Some(LPARAM(&tcitem as *const TCITEMW as isize)),
+                        );
                     }
                 }
                 let hinst = GetModuleHandleW(None).ok().map(Into::into);
                 let mut pages = Vec::new();
                 for (i, (id, _)) in PAGES.iter().enumerate() {
-                    match CreateDialogParamW(hinst, PCWSTR(*id as usize as *const u16), Some(dialog), Some(page_proc), LPARAM(i as isize)) {
+                    match CreateDialogParamW(
+                        hinst,
+                        PCWSTR(*id as usize as *const u16),
+                        Some(dialog),
+                        Some(page_proc),
+                        LPARAM(i as isize),
+                    ) {
                         Ok(page) => pages.push(page),
                         Err(e) => {
                             // 足りないページのまま返す（`SettingsWindow::create` が数を確かめてウィンドウを破棄する）
@@ -1579,8 +1819,8 @@ mod tests {
     use std::time::{Duration, Instant};
     use windows::Win32::UI::Input::KeyboardAndMouse::IsWindowEnabled;
     use windows::Win32::UI::WindowsAndMessaging::{
-        DispatchMessageW, GetClassNameW, GetClientRect, GetWindow, GetWindowLongW, IsWindowVisible, PeekMessageW, TranslateMessage, GWL_STYLE, GW_CHILD, GW_HWNDNEXT, IDCANCEL, IDOK,
-        PM_REMOVE, WS_TABSTOP, WS_VISIBLE,
+        DispatchMessageW, GW_CHILD, GW_HWNDNEXT, GWL_STYLE, GetClassNameW, GetClientRect, GetWindow, GetWindowLongW,
+        IDCANCEL, IDOK, IsWindowVisible, PM_REMOVE, PeekMessageW, TranslateMessage, WS_TABSTOP, WS_VISIBLE,
     };
 
     /// 設定画面の試験台。閉じたとき（`on_closed`）は、`slot` のウィンドウを捨てて数える（`App` と同じ）。
@@ -1654,8 +1894,16 @@ mod tests {
     fn cell(list: HWND, row: usize, sub: usize) -> String {
         use windows::Win32::UI::Controls::LVM_GETITEMTEXTW;
         let mut buf = [0u16; 256];
-        let lvitem = LVITEMW { iSubItem: sub as i32, pszText: PWSTR(buf.as_mut_ptr()), cchTextMax: buf.len() as i32, ..Default::default() };
-        let len = unsafe { SendMessageW(list, LVM_GETITEMTEXTW, Some(WPARAM(row)), Some(LPARAM(&lvitem as *const _ as isize))) }.0;
+        let lvitem = LVITEMW {
+            iSubItem: sub as i32,
+            pszText: PWSTR(buf.as_mut_ptr()),
+            cchTextMax: buf.len() as i32,
+            ..Default::default()
+        };
+        let len = unsafe {
+            SendMessageW(list, LVM_GETITEMTEXTW, Some(WPARAM(row)), Some(LPARAM(&lvitem as *const _ as isize)))
+        }
+        .0;
         String::from_utf16_lossy(&buf[..len as usize])
     }
 
@@ -1673,7 +1921,6 @@ mod tests {
     }
 
     impl Harness {
-
         fn command(&self, id: i32) {
             unsafe {
                 SendMessageW(self.dialog, WM_COMMAND, Some(WPARAM(id as usize)), Some(LPARAM(0)));
@@ -1769,7 +2016,8 @@ mod tests {
             format("独自の形式", FilterAction::Ignore, false, 1_048_576),
             format("CF_DIB", FilterAction::Add, false, i64::MAX as u64), // TOML で表せる最大
         ];
-        c.window_filters = vec![window("メモ帳", "", true), window("", "Notepad", false), window("秘密", "Chrome_WidgetWin_1", true)];
+        c.window_filters =
+            vec![window("メモ帳", "", true), window("", "Notepad", false), window("秘密", "Chrome_WidgetWin_1", true)];
         c
     }
 
@@ -1789,7 +2037,17 @@ mod tests {
         assert!(find(1, RT_GROUP_ICON), "アイコンが無い");
         assert!(find(1, RT_MANIFEST), "マニフェストが無い");
         assert!(find(1, RT_VERSION), "バージョン情報が無い");
-        for id in [IDD_SETTINGS, IDD_PAGE_GENERAL, IDD_PAGE_CAPTURE, IDD_PAGE_HISTORY, IDD_PAGE_HOTKEY, IDD_PAGE_TEXT, IDD_PAGE_FORMAT, IDD_PAGE_WINDOW, IDD_RENAME] {
+        for id in [
+            IDD_SETTINGS,
+            IDD_PAGE_GENERAL,
+            IDD_PAGE_CAPTURE,
+            IDD_PAGE_HISTORY,
+            IDD_PAGE_HOTKEY,
+            IDD_PAGE_TEXT,
+            IDD_PAGE_FORMAT,
+            IDD_PAGE_WINDOW,
+            IDD_RENAME,
+        ] {
             assert!(find(id as usize, RT_DIALOG), "ダイアログ {id} が無い");
         }
     }
@@ -1803,10 +2061,15 @@ mod tests {
     fn manifest_enables_per_monitor_v2_and_common_controls_v6() {
         use windows::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
         use windows::Win32::System::Threading::GetCurrentProcess;
-        use windows::Win32::UI::HiDpi::{AreDpiAwarenessContextsEqual, GetDpiAwarenessContextForProcess, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2};
+        use windows::Win32::UI::HiDpi::{
+            AreDpiAwarenessContextsEqual, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, GetDpiAwarenessContextForProcess,
+        };
         use windows::core::{s, w};
         let context = unsafe { GetDpiAwarenessContextForProcess(GetCurrentProcess()) };
-        assert!(unsafe { AreDpiAwarenessContextsEqual(context, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) }.as_bool(), "PerMonitorV2 になっていない");
+        assert!(
+            unsafe { AreDpiAwarenessContextsEqual(context, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) }.as_bool(),
+            "PerMonitorV2 になっていない"
+        );
 
         // DLLVERSIONINFO（shlwapi.h）
         #[repr(C)]
@@ -1819,8 +2082,15 @@ mod tests {
         }
         let comctl = unsafe { LoadLibraryW(w!("comctl32.dll")) }.expect("comctl32.dll を読めない");
         let proc = unsafe { GetProcAddress(comctl, s!("DllGetVersion")) }.expect("DllGetVersion が無い");
-        let dll_get_version: unsafe extern "system" fn(*mut DllVersionInfo) -> windows::core::HRESULT = unsafe { std::mem::transmute(proc) };
-        let mut info = DllVersionInfo { cb_size: std::mem::size_of::<DllVersionInfo>() as u32, major: 0, minor: 0, build: 0, platform_id: 0 };
+        let dll_get_version: unsafe extern "system" fn(*mut DllVersionInfo) -> windows::core::HRESULT =
+            unsafe { std::mem::transmute(proc) };
+        let mut info = DllVersionInfo {
+            cb_size: std::mem::size_of::<DllVersionInfo>() as u32,
+            major: 0,
+            minor: 0,
+            build: 0,
+            platform_id: 0,
+        };
         unsafe { dll_get_version(&mut info) }.unwrap();
         assert_eq!(info.major, 6, "Common Controls が v6 でない（{}.{}）", info.major, info.minor);
     }
@@ -2017,7 +2287,12 @@ mod tests {
             let inputs: Vec<&NumField> = NUMS.iter().filter(|n| std::ptr::eq(n.number, field)).collect();
             assert_eq!(inputs.len(), 1, "{} の入力欄が1つでない", field.field);
             let place = PLACES.iter().find(|p| p.field == field.field).expect("誤りの場所が無い");
-            assert_eq!((place.page, place.ctl), (inputs[0].page, inputs[0].ctl), "{} の誤りの場所が入力欄と違う", field.field);
+            assert_eq!(
+                (place.page, place.ctl),
+                (inputs[0].page, inputs[0].ctl),
+                "{} の誤りの場所が入力欄と違う",
+                field.field
+            );
         }
     }
 
@@ -2050,7 +2325,13 @@ mod tests {
             (|| Err(ApplyError::Save("ふさがっている".into())), "設定を保存できませんでした: ふさがっている"),
             (|| Err(ApplyError::Busy), "今は反映できません"),
             (
-                || Err(ApplyError::Invalid(vec![ConfigIssue { field: "history.max", row: None, message: "範囲の外".into() }])),
+                || {
+                    Err(ApplyError::Invalid(vec![ConfigIssue {
+                        field: "history.max",
+                        row: None,
+                        message: "範囲の外".into(),
+                    }]))
+                },
                 "範囲の外",
             ),
         ];
@@ -2059,7 +2340,11 @@ mod tests {
             h.command(IDOK.0);
             pump(50);
             assert!(h.is_open(), "{expected}: 閉じた");
-            assert!(get_text(h.dialog, IDC_SET_ERROR).contains(expected), "{expected}: {}", get_text(h.dialog, IDC_SET_ERROR));
+            assert!(
+                get_text(h.dialog, IDC_SET_ERROR).contains(expected),
+                "{expected}: {}",
+                get_text(h.dialog, IDC_SET_ERROR)
+            );
         }
     }
 
@@ -2083,7 +2368,11 @@ mod tests {
         assert_eq!(unsafe { SendMessageW(tab, TCM_GETCURSEL, None, None) }.0, PAGE_HISTORY as isize);
         assert!(unsafe { IsWindowVisible(pages[PAGE_HISTORY]) }.as_bool());
         let focus = unsafe { GetFocus() };
-        assert_eq!(focus, item(pages[PAGE_HISTORY], IDC_HIS_GROUP).unwrap(), "有効にするチェックボックスへ移っていない");
+        assert_eq!(
+            focus,
+            item(pages[PAGE_HISTORY], IDC_HIS_GROUP).unwrap(),
+            "有効にするチェックボックスへ移っていない"
+        );
         assert!(get_text(h.dialog, IDC_SET_ERROR).contains("をオンにすると直せます"));
     }
 
@@ -2091,7 +2380,9 @@ mod tests {
     /// 直し方を添え、残りの件数も付く）でも、誤りの欄（固定の高さ）に収まる。
     #[test]
     fn several_issues_show_first_and_count_and_fit_the_error_area() {
-        use windows::Win32::Graphics::Gdi::{DrawTextW, GetDC, ReleaseDC, SelectObject, DT_CALCRECT, DT_WORDBREAK, HFONT};
+        use windows::Win32::Graphics::Gdi::{
+            DT_CALCRECT, DT_WORDBREAK, DrawTextW, GetDC, HFONT, ReleaseDC, SelectObject,
+        };
         use windows::Win32::UI::WindowsAndMessaging::WM_GETFONT;
         let _gui = crate::tray::lock_gui_resource_tests();
         let mut base = Config::default();
@@ -2110,7 +2401,10 @@ mod tests {
             ConfigIssue {
                 field: "hotkey.tooltip.delay_ms",
                 row: None,
-                message: format!("「表示までの待ち時間」は 0 から 5000 の範囲で入力してください（今の値は {}）", u32::MAX),
+                message: format!(
+                    "「表示までの待ち時間」は 0 から 5000 の範囲で入力してください（今の値は {}）",
+                    u32::MAX
+                ),
             };
             11
         ];
@@ -2245,11 +2539,19 @@ mod tests {
                 );
             }
         };
-        assert!(!enabled(PAGE_HISTORY, IDC_HIS_VISIBLE) && !enabled(PAGE_HOTKEY, IDC_HK_TIP_LINES) && !enabled(PAGE_TEXT, IDC_TX_DATE_FMT));
+        assert!(
+            !enabled(PAGE_HISTORY, IDC_HIS_VISIBLE)
+                && !enabled(PAGE_HOTKEY, IDC_HK_TIP_LINES)
+                && !enabled(PAGE_TEXT, IDC_TX_DATE_FMT)
+        );
         click(PAGE_HISTORY, IDC_HIS_GROUP, true);
         click(PAGE_HOTKEY, IDC_HK_TOOLTIP, true);
         click(PAGE_TEXT, IDC_TX_DATE, true);
-        assert!(enabled(PAGE_HISTORY, IDC_HIS_FORMAT) && enabled(PAGE_HOTKEY, IDC_HK_TIP_LINES) && enabled(PAGE_TEXT, IDC_TX_TIME_FMT));
+        assert!(
+            enabled(PAGE_HISTORY, IDC_HIS_FORMAT)
+                && enabled(PAGE_HOTKEY, IDC_HK_TIP_LINES)
+                && enabled(PAGE_TEXT, IDC_TX_TIME_FMT)
+        );
         click(PAGE_HOTKEY, IDC_HK_POPUP, false);
         assert!(!enabled(PAGE_HOTKEY, IDC_HK_KEY) && !enabled(PAGE_HOTKEY, IDC_HK_WIN));
         assert!(enabled(PAGE_GENERAL, IDC_GEN_START_HIDDEN), "トレイのアイコンが既定で表示なのに灰色");
@@ -2261,7 +2563,11 @@ mod tests {
         set_text(pages[PAGE_HISTORY], IDC_HIS_VISIBLE, "5");
         set_text(pages[PAGE_HISTORY], IDC_HIS_FOLDERS, "2");
         set_text(pages[PAGE_HISTORY], IDC_HIS_PER_FOLDER, "10");
-        assert!(get_text(pages[PAGE_HISTORY], IDC_HIS_TOTAL).contains("25件"), "{}", get_text(pages[PAGE_HISTORY], IDC_HIS_TOTAL));
+        assert!(
+            get_text(pages[PAGE_HISTORY], IDC_HIS_TOTAL).contains("25件"),
+            "{}",
+            get_text(pages[PAGE_HISTORY], IDC_HIS_TOTAL)
+        );
         set_text(pages[PAGE_HISTORY], IDC_HIS_FOLDERS, "");
         assert!(get_text(pages[PAGE_HISTORY], IDC_HIS_TOTAL).contains("—"));
     }
@@ -2272,7 +2578,7 @@ mod tests {
     #[test]
     fn every_control_fits_without_overflow() {
         use windows::Win32::Foundation::SIZE;
-        use windows::Win32::Graphics::Gdi::{GetDC, GetTextExtentPoint32W, ReleaseDC, SelectObject, HFONT};
+        use windows::Win32::Graphics::Gdi::{GetDC, GetTextExtentPoint32W, HFONT, ReleaseDC, SelectObject};
         use windows::Win32::UI::HiDpi::{GetDpiForWindow, GetSystemMetricsForDpi};
         use windows::Win32::UI::WindowsAndMessaging::{BS_AUTOCHECKBOX, SM_CXMENUCHECK, WM_GETFONT};
         let _gui = crate::tray::lock_gui_resource_tests();
@@ -2298,11 +2604,19 @@ mod tests {
                 let mut pts = [POINT { x: rc.left, y: rc.top }, POINT { x: rc.right, y: rc.bottom }];
                 unsafe { MapWindowPoints(None, Some(parent), &mut pts) };
                 if pts[0].x < 0 || pts[0].y < 0 || pts[1].x > client.right || pts[1].y > client.bottom {
-                    problems.push(format!("{} id={}: 枠が親の外 {:?} / {:?}", class, unsafe { windows::Win32::UI::WindowsAndMessaging::GetDlgCtrlID(c) }, pts, client));
+                    problems.push(format!(
+                        "{} id={}: 枠が親の外 {:?} / {:?}",
+                        class,
+                        unsafe { windows::Win32::UI::WindowsAndMessaging::GetDlgCtrlID(c) },
+                        pts,
+                        client
+                    ));
                 }
                 // ドロップダウンの一覧の項目は、閉じたときの欄（矢印のボタンを除いた幅）に収まる
                 if class == "ComboBox" {
-                    use windows::Win32::UI::WindowsAndMessaging::{CB_GETCOUNT, CB_GETLBTEXT, CB_GETLBTEXTLEN, SM_CXVSCROLL};
+                    use windows::Win32::UI::WindowsAndMessaging::{
+                        CB_GETCOUNT, CB_GETLBTEXT, CB_GETLBTEXTLEN, SM_CXVSCROLL,
+                    };
                     let mut cc = RECT::default();
                     unsafe {
                         let _ = GetClientRect(c, &mut cc);
@@ -2313,7 +2627,9 @@ mod tests {
                     for i in 0..count.max(0) as usize {
                         let len = unsafe { SendMessageW(c, CB_GETLBTEXTLEN, Some(WPARAM(i)), None) }.0.max(0) as usize;
                         let mut buf = vec![0u16; len + 1];
-                        unsafe { SendMessageW(c, CB_GETLBTEXT, Some(WPARAM(i)), Some(LPARAM(buf.as_mut_ptr() as isize))) };
+                        unsafe {
+                            SendMessageW(c, CB_GETLBTEXT, Some(WPARAM(i)), Some(LPARAM(buf.as_mut_ptr() as isize)))
+                        };
                         let mut size = SIZE::default();
                         unsafe {
                             let font = HFONT(SendMessageW(c, WM_GETFONT, None, None).0 as *mut _);
@@ -2324,7 +2640,12 @@ mod tests {
                             ReleaseDC(Some(c), dc);
                         }
                         if size.cx > room {
-                            problems.push(format!("{:?}: 文字 {} > 欄 {}", String::from_utf16_lossy(&buf[..len]), size.cx, room));
+                            problems.push(format!(
+                                "{:?}: 文字 {} > 欄 {}",
+                                String::from_utf16_lossy(&buf[..len]),
+                                size.cx,
+                                room
+                            ));
                         }
                     }
                     continue;
@@ -2356,7 +2677,11 @@ mod tests {
                 let style = unsafe { GetWindowLongW(c, GWL_STYLE) } as u32;
                 let is_check = class == "Button" && (style & 0xF) == BS_AUTOCHECKBOX as u32;
                 let dpi = unsafe { GetDpiForWindow(c) };
-                let box_w = if is_check { (unsafe { GetSystemMetricsForDpi(SM_CXMENUCHECK, dpi) }) + 4 * dpi as i32 / 96 } else { 0 };
+                let box_w = if is_check {
+                    (unsafe { GetSystemMetricsForDpi(SM_CXMENUCHECK, dpi) }) + 4 * dpi as i32 / 96
+                } else {
+                    0
+                };
                 if size.cx > cc.right - box_w {
                     problems.push(format!("{text:?}: 文字 {} > 枠 {}", size.cx, cc.right - box_w));
                 }
@@ -2385,21 +2710,29 @@ mod tests {
             let mut last = RECT::default();
             let mut client = RECT::default();
             unsafe {
-                SendMessageW(tab, TCM_GETITEMRECT, Some(WPARAM(PAGES.len() - 1)), Some(LPARAM(&mut last as *mut RECT as isize)));
+                SendMessageW(
+                    tab,
+                    TCM_GETITEMRECT,
+                    Some(WPARAM(PAGES.len() - 1)),
+                    Some(LPARAM(&mut last as *mut RECT as isize)),
+                );
                 let _ = GetClientRect(tab, &mut client);
             }
             if rows != 1 || last.right > client.right {
-                problems.push(format!("タブの見出しが収まらない: 列 {rows}、最後の見出しの右 {} > {}", last.right, client.right));
+                problems.push(format!(
+                    "タブの見出しが収まらない: 列 {rows}、最後の見出しの右 {} > {}",
+                    last.right, client.right
+                ));
             }
         }
         // 一覧の列見出しの文字（見出しから読んだ実際の文字）が期待どおりで、列の幅に収まる（列の中身は利用者の
         // データなので対象外）
-        let expected_titles: [&[&str]; 2] = [
-            &["形式名", "動作", "保存", "上限（バイト）"],
-            &["タイトル（部分一致）", "クラス名（完全一致）", "除外"],
-        ];
+        let expected_titles: [&[&str]; 2] =
+            [&["形式名", "動作", "保存", "上限（バイト）"], &["タイトル（部分一致）", "クラス名（完全一致）", "除外"]];
         for (rl, expected) in ROW_LISTS.iter().zip(expected_titles) {
-            use windows::Win32::UI::Controls::{HDITEMW, HDI_TEXT, HDM_GETITEMCOUNT, HDM_GETITEMRECT, HDM_GETITEMW, LVM_GETHEADER};
+            use windows::Win32::UI::Controls::{
+                HDI_TEXT, HDITEMW, HDM_GETITEMCOUNT, HDM_GETITEMRECT, HDM_GETITEMW, LVM_GETHEADER,
+            };
             let list = item(h.pages()[rl.page], rl.list).unwrap();
             let header = HWND(unsafe { SendMessageW(list, LVM_GETHEADER, None, None) }.0 as *mut _);
             let dpi = unsafe { GetDpiForWindow(list) } as i32;
@@ -2407,9 +2740,19 @@ mod tests {
             let titles: Vec<String> = (0..count)
                 .map(|i| {
                     let mut buf = [0u16; 64];
-                    let mut hd = HDITEMW { mask: HDI_TEXT, pszText: PWSTR(buf.as_mut_ptr()), cchTextMax: buf.len() as i32, ..Default::default() };
+                    let mut hd = HDITEMW {
+                        mask: HDI_TEXT,
+                        pszText: PWSTR(buf.as_mut_ptr()),
+                        cchTextMax: buf.len() as i32,
+                        ..Default::default()
+                    };
                     unsafe {
-                        SendMessageW(header, HDM_GETITEMW, Some(WPARAM(i)), Some(LPARAM(&mut hd as *mut HDITEMW as isize)));
+                        SendMessageW(
+                            header,
+                            HDM_GETITEMW,
+                            Some(WPARAM(i)),
+                            Some(LPARAM(&mut hd as *mut HDITEMW as isize)),
+                        );
                     }
                     let len = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
                     String::from_utf16_lossy(&buf[..len])
@@ -2474,14 +2817,24 @@ mod tests {
         if let Some(combo) = item(page, IDC_FMT_ACTION) {
             unsafe {
                 SendMessageW(combo, CB_SETCURSEL, Some(WPARAM(1)), None);
-                SendMessageW(page, WM_COMMAND, Some(WPARAM(((CBN_SELCHANGE as usize) << 16) | IDC_FMT_ACTION as usize)), Some(LPARAM(combo.0 as isize)));
+                SendMessageW(
+                    page,
+                    WM_COMMAND,
+                    Some(WPARAM(((CBN_SELCHANGE as usize) << 16) | IDC_FMT_ACTION as usize)),
+                    Some(LPARAM(combo.0 as isize)),
+                );
             }
         }
         set_check(page, IDC_FMT_SAVE, false);
         h.click(PAGE_FORMAT, IDC_FMT_SAVE);
         assert_eq!(
             h.ctx().formats.borrow()[3],
-            FormatRow { name: "HTML Format".into(), action: FilterAction::Ignore, save: false, limit_text: "2048".into() }
+            FormatRow {
+                name: "HTML Format".into(),
+                action: FilterAction::Ignore,
+                save: false,
+                limit_text: "2048".into()
+            }
         );
         assert_eq!((0..4).map(|s| cell(list, 3, s)).collect::<Vec<_>>(), ["HTML Format", "無視", "しない", "2048"]);
         assert_eq!(get_text(page, IDC_FMT_LIMIT_SIZE), "= 2.0 KB");
@@ -2513,7 +2866,10 @@ mod tests {
         let wpage = h.pages()[PAGE_WINDOW];
         let wlist = h.list(PAGE_WINDOW);
         h.click(PAGE_WINDOW, IDC_WIN_ADD);
-        assert_eq!(h.ctx().windows.borrow().last().cloned().map(|w| (w.title, w.class_name, w.ignore)), Some((String::new(), String::new(), true)));
+        assert_eq!(
+            h.ctx().windows.borrow().last().cloned().map(|w| (w.title, w.class_name, w.ignore)),
+            Some((String::new(), String::new(), true))
+        );
         assert_eq!(selected_row(wlist), Some(3));
         set_text(wpage, IDC_WIN_CLASS, "CabinetWClass");
         assert_eq!(h.ctx().windows.borrow()[3].class_name, "CabinetWClass");
@@ -2549,7 +2905,10 @@ mod tests {
         select_row(wlist, Some(0));
         set_text(wpage, IDC_WIN_TITLE, "メモ帳2");
         select_row(wlist, Some(1));
-        assert_eq!((get_text(wpage, IDC_WIN_TITLE), get_text(wpage, IDC_WIN_CLASS)), (String::new(), "Notepad".to_string()));
+        assert_eq!(
+            (get_text(wpage, IDC_WIN_TITLE), get_text(wpage, IDC_WIN_CLASS)),
+            (String::new(), "Notepad".to_string())
+        );
         assert!(!get_check(wpage, IDC_WIN_IGNORE));
         let rows = h.ctx().windows.borrow().clone();
         assert_eq!(rows[0].title, "メモ帳2");
@@ -2655,7 +3014,13 @@ mod tests {
         select_row(h.list(PAGE_FORMAT), Some(0));
         let alt = |ch: char| {
             let focus = unsafe { GetFocus() };
-            let msg = MSG { hwnd: focus, message: WM_SYSCHAR, wParam: WPARAM(ch as usize), lParam: LPARAM(1 << 29), ..Default::default() };
+            let msg = MSG {
+                hwnd: focus,
+                message: WM_SYSCHAR,
+                wParam: WPARAM(ch as usize),
+                lParam: LPARAM(1 << 29),
+                ..Default::default()
+            };
             assert!(is_dialog_message(&msg), "Alt+{ch} を設定画面が処理しない");
         };
         unsafe {
@@ -2670,7 +3035,12 @@ mod tests {
         assert_eq!(unsafe { GetFocus() }, name, "Alt+N で形式名へ移らない");
 
         for message in [WM_KEYDOWN, WM_CHAR] {
-            let msg = MSG { hwnd: name, message, wParam: WPARAM(if message == WM_KEYDOWN { VK_RETURN.0 as usize } else { 13 }), ..Default::default() };
+            let msg = MSG {
+                hwnd: name,
+                message,
+                wParam: WPARAM(if message == WM_KEYDOWN { VK_RETURN.0 as usize } else { 13 }),
+                ..Default::default()
+            };
             let _ = is_dialog_message(&msg);
         }
         assert_eq!(h.calls.borrow().len(), 1, "形式名の欄の Enter で OK にならない");
@@ -2729,7 +3099,9 @@ mod tests {
                 };
                 let _ = is_dialog_message(&msg);
                 let after = h.read(&base).map(|c| toml::to_string(&c).unwrap());
-                tried.push(format!("ページ {index} Alt+{key}（{text}、次 id={}）", unsafe { GetDlgCtrlID(next) }));
+                tried.push(format!("ページ {index} Alt+{key}（{text}、次 id={}）", unsafe {
+                    GetDlgCtrlID(next)
+                }));
                 assert!(h.calls.borrow().is_empty(), "{}: OK になった", tried.last().unwrap());
                 assert_eq!(before, after, "{}: 設定が変わった", tried.last().unwrap());
             }
@@ -2747,7 +3119,11 @@ mod tests {
         let h = Harness::open(unusual(), || Ok(()));
         for rl in &ROW_LISTS {
             let list = h.list(rl.page);
-            let widths = || (0..rl.columns.len()).map(|i| unsafe { SendMessageW(list, LVM_GETCOLUMNWIDTH, Some(WPARAM(i)), None) }.0).collect::<Vec<_>>();
+            let widths = || {
+                (0..rl.columns.len())
+                    .map(|i| unsafe { SendMessageW(list, LVM_GETCOLUMNWIDTH, Some(WPARAM(i)), None) }.0)
+                    .collect::<Vec<_>>()
+            };
             let fitted = widths();
             let mut rc = RECT::default();
             unsafe {
@@ -2810,13 +3186,16 @@ mod tests {
             for _ in 0..(expected.len() + 6) * 2 {
                 let focus = unsafe { GetFocus() };
                 seen.insert(focus.0 as isize);
-                let msg = MSG { hwnd: focus, message: WM_KEYDOWN, wParam: WPARAM(VK_TAB.0 as usize), ..Default::default() };
+                let msg =
+                    MSG { hwnd: focus, message: WM_KEYDOWN, wParam: WPARAM(VK_TAB.0 as usize), ..Default::default() };
                 assert!(is_dialog_message(&msg), "Tab を設定画面が処理しない");
             }
             for c in &expected {
                 // コンボボックスはフォーカスが中の編集欄に移ることがあるので、子も含めて見る
                 let hit = seen.contains(&(c.0 as isize)) || children(*c).iter().any(|k| seen.contains(&(k.0 as isize)));
-                assert!(hit, "ページ {index}: id={} に Tab で届かない", unsafe { windows::Win32::UI::WindowsAndMessaging::GetDlgCtrlID(*c) });
+                assert!(hit, "ページ {index}: id={} に Tab で届かない", unsafe {
+                    windows::Win32::UI::WindowsAndMessaging::GetDlgCtrlID(*c)
+                });
             }
         }
 
@@ -2834,7 +3213,8 @@ mod tests {
             unsafe {
                 let _ = SetKeyboardState(&state);
             }
-            let msg = MSG { hwnd: pages[0], message: WM_KEYDOWN, wParam: WPARAM(VK_TAB.0 as usize), ..Default::default() };
+            let msg =
+                MSG { hwnd: pages[0], message: WM_KEYDOWN, wParam: WPARAM(VK_TAB.0 as usize), ..Default::default() };
             let handled = pre_translate(&msg);
             unsafe {
                 let _ = SetKeyboardState(&saved);

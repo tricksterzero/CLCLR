@@ -40,7 +40,12 @@ pub(super) fn can_open_dialog(ctx: &WindowCtx) -> bool {
 /// ウィンドウに合わせて位置を決める。`config` のフラグに足す）・`pfCallback`・`lpCallbackData` はここで入れる。
 /// 呼んでから `TDN_CREATED` までを開きかけとして追跡し（`dialog_opening`。その間の閉じる要求は `dialog_cancel` に
 /// 残り、ウィンドウができたら閉じる）、閉じた後に追跡を解いて自分を起こす（表示中に保留した処理を行わせる）。
-pub(super) fn run_task_dialog(hwnd: HWND, ctx: &WindowCtx, mut config: TASKDIALOGCONFIG, pressed: Option<&mut i32>) -> WinResult<()> {
+pub(super) fn run_task_dialog(
+    hwnd: HWND,
+    ctx: &WindowCtx,
+    mut config: TASKDIALOGCONFIG,
+    pressed: Option<&mut i32>,
+) -> WinResult<()> {
     config.cbSize = std::mem::size_of::<TASKDIALOGCONFIG>() as u32;
     config.hwndParent = hwnd;
     // `TASKDIALOGCONFIG` は詰めた構造体（packed）なので、`|=` でフィールドの参照を作らず、読んでから入れ直す
@@ -234,7 +239,9 @@ pub fn show_folder_report(hwnd: HWND, report: &FolderReport) -> FolderChoice {
         pszMainInstruction: w!("保存先のフォルダの権限を見直してください"),
         pszContent: PCWSTR(content.as_ptr()),
         pszExpandedInformation: optional_text(&details),
-        pszFooter: w!("拒否の設定を含めた実際のアクセスまでは確かめていません。この確認は「設定」の「全般」で止められます。"),
+        pszFooter: w!(
+            "拒否の設定を含めた実際のアクセスまでは確かめていません。この確認は「設定」の「全般」で止められます。"
+        ),
         cButtons: buttons.len() as u32,
         pButtons: buttons.as_ptr(),
         nDefaultButton: FOLDER_CONTINUE,
@@ -315,7 +322,9 @@ pub(crate) fn folder_report_text(report: &FolderReport) -> (String, String) {
         let what = match f.concern {
             Concern::Read => format!("{} が中身を読めます", names(&f.sids)),
             Concern::Write => format!("{} が書き換え・削除をできます", names(&f.sids)),
-            Concern::Inherit => format!("中に作るファイル・フォルダで、{} に読み取りか書き込みが許可されます", names(&f.sids)),
+            Concern::Inherit => {
+                format!("中に作るファイル・フォルダで、{} に読み取りか書き込みが許可されます", names(&f.sids))
+            }
             Concern::Replace => format!("{} が、このフォルダかその中の項目を削除・改名できます", names(&f.sids)),
             Concern::Permissions => format!("{} が権限・所有者を変えられます", names(&f.sids)),
             Concern::Owner => format!("所有者が {} です（所有者は権限を変えられます）", names(&f.sids)),
@@ -325,11 +334,18 @@ pub(crate) fn folder_report_text(report: &FolderReport) -> (String, String) {
     });
     let unverified = report.unverified.iter().map(|u| match u {
         Unverified::Remote => "ネットワーク上のフォルダなので、権限を確かめられません".to_string(),
-        Unverified::NoAcl => "このドライブ（FAT・exFAT など）は権限を設定できないため、誰でも読み書きできます".to_string(),
-        Unverified::OtherPath(actual) => {
-            format!("実際のパス（{}）が、起動したパスと違います（リンク・別名のドライブを経由しています）", actual.display())
+        Unverified::NoAcl => {
+            "このドライブ（FAT・exFAT など）は権限を設定できないため、誰でも読み書きできます".to_string()
         }
-        Unverified::Link(path) => format!("{}: リンク（ジャンクション・シンボリックリンクなど）なので、確かめていません", path.display()),
+        Unverified::OtherPath(actual) => {
+            format!(
+                "実際のパス（{}）が、起動したパスと違います（リンク・別名のドライブを経由しています）",
+                actual.display()
+            )
+        }
+        Unverified::Link(path) => {
+            format!("{}: リンク（ジャンクション・シンボリックリンクなど）なので、確かめていません", path.display())
+        }
         Unverified::Unreadable { path, error } => format!("{}: 権限を読めません（{error}）", path.display()),
         Unverified::UnknownAce(path) => format!("{}: 解釈できない種類の権限の設定があります", path.display()),
     });
@@ -401,7 +417,8 @@ pub(super) fn data_report_text(report: &DataReport) -> (String, String) {
         details.push(list_names("参照されないファイル", report.orphans.iter().map(|f| format!("blobs\\{}", f.name))));
     }
     if !report.missing.is_empty() {
-        let names = report.missing.iter().map(|m| format!("{}: {}", if m.pinned { "ピン留め" } else { "履歴" }, m.label));
+        let names =
+            report.missing.iter().map(|m| format!("{}: {}", if m.pinned { "ピン留め" } else { "履歴" }, m.label));
         details.push(list_names("データが欠けた項目", names));
     }
     if !report.temps.is_empty() {
@@ -434,8 +451,11 @@ pub(super) fn clean_result_text(result: &CleanResult) -> (String, String) {
     if !result.failures.is_empty() {
         content.push_str(&format!("\n\n消せなかったものが {} 件あります（詳細）。", result.failures.len()));
     }
-    let details =
-        if result.failures.is_empty() { String::new() } else { list_names("消せなかったもの", result.failures.iter().cloned()) };
+    let details = if result.failures.is_empty() {
+        String::new()
+    } else {
+        list_names("消せなかったもの", result.failures.iter().cloned())
+    };
     (content, details)
 }
 
@@ -536,7 +556,9 @@ pub(super) unsafe extern "system" fn name_dialog_proc(dialog: HWND, msg: u32, wp
             WM_COMMAND => {
                 let id = (wparam.0 & 0xFFFF) as i32;
                 if id == IDOK.0 {
-                    if let (Some(state), Ok(edit)) = (state(), GetDlgItem(Some(dialog), crate::native::settings::IDC_RENAME_NAME)) {
+                    if let (Some(state), Ok(edit)) =
+                        (state(), GetDlgItem(Some(dialog), crate::native::settings::IDC_RENAME_NAME))
+                    {
                         let mut buf = [0u16; NAME_MAX_LEN + 1];
                         let len = GetWindowTextW(edit, &mut buf).max(0) as usize;
                         state.result = Some(String::from_utf16_lossy(&buf[..len]));

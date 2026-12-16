@@ -148,19 +148,13 @@ impl GeneralConfig {
     /// 使えなくならないよう下限へ補正する
     #[allow(dead_code, reason = "今の設定画面は大きさが固定で使わない（設定ファイルの互換のため残す）")]
     pub fn settings_size(&self) -> [u32; 2] {
-        [
-            self.settings_width.max(SETTINGS_MIN_WIDTH),
-            self.settings_height.max(SETTINGS_MIN_HEIGHT),
-        ]
+        [self.settings_width.max(SETTINGS_MIN_WIDTH), self.settings_height.max(SETTINGS_MIN_HEIGHT)]
     }
 
     /// 起動時に使うビューアのウィンドウサイズ。手編集などで下限を下回る値が
     /// 入っていても、ウィンドウが使えなくならないよう下限へ補正する
     pub fn viewer_size(&self) -> [f32; 2] {
-        [
-            self.viewer_width.max(VIEWER_MIN_WIDTH) as f32,
-            self.viewer_height.max(VIEWER_MIN_HEIGHT) as f32,
-        ]
+        [self.viewer_width.max(VIEWER_MIN_WIDTH) as f32, self.viewer_height.max(VIEWER_MIN_HEIGHT) as f32]
     }
 }
 
@@ -204,12 +198,7 @@ pub struct MenuTooltipConfig {
 
 impl Default for MenuTooltipConfig {
     fn default() -> Self {
-        Self {
-            enabled: true,
-            delay_ms: 500,
-            max_chars: 1024,
-            max_lines: 20,
-        }
+        Self { enabled: true, delay_ms: 500, max_chars: 1024, max_lines: 20 }
     }
 }
 
@@ -259,22 +248,14 @@ pub struct Hotkey {
 
 impl Default for Hotkey {
     fn default() -> Self {
-        Self {
-            enabled: false,
-            modifiers: Vec::new(),
-            key: String::new(),
-        }
+        Self { enabled: false, modifiers: Vec::new(), key: String::new() }
     }
 }
 
 impl Default for HotkeyConfig {
     fn default() -> Self {
         Self {
-            popup_menu: Hotkey {
-                enabled: true,
-                modifiers: vec!["alt".to_string()],
-                key: "C".to_string(),
-            },
+            popup_menu: Hotkey { enabled: true, modifiers: vec!["alt".to_string()], key: "C".to_string() },
             auto_paste: true,
             menu_max_items: 20,
             menu_pinned_first: false,
@@ -290,13 +271,9 @@ impl Default for HotkeyConfig {
 impl HotkeyConfig {
     /// 二度押しアクションが1つでも有効か（キーフックを張るかの判定）。
     pub fn any_double_press(&self) -> bool {
-        [
-            self.double_press_ctrl,
-            self.double_press_shift,
-            self.double_press_alt,
-        ]
-        .iter()
-        .any(|a| *a != DoublePressAction::None)
+        [self.double_press_ctrl, self.double_press_shift, self.double_press_alt]
+            .iter()
+            .any(|a| *a != DoublePressAction::None)
     }
 }
 
@@ -369,11 +346,7 @@ impl HistoryConfig {
     /// 少なすぎるとフォルダが消える罠があった（tool_history readme記載）。導出に
     /// することでこの不整合を構造的に無くす
     pub fn effective_max(&self) -> u32 {
-        if self.grouping.enabled {
-            self.grouping.total()
-        } else {
-            self.max
-        }
+        if self.grouping.enabled { self.grouping.total() } else { self.max }
     }
 }
 
@@ -622,7 +595,8 @@ impl Config {
             issues.push(ConfigIssue {
                 field: "hotkey.popup_menu.key",
                 row: None,
-                message: "ホットキーのキー欄には半角英数字1文字を入力してください（現在の値では登録されません）".to_string(),
+                message: "ホットキーのキー欄には半角英数字1文字を入力してください（現在の値では登録されません）"
+                    .to_string(),
             });
         }
         // TOML の整数は符号付き64ビット（形式ごとの上限と同じ）
@@ -840,7 +814,6 @@ fn merge_value(base: &toml::Value, draft: &toml::Value, current: &toml::Value) -
 }
 
 impl Config {
-
     /// フォアグラウンドウィンドウのタイトル/クラス名がignoreフィルタに一致するか判定する。
     /// タイトルは部分一致、クラス名は完全一致（クラス名は固定文字列のため揺れがない）。
     /// title/class_nameが両方空のフィルタは「条件未指定」として無視する（どのウィンドウにも
@@ -878,7 +851,6 @@ mod tests {
         fs::write(&path, "[general\n").unwrap();
         let message = Config::load(&path).unwrap_err().to_string();
         assert!(message.starts_with("書式が正しくありません（1 行目、"), "{message}");
-
     }
 
     /// 無いときだけ既定の設定。あるのに読めない（ここではフォルダ）ときは既定にせず誤りを返す（読めない設定で
@@ -924,7 +896,8 @@ mod tests {
         assert_eq!(c.size_limit("CF_UNICODETEXT"), 32 * 1024 * 1024);
         assert_eq!(c.size_limit("CF_DIB"), 256 * 1024 * 1024);
         assert_eq!(c.size_limit("CF_HDROP"), 1024 * 1024);
-        let text = "[[format_filters]]\nformat_name = \"CF_UNICODETEXT\"\naction = \"add\"\nsave = true\nlimit_size = 0\n";
+        let text =
+            "[[format_filters]]\nformat_name = \"CF_UNICODETEXT\"\naction = \"add\"\nsave = true\nlimit_size = 0\n";
         let saved: Config = toml::from_str(text).unwrap();
         assert_eq!(saved.size_limit("CF_UNICODETEXT"), 0);
     }
@@ -1023,7 +996,11 @@ mod tests {
         assert_eq!(cfg.hotkey.double_press_shift, DoublePressAction::MenuHistory);
         assert_eq!(cfg.hotkey.double_press_alt, DoublePressAction::Viewer);
         let text = toml::to_string(&cfg).unwrap();
-        assert!(text.contains("double_press_ctrl = \"menu_pinned\"") && text.contains("double_press_shift = \"menu_history\""), "{text}");
+        assert!(
+            text.contains("double_press_ctrl = \"menu_pinned\"")
+                && text.contains("double_press_shift = \"menu_history\""),
+            "{text}"
+        );
         let back: Config = toml::from_str(&text).unwrap();
         assert_eq!(back.hotkey.double_press_ctrl, DoublePressAction::MenuPinned);
         assert_eq!(back.hotkey.double_press_shift, DoublePressAction::MenuHistory);
@@ -1065,7 +1042,9 @@ mod tests {
         assert_eq!(Config::default().hotkey.menu_position, MenuPosition::CaretUia);
         let cfg: Config = toml::from_str("[hotkey]\nmenu_max_items = 7\n").unwrap();
         assert_eq!(cfg.hotkey.menu_position, MenuPosition::CaretUia);
-        for (value, name) in [(MenuPosition::CaretUia, "caret_uia"), (MenuPosition::Caret, "caret"), (MenuPosition::Mouse, "mouse")] {
+        for (value, name) in
+            [(MenuPosition::CaretUia, "caret_uia"), (MenuPosition::Caret, "caret"), (MenuPosition::Mouse, "mouse")]
+        {
             let mut cfg = Config::default();
             cfg.hotkey.menu_position = value;
             let text = toml::to_string(&cfg).unwrap();
@@ -1077,8 +1056,7 @@ mod tests {
 
     #[test]
     fn partial_tooltip_section_keeps_other_defaults() {
-        let cfg: Config =
-            toml::from_str("[hotkey.tooltip]\nenabled = false\ndelay_ms = 250\n").unwrap();
+        let cfg: Config = toml::from_str("[hotkey.tooltip]\nenabled = false\ndelay_ms = 250\n").unwrap();
         assert!(!cfg.hotkey.tooltip.enabled);
         assert_eq!(cfg.hotkey.tooltip.delay_ms, 250);
         assert_eq!(cfg.hotkey.tooltip.max_chars, 1024);
@@ -1155,10 +1133,7 @@ mod tests {
         let mut general = GeneralConfig::default();
         general.settings_width = 0;
         general.settings_height = 10;
-        assert_eq!(
-            general.settings_size(),
-            [SETTINGS_MIN_WIDTH, SETTINGS_MIN_HEIGHT]
-        );
+        assert_eq!(general.settings_size(), [SETTINGS_MIN_WIDTH, SETTINGS_MIN_HEIGHT]);
     }
 
     #[test]
@@ -1166,19 +1141,11 @@ mod tests {
         let mut general = GeneralConfig::default();
         general.viewer_width = 10;
         general.viewer_height = 0;
-        assert_eq!(
-            general.viewer_size(),
-            [VIEWER_MIN_WIDTH as f32, VIEWER_MIN_HEIGHT as f32]
-        );
+        assert_eq!(general.viewer_size(), [VIEWER_MIN_WIDTH as f32, VIEWER_MIN_HEIGHT as f32]);
     }
 
     fn format_filter(name: &str, action: FilterAction, save: bool, limit_size: u64) -> FormatFilter {
-        FormatFilter {
-            format_name: name.to_string(),
-            action,
-            save,
-            limit_size,
-        }
+        FormatFilter { format_name: name.to_string(), action, save, limit_size }
     }
 
     #[test]
@@ -1249,11 +1216,7 @@ mod tests {
     }
 
     fn filter(title: &str, class_name: &str, ignore: bool) -> WindowFilter {
-        WindowFilter {
-            title: title.to_string(),
-            class_name: class_name.to_string(),
-            ignore,
-        }
+        WindowFilter { title: title.to_string(), class_name: class_name.to_string(), ignore }
     }
 
     /// 回帰: `ui/settings.rs`の「フィルタを追加」ボタンが生成する
@@ -1396,7 +1359,10 @@ mod tests {
         );
         let issues = c.validate();
         assert_eq!(issues[0].message, "形式フィルタの 2 行目: 形式名を入力してください");
-        assert_eq!(issues[1].message, "形式フィルタの 5 行目: 形式名「CF_TEXT」は 1 行目と同じです（最初の行だけが使われます）");
+        assert_eq!(
+            issues[1].message,
+            "形式フィルタの 5 行目: 形式名「CF_TEXT」は 1 行目と同じです（最初の行だけが使われます）"
+        );
         assert_eq!(issues[2].message, "ウィンドウフィルタの 1 行目: タイトルかクラス名を入力してください");
         assert!(Config::default().validate().iter().all(|i| i.row.is_none()));
     }
@@ -1463,14 +1429,20 @@ mod tests {
     #[test]
     fn merge_edit_reads_back_same_as_value_try_into() {
         let mut c = unusual_config();
-        let tricky = ["\"quoted\" \\ back", "改行\nと\tタブ\r\n", "制御\u{1}\u{7f}文字", "'''\"\"\"", "  前後の空白  ", ""];
+        let tricky =
+            ["\"quoted\" \\ back", "改行\nと\tタブ\r\n", "制御\u{1}\u{7f}文字", "'''\"\"\"", "  前後の空白  ", ""];
         c.tools.text.quote_char = tricky[0].to_string();
         c.tools.text.put_text_open = tricky[1].to_string();
         c.tools.text.put_text_close = tricky[2].to_string();
         c.history.grouping.folder_name_format = tricky[3].to_string();
         c.tools.text.time_format = tricky[4].to_string();
         for (i, s) in tricky.iter().enumerate() {
-            c.format_filters.push(format_filter(&format!("F{i}{s}"), FilterAction::Ignore, i % 2 == 0, i as u64 * 1000));
+            c.format_filters.push(format_filter(
+                &format!("F{i}{s}"),
+                FilterAction::Ignore,
+                i % 2 == 0,
+                i as u64 * 1000,
+            ));
             c.window_filters.push(filter(s, &format!("C{i}{s}"), i % 2 == 1));
         }
         c.format_filters.push(format_filter("MAX", FilterAction::Add, true, i64::MAX as u64));

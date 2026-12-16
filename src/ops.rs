@@ -394,9 +394,8 @@ impl Core {
     /// blob を消す（失敗したらメモリも blob も変えない）。
     pub fn delete_pinned(&self, id: Uuid) -> Result<(), OpError> {
         let scope = self.begin()?;
-        let removed = self.edit_pinned(&scope, |nodes| {
-            store::remove_node(nodes, id).map(Some).ok_or(OpError::NotFound)
-        })?;
+        let removed =
+            self.edit_pinned(&scope, |nodes| store::remove_node(nodes, id).map(Some).ok_or(OpError::NotFound))?;
         if let Some(node) = removed {
             let mut metas = Vec::new();
             store::collect_item_metas(&node, &mut metas);
@@ -642,7 +641,8 @@ impl Core {
         // (b) データが欠けた項目。1件ずつ、メモリから除いてインデックス・pinned.toml を書き直す（1件の途中では
         // 止めず、件と件の間で終了の要求を確かめる）
         let planned: HashSet<(Uuid, bool)> = plan.missing.iter().map(|m| (m.id, m.pinned)).collect();
-        let targets: Vec<&MissingItem> = scan.report.missing.iter().filter(|m| planned.contains(&(m.id, m.pinned))).collect();
+        let targets: Vec<&MissingItem> =
+            scan.report.missing.iter().filter(|m| planned.contains(&(m.id, m.pinned))).collect();
         // インデックス・pinned.toml から消せた項目（blob を消す候補）
         let mut removed_history: Vec<EntryMeta> = Vec::new();
         let mut removed_pinned: Vec<EntryMeta> = Vec::new();
@@ -663,9 +663,10 @@ impl Core {
                         result.items_removed += 1;
                         store::collect_item_metas(&node, &mut removed_pinned);
                     }
-                    Err(e) => result
-                        .failures
-                        .push(format!("pinned.toml を書けないため、ピン留めの「{}」を消していません: {e}", target.label)),
+                    Err(e) => result.failures.push(format!(
+                        "pinned.toml を書けないため、ピン留めの「{}」を消していません: {e}",
+                        target.label
+                    )),
                 }
             } else {
                 let Some(item) = self.with_service(|s| s.remove_item(target.id))? else {
@@ -697,7 +698,12 @@ impl Core {
         let disk_history = scan.disk_history.iter().filter(|m| !removed_history_ids.contains(&m.id));
         let disk_pinned = scan.disk_pinned.iter().filter(|m| !removed_pinned_ids.contains(&m.id));
         let protected = reference_keys(
-            history_now.iter().chain(&pinned_now).chain(disk_history).chain(disk_pinned).chain(&scope.ops.pending_removals),
+            history_now
+                .iter()
+                .chain(&pinned_now)
+                .chain(disk_history)
+                .chain(disk_pinned)
+                .chain(&scope.ops.pending_removals),
         );
         removed_history.extend(removed_pinned);
         if !self.remove_unprotected_blobs(&removed_history, &protected, &mut result) {
@@ -708,7 +714,12 @@ impl Core {
 
     /// 消した項目の blob・サムネイルのうち、`protected` に無いものを消す（もう無いものは何もしない）。終了の要求が
     /// 来たら途中でやめて false（残った blob は参照されないので、次のチェックで見つかる）。
-    fn remove_unprotected_blobs(&self, metas: &[EntryMeta], protected: &HashSet<String>, result: &mut CleanResult) -> bool {
+    fn remove_unprotected_blobs(
+        &self,
+        metas: &[EntryMeta],
+        protected: &HashSet<String>,
+        result: &mut CleanResult,
+    ) -> bool {
         for meta in metas {
             for name in meta.formats.iter().flat_map(|f| f.file_names()) {
                 self.hook("clean:blob");
@@ -819,11 +830,7 @@ impl Core {
                         if now >= deadline {
                             return Err(OpError::TimedOut);
                         }
-                        self.inner
-                            .drained
-                            .wait_timeout(admission, deadline - now)
-                            .unwrap_or_else(|p| p.into_inner())
-                            .0
+                        self.inner.drained.wait_timeout(admission, deadline - now).unwrap_or_else(|p| p.into_inner()).0
                     }
                 };
             }
@@ -933,7 +940,14 @@ impl DataScan {
     /// 走査の時点で参照されている blob・サムネイルの名前（比べるための小文字。メモリ・ディスクのインデックス・
     /// 消し直し待ちのすべて）。
     fn references(&self) -> HashSet<String> {
-        reference_keys(self.history.iter().chain(&self.pinned).chain(&self.disk_history).chain(&self.disk_pinned).chain(&self.pending))
+        reference_keys(
+            self.history
+                .iter()
+                .chain(&self.pinned)
+                .chain(&self.disk_history)
+                .chain(&self.disk_pinned)
+                .chain(&self.pending),
+        )
     }
 }
 
@@ -1188,9 +1202,11 @@ pub(crate) mod tests {
         expected.sort();
         assert_eq!(missing, expected);
         assert!(report.missing.iter().any(|m| m.label == "欠ける"));
-        let mut temps: Vec<(TempPlace, String, u64)> = report.temps.iter().map(|t| (t.place, t.name.clone(), t.size)).collect();
+        let mut temps: Vec<(TempPlace, String, u64)> =
+            report.temps.iter().map(|t| (t.place, t.name.clone(), t.size)).collect();
         temps.sort_by(|a, b| a.1.cmp(&b.1));
-        let mut expected = vec![(TempPlace::Blobs, blob_temp.clone(), 4), (TempPlace::DataDir, "pinned.toml.tmp".to_string(), 5)];
+        let mut expected =
+            vec![(TempPlace::Blobs, blob_temp.clone(), 4), (TempPlace::DataDir, "pinned.toml.tmp".to_string(), 5)];
         expected.sort_by(|a, b| a.1.cmp(&b.1));
         assert_eq!(temps, expected);
         let mut ignored = report.ignored.clone();
@@ -1255,7 +1271,8 @@ pub(crate) mod tests {
             size: 0,
             thumb: None,
         };
-        let meta = |formats| EntryMeta { id: Uuid::new_v4(), title: None, modified: 0.0, hash: 0, preview: None, formats };
+        let meta =
+            |formats| EntryMeta { id: Uuid::new_v4(), title: None, modified: 0.0, hash: 0, preview: None, formats };
         let broken = meta(vec![format(&shared), format(&gone)]);
         let other = meta(vec![format(&shared)]);
         storage.save_history_index(&[broken.clone(), other.clone()]).unwrap();
@@ -1264,7 +1281,9 @@ pub(crate) mod tests {
         assert_eq!(plan.missing.iter().map(|m| m.id).collect::<Vec<_>>(), [broken.id]);
         assert!(plan.orphans.is_empty());
         core.clean_data(&plan).unwrap();
-        assert!(core.read(|s| s.history.get_by_id(broken.id).is_none() && s.history.get_by_id(other.id).is_some()).unwrap());
+        assert!(
+            core.read(|s| s.history.get_by_id(broken.id).is_none() && s.history.get_by_id(other.id).is_some()).unwrap()
+        );
         assert!(dir.join("blobs").join(&shared).exists(), "残る項目が使う blob を消した");
     }
 
@@ -1383,7 +1402,8 @@ pub(crate) mod tests {
         let orphan = format!("{}_0.bin", Uuid::new_v4());
         write_blob(&dir, &orphan, b"abc");
         let plan = core.check_data().unwrap();
-        let outside = EntryMeta { id: Uuid::new_v4(), title: None, modified: 0.0, hash: 0, preview: None, formats: vec![] };
+        let outside =
+            EntryMeta { id: Uuid::new_v4(), title: None, modified: 0.0, hash: 0, preview: None, formats: vec![] };
         core.storage().save_history_index(&[broken.clone(), outside]).unwrap();
         assert!(matches!(core.clean_data(&plan), Err(OpError::DataChanged)));
         assert!(dir.join("blobs").join(&orphan).exists());
@@ -1521,13 +1541,15 @@ pub(crate) mod tests {
         core.capture(data).unwrap();
         core.pin(front_id(&core), None).unwrap();
         let find = |id: Uuid| core.read(|s| store::find_item(&s.pinned, id).cloned()).flatten().unwrap();
-        let text_id = core.read(|s| match &s.pinned[0] {
-            PinnedNode::Folder(f) => match &f.children[0] {
-                PinnedNode::Item(meta) => meta.id,
-                PinnedNode::Folder(_) => unreachable!(),
-            },
-            PinnedNode::Item(_) => unreachable!(),
-        }).unwrap();
+        let text_id = core
+            .read(|s| match &s.pinned[0] {
+                PinnedNode::Folder(f) => match &f.children[0] {
+                    PinnedNode::Item(meta) => meta.id,
+                    PinnedNode::Folder(_) => unreachable!(),
+                },
+                PinnedNode::Item(_) => unreachable!(),
+            })
+            .unwrap();
         let data_id = pinned_item(&core, 1).id;
         assert_eq!(find(text_id).title.as_deref(), Some("一行目"));
         assert_eq!(find(data_id).title, None);

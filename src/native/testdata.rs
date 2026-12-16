@@ -15,7 +15,7 @@ use std::sync::{Arc, RwLock};
 use std::time::{Duration, SystemTime};
 
 use crate::config::Config;
-use crate::data::{utf16_bytes, Entry, Format};
+use crate::data::{Entry, Format, utf16_bytes};
 use crate::ops::Core;
 use crate::store::{PinnedFolder, PinnedNode};
 
@@ -96,12 +96,30 @@ fn hdrop(paths: &[String]) -> Format {
 }
 
 const JA_WORDS: [&str; 12] = [
-    "クリップボード", "履歴", "日本語の文章", "東京都千代田区", "会議の議事録", "メモ",
-    "設定を保存しました", "よろしくお願いいたします", "変換候補", "全角・半角", "①から⑩", "𠮷野家",
+    "クリップボード",
+    "履歴",
+    "日本語の文章",
+    "東京都千代田区",
+    "会議の議事録",
+    "メモ",
+    "設定を保存しました",
+    "よろしくお願いいたします",
+    "変換候補",
+    "全角・半角",
+    "①から⑩",
+    "𠮷野家",
 ];
 const EN_WORDS: [&str; 10] = [
-    "clipboard", "history", "Rust", "Win32", "ListView", "owner draw", "virtual list", "search",
-    "preview", "manifest",
+    "clipboard",
+    "history",
+    "Rust",
+    "Win32",
+    "ListView",
+    "owner draw",
+    "virtual list",
+    "search",
+    "preview",
+    "manifest",
 ];
 
 /// i 番目（古い順）のエントリの形式を作る。
@@ -125,8 +143,7 @@ fn formats_for(i: usize, rng: &mut Lcg) -> Vec<Format> {
         // 50件ごとにファイル一覧
         _ if i % 50 == 11 => {
             let n = 1 + (i / 50) % 5;
-            let paths: Vec<String> =
-                (0..n).map(|k| format!("C:\\Users\\test\\Documents\\資料{i}_{k}.txt")).collect();
+            let paths: Vec<String> = (0..n).map(|k| format!("C:\\Users\\test\\Documents\\資料{i}_{k}.txt")).collect();
             vec![hdrop(&paths)]
         }
         // それ以外は短いテキスト（日本語・英語・複数行を混ぜる。重複で消えないよう番号を入れる）
@@ -152,9 +169,7 @@ fn formats_for(i: usize, rng: &mut Lcg) -> Vec<Format> {
 #[test]
 #[ignore = "検証用データを生成するときだけ手動で実行する（CLCLR_GEN_DIR が必要）"]
 fn generate_test_data() {
-    let dir = std::path::PathBuf::from(
-        std::env::var_os("CLCLR_GEN_DIR").expect("CLCLR_GEN_DIR に出力先を指定する"),
-    );
+    let dir = std::path::PathBuf::from(std::env::var_os("CLCLR_GEN_DIR").expect("CLCLR_GEN_DIR に出力先を指定する"));
     if dir.exists() && std::fs::read_dir(&dir).unwrap().next().is_some() {
         panic!("出力先 {} が空でない（既存データを守るため中止）", dir.display());
     }

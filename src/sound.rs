@@ -6,8 +6,8 @@ use std::sync::Mutex;
 /// 追加音を鳴らす（監視のワーカーのスレッドから呼ばれる）。ファイル未指定・再生失敗時はシステム音にフォールバック
 /// （C版と同じ）。ファイルは `sound_file_path` の絶対パスで鳴らす。鳴らし終わるのは待たない（`SND_ASYNC`）。
 pub fn play_add_sound(sound_file: &str) {
-    use windows::core::PCWSTR;
     use windows::Win32::Media::Audio::{PlaySoundW, SND_ASYNC, SND_FILENAME, SND_NODEFAULT};
+    use windows::core::PCWSTR;
     // MessageBeepはwinuser.h由来だがwindows crateではDiagnostics::Debug配下
     use windows::Win32::System::Diagnostics::Debug::MessageBeep;
     use windows::Win32::UI::WindowsAndMessaging::MB_ICONASTERISK;
@@ -68,7 +68,11 @@ mod tests {
     fn sound_file_path_resolves_relative_names_to_exe_folder() {
         let base = crate::storage::base_dir();
         for relative in ["a.wav", r"sub\a.wav"] {
-            assert_eq!(sound_file_path(relative), Some(std::path::absolute(base.join(relative)).unwrap()), "{relative}");
+            assert_eq!(
+                sound_file_path(relative),
+                Some(std::path::absolute(base.join(relative)).unwrap()),
+                "{relative}"
+            );
         }
         let absolute = std::env::current_exe().unwrap().with_file_name("a.wav");
         assert_eq!(sound_file_path(absolute.to_str().unwrap()), Some(absolute));

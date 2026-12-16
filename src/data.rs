@@ -33,12 +33,7 @@ pub struct Entry {
 
 impl Entry {
     pub fn new(formats: Vec<Format>) -> Self {
-        Self {
-            id: Uuid::new_v4(),
-            title: None,
-            modified: SystemTime::now(),
-            formats,
-        }
+        Self { id: Uuid::new_v4(), title: None, modified: SystemTime::now(), formats }
     }
 
     /// 履歴の重複チェック用コンテンツハッシュ。形式名とバイト列だけを見て、
@@ -122,10 +117,7 @@ impl EntryKind {
 
 /// 文字列を CF_UNICODETEXT のバイト列（UTF-16LE・NUL終端）にする。
 pub fn utf16_bytes(text: &str) -> Vec<u8> {
-    text.encode_utf16()
-        .chain([0])
-        .flat_map(u16::to_le_bytes)
-        .collect()
+    text.encode_utf16().chain([0]).flat_map(u16::to_le_bytes).collect()
 }
 
 /// CF_UNICODETEXT（UTF-16LE・NUL終端）の文字を1つずつ返す（`utf16_text` と同じ文字。全文の文字列を
@@ -145,11 +137,7 @@ mod tests {
     use super::*;
 
     fn fmt(name: &str, data: &[u8]) -> Format {
-        Format {
-            format_name: name.to_string(),
-            format_id: 0,
-            data: data.to_vec(),
-        }
+        Format { format_name: name.to_string(), format_id: 0, data: data.to_vec() }
     }
 
     /// 1文字ずつ返す関数と文字列化は、NUL で止まり、対になっていないサロゲートを置き換え文字にする。
@@ -168,10 +156,7 @@ mod tests {
     #[test]
     fn utf16_bytes_encodes_utf16le_with_nul_terminator() {
         // 'A'=0x0041, 'B'=0x0042、末尾はNUL終端（いずれもリトルエンディアン）
-        assert_eq!(
-            utf16_bytes("AB"),
-            vec![0x41, 0x00, 0x42, 0x00, 0x00, 0x00]
-        );
+        assert_eq!(utf16_bytes("AB"), vec![0x41, 0x00, 0x42, 0x00, 0x00, 0x00]);
     }
 
     #[test]
@@ -218,7 +203,8 @@ mod tests {
 
     #[test]
     fn retain_text_only_keeps_text_or_leaves_entry_without_text() {
-        let mut both = Entry::new(vec![fmt("HTML Format", b"<b>x</b>"), fmt("CF_UNICODETEXT", b"x"), fmt("CF_DIB", b"d")]);
+        let mut both =
+            Entry::new(vec![fmt("HTML Format", b"<b>x</b>"), fmt("CF_UNICODETEXT", b"x"), fmt("CF_DIB", b"d")]);
         assert!(both.retain_text_only());
         let names: Vec<&str> = both.formats.iter().map(|f| f.format_name.as_str()).collect();
         assert_eq!(names, ["CF_UNICODETEXT"]);

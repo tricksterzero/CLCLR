@@ -11,9 +11,7 @@ fn main() {
     // バージョンは Cargo.toml の version から（version.h）
     println!("cargo:rerun-if-changed=Cargo.toml");
     generate_version_header();
-    embed_resource::compile("res/app.rc", embed_resource::NONE)
-        .manifest_required()
-        .unwrap();
+    embed_resource::compile("res/app.rc", embed_resource::NONE).manifest_required().unwrap();
     generate_resource_ids();
     limit_import_search_to_system32();
     mark_cet_compatible();
@@ -45,7 +43,8 @@ fn generate_version_header() {
         let value = std::env::var(name).unwrap();
         value.parse().unwrap_or_else(|_| panic!("{name} が 0〜65535 の数でない: {value}"))
     };
-    let (major, minor, patch) = (part("CARGO_PKG_VERSION_MAJOR"), part("CARGO_PKG_VERSION_MINOR"), part("CARGO_PKG_VERSION_PATCH"));
+    let (major, minor, patch) =
+        (part("CARGO_PKG_VERSION_MAJOR"), part("CARGO_PKG_VERSION_MINOR"), part("CARGO_PKG_VERSION_PATCH"));
     let header = format!(
         "// build.rs が Cargo.toml の version から作る。手で書き換えない。\n\
          #define CLCLR_VERSION_BIN {major},{minor},{patch},0\n\

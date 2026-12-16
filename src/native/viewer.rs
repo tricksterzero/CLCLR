@@ -19,130 +19,124 @@ use std::rc::Rc;
 use std::sync::mpsc::{Receiver, Sender};
 
 use windows::Win32::Graphics::Gdi::{
-    AlphaBlend, BeginPaint, CreateCompatibleDC, CreateDIBSection, DeleteDC, EndPaint, AC_SRC_ALPHA,
-    AC_SRC_OVER, BITMAPINFO, BITMAPINFOHEADER, BI_RGB, BLENDFUNCTION, DIB_RGB_COLORS, HBITMAP, HDC,
-    PAINTSTRUCT,
+    AC_SRC_ALPHA, AC_SRC_OVER, AlphaBlend, BI_RGB, BITMAPINFO, BITMAPINFOHEADER, BLENDFUNCTION, BeginPaint,
+    CreateCompatibleDC, CreateDIBSection, DIB_RGB_COLORS, DeleteDC, EndPaint, HBITMAP, HDC, PAINTSTRUCT,
 };
 use windows::Win32::UI::Controls::LVM_REDRAWITEMS;
 use windows::Win32::UI::WindowsAndMessaging::{GetParent, WM_ERASEBKGND, WM_PAINT};
 
-use crate::native::images::{ImageContent, ImageRequest, ImageSource, LoadedImage, Purpose, WantedPreview, WantedThumbs};
+use crate::native::images::{
+    ImageContent, ImageRequest, ImageSource, LoadedImage, Purpose, WantedPreview, WantedThumbs,
+};
 
-use windows::core::{w, HSTRING, PCWSTR, PWSTR, Result as WinResult};
-use windows::Win32::Foundation::{
-    GetLastError, ERROR_CLASS_ALREADY_EXISTS, HWND, LPARAM, LRESULT, RECT, WPARAM,
-};
-use windows::Win32::Graphics::Gdi::{
-    CreateFontIndirectW, DeleteObject, DrawTextW, FillRect, GetDC, GetStockObject, GetSysColor,
-    GetSysColorBrush, GetTextMetricsW, InvalidateRect, ReleaseDC, SelectObject, SetBkMode,
-    SetTextColor, COLOR_GRAYTEXT, COLOR_HIGHLIGHT, COLOR_HIGHLIGHTTEXT,
-    COLOR_WINDOW, COLOR_WINDOWTEXT, DEFAULT_GUI_FONT, DT_END_ELLIPSIS, DT_NOPREFIX, DT_SINGLELINE,
-    DT_VCENTER, FW_BOLD, HBRUSH, HFONT, TEXTMETRICW, TRANSPARENT,
-};
-use windows::Win32::System::LibraryLoader::GetModuleHandleW;
-use windows::Win32::UI::Controls::{
-    InitCommonControlsEx, DRAWITEMSTRUCT, HTREEITEM, ICC_LISTVIEW_CLASSES, ICC_TREEVIEW_CLASSES,
-    INITCOMMONCONTROLSEX, LVCF_WIDTH, LVCOLUMNW, LVIS_FOCUSED, LVIS_SELECTED, LVITEMW,
-    LVM_ENSUREVISIBLE, LVM_GETNEXTITEM, LVM_INSERTCOLUMNW, LVM_SETCOLUMNWIDTH, LVM_SETITEMCOUNT,
-    LVM_SETITEMSTATE, LVNI_SELECTED, LVSICF_NOSCROLL, LVS_NOCOLUMNHEADER,
-    LVS_OWNERDATA, LVS_OWNERDRAWFIXED, LVS_REPORT, LVS_SHOWSELALWAYS,
-    MEASUREITEMSTRUCT, NMHDR, NMTREEVIEWW, ODS_SELECTED, ODT_LISTVIEW, TVE_EXPAND,
-    TVGN_CARET, TVIF_PARAM, TVIF_TEXT, TVINSERTSTRUCTW, TVINSERTSTRUCTW_0, TVITEMW, TVI_LAST,
-    TVI_ROOT, TVM_DELETEITEM, TVM_EXPAND, TVM_INSERTITEMW, TVM_SELECTITEM, TVN_SELCHANGEDW,
-    TVS_HASBUTTONS, TVS_HASLINES, TVS_LINESATROOT, TVS_SHOWSELALWAYS, WC_LISTVIEWW, WC_TREEVIEWW,
-    EM_SETCUEBANNER, LVIF_STATE, LVN_ITEMCHANGED, LVN_ODSTATECHANGED, NMLISTVIEW, NMLVODSTATECHANGE,
-};
-use windows::Win32::UI::HiDpi::{GetDpiForSystem, GetDpiForWindow};
-use windows::Win32::UI::Controls::{ImageList_Create, ImageList_Destroy, HIMAGELIST, ILC_COLOR32, LVM_SETIMAGELIST, LVSIL_SMALL};
-use windows::Win32::UI::WindowsAndMessaging::{SetWindowPos, SWP_NOACTIVATE, SWP_NOZORDER, WM_DPICHANGED, WM_ENDSESSION};
-use windows::Win32::UI::WindowsAndMessaging::{IsZoomed, WM_MOVE};
-use windows::Win32::Graphics::Gdi::{
-    GetMonitorInfoW, MonitorFromRect, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST, MONITOR_DEFAULTTONULL,
-};
-use windows::Win32::UI::Input::KeyboardAndMouse::{GetFocus, SetFocus, VK_DELETE};
-use windows::Win32::Foundation::POINT;
-use windows::Win32::Graphics::Gdi::{ClientToScreen, ScreenToClient};
-use windows::Win32::UI::Controls::{
-    LVHITTESTINFO, LVIR_BOUNDS, LVM_GETITEMRECT, LVM_HITTEST, LVN_KEYDOWN, NMITEMACTIVATE, NMLVKEYDOWN, NM_DBLCLK,
-    NM_RETURN,
-};
-use windows::Win32::UI::WindowsAndMessaging::{
-    DrawMenuBar, EndMenu, SetMenu, TrackPopupMenu, IDOK, MF_STRING, WM_MENUCHAR,
-    TPM_RETURNCMD, TPM_RIGHTBUTTON, WM_CONTEXTMENU, WM_CTLCOLORSTATIC, WM_DESTROY,
-};
-use windows::Win32::UI::WindowsAndMessaging::{IsChild, IsWindow, WA_INACTIVE, WM_ACTIVATE};
-use windows::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
-use windows::core::HRESULT;
-use windows::Win32::Foundation::S_OK;
-use windows::Win32::UI::Controls::{
-    ImageList_ReplaceIcon, TaskDialogIndirect, TASKDIALOGCONFIG, TASKDIALOGCONFIG_0, TASKDIALOG_BUTTON,
-    TASKDIALOG_NOTIFICATIONS, TDCBF_CANCEL_BUTTON, TDCBF_CLOSE_BUTTON, TDF_ALLOW_DIALOG_CANCELLATION, TDF_POSITION_RELATIVE_TO_WINDOW,
-    TDM_CLICK_BUTTON, TDN_CREATED, TDN_DESTROYED, TD_WARNING_ICON, TVIF_HANDLE, TVIF_IMAGE, TVIF_SELECTEDIMAGE,
-    TVM_SETIMAGELIST, TVM_SETITEMW, TVSIL_NORMAL, EM_SETSEL,
-};
-use windows::Win32::UI::HiDpi::{AdjustWindowRectExForDpi, GetSystemMetricsForDpi};
-use windows::Win32::UI::Controls::LoadIconWithScaleDown;
-use windows::Win32::UI::WindowsAndMessaging::{ICON_BIG, ICON_SMALL, SM_CXICON, SM_CXSMICON, WM_SETICON};
-use windows::Win32::UI::Controls::{EM_LIMITTEXT, TD_INFORMATION_ICON};
-use windows::Win32::UI::WindowsAndMessaging::IDCLOSE;
 use crate::datacheck::{CleanResult, DataReport, TempPlace};
 use crate::folder_security::{Concern, FolderReport, Unverified};
-use windows::Win32::UI::WindowsAndMessaging::{
-    DialogBoxParamW, EndDialog, WINDOW_LONG_PTR_INDEX, WM_INITDIALOG,
-};
+use windows::Win32::Foundation::POINT;
+use windows::Win32::Foundation::S_OK;
+use windows::Win32::Foundation::{ERROR_CLASS_ALREADY_EXISTS, GetLastError, HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::COLOR_BTNFACE;
+use windows::Win32::Graphics::Gdi::{
+    COLOR_GRAYTEXT, COLOR_HIGHLIGHT, COLOR_HIGHLIGHTTEXT, COLOR_WINDOW, COLOR_WINDOWTEXT, CreateFontIndirectW,
+    DEFAULT_GUI_FONT, DT_END_ELLIPSIS, DT_NOPREFIX, DT_SINGLELINE, DT_VCENTER, DeleteObject, DrawTextW, FW_BOLD,
+    FillRect, GetDC, GetStockObject, GetSysColor, GetSysColorBrush, GetTextMetricsW, HBRUSH, HFONT, InvalidateRect,
+    ReleaseDC, SelectObject, SetBkMode, SetTextColor, TEXTMETRICW, TRANSPARENT,
+};
+use windows::Win32::Graphics::Gdi::{ClientToScreen, ScreenToClient};
+use windows::Win32::Graphics::Gdi::{
+    GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITOR_DEFAULTTONULL, MONITORINFO, MonitorFromRect, MonitorFromWindow,
+};
+use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::UI::Controls::LoadIconWithScaleDown;
+use windows::Win32::UI::Controls::{
+    DRAWITEMSTRUCT, EM_SETCUEBANNER, HTREEITEM, ICC_LISTVIEW_CLASSES, ICC_TREEVIEW_CLASSES, INITCOMMONCONTROLSEX,
+    InitCommonControlsEx, LVCF_WIDTH, LVCOLUMNW, LVIF_STATE, LVIS_FOCUSED, LVIS_SELECTED, LVITEMW, LVM_ENSUREVISIBLE,
+    LVM_GETNEXTITEM, LVM_INSERTCOLUMNW, LVM_SETCOLUMNWIDTH, LVM_SETITEMCOUNT, LVM_SETITEMSTATE, LVN_ITEMCHANGED,
+    LVN_ODSTATECHANGED, LVNI_SELECTED, LVS_NOCOLUMNHEADER, LVS_OWNERDATA, LVS_OWNERDRAWFIXED, LVS_REPORT,
+    LVS_SHOWSELALWAYS, LVSICF_NOSCROLL, MEASUREITEMSTRUCT, NMHDR, NMLISTVIEW, NMLVODSTATECHANGE, NMTREEVIEWW,
+    ODS_SELECTED, ODT_LISTVIEW, TVE_EXPAND, TVGN_CARET, TVI_LAST, TVI_ROOT, TVIF_PARAM, TVIF_TEXT, TVINSERTSTRUCTW,
+    TVINSERTSTRUCTW_0, TVITEMW, TVM_DELETEITEM, TVM_EXPAND, TVM_INSERTITEMW, TVM_SELECTITEM, TVN_SELCHANGEDW,
+    TVS_HASBUTTONS, TVS_HASLINES, TVS_LINESATROOT, TVS_SHOWSELALWAYS, WC_LISTVIEWW, WC_TREEVIEWW,
+};
+use windows::Win32::UI::Controls::{EM_LIMITTEXT, TD_INFORMATION_ICON};
+use windows::Win32::UI::Controls::{
+    EM_SETSEL, ImageList_ReplaceIcon, TASKDIALOG_BUTTON, TASKDIALOG_NOTIFICATIONS, TASKDIALOGCONFIG,
+    TASKDIALOGCONFIG_0, TD_WARNING_ICON, TDCBF_CANCEL_BUTTON, TDCBF_CLOSE_BUTTON, TDF_ALLOW_DIALOG_CANCELLATION,
+    TDF_POSITION_RELATIVE_TO_WINDOW, TDM_CLICK_BUTTON, TDN_CREATED, TDN_DESTROYED, TVIF_HANDLE, TVIF_IMAGE,
+    TVIF_SELECTEDIMAGE, TVM_SETIMAGELIST, TVM_SETITEMW, TVSIL_NORMAL, TaskDialogIndirect,
+};
+use windows::Win32::UI::Controls::{
+    HIMAGELIST, ILC_COLOR32, ImageList_Create, ImageList_Destroy, LVM_SETIMAGELIST, LVSIL_SMALL,
+};
+use windows::Win32::UI::Controls::{
+    LVHITTESTINFO, LVIR_BOUNDS, LVM_GETITEMRECT, LVM_HITTEST, LVN_KEYDOWN, NM_DBLCLK, NM_RETURN, NMITEMACTIVATE,
+    NMLVKEYDOWN,
+};
+use windows::Win32::UI::HiDpi::{AdjustWindowRectExForDpi, GetSystemMetricsForDpi};
+use windows::Win32::UI::HiDpi::{GetDpiForSystem, GetDpiForWindow};
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetCapture, ReleaseCapture, SetCapture};
+use windows::Win32::UI::Input::KeyboardAndMouse::{GetFocus, SetFocus, VK_DELETE};
+use windows::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
+use windows::Win32::UI::WindowsAndMessaging::IDCLOSE;
 use windows::Win32::UI::WindowsAndMessaging::{
-    GetCursorPos, SetCursor, HTCLIENT, IDC_SIZENS, IDC_SIZEWE, WM_CAPTURECHANGED, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE,
-    WM_SETCURSOR,
+    ACCEL, CheckMenuItem, CreateAcceleratorTableW, DestroyAcceleratorTable, FCONTROL, FVIRTKEY, GetMenu, HACCEL,
+    HWND_NOTOPMOST, HWND_TOPMOST, MF_BYCOMMAND, MF_CHECKED, MF_GRAYED, MF_UNCHECKED, MINMAXINFO, MSG, SIZE_RESTORED,
+    SWP_NOMOVE, SWP_NOSIZE, TranslateAcceleratorW, WM_ENTERMENULOOP, WM_EXITMENULOOP, WM_GETMINMAXINFO,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    CheckMenuItem, CreateAcceleratorTableW, DestroyAcceleratorTable, GetMenu, TranslateAcceleratorW,
-    ACCEL, FCONTROL, FVIRTKEY, HACCEL, HWND_NOTOPMOST, HWND_TOPMOST, MF_BYCOMMAND, MF_CHECKED, MF_GRAYED,
-    MF_UNCHECKED, MINMAXINFO, MSG, SIZE_RESTORED, SWP_NOMOVE, SWP_NOSIZE, WM_ENTERMENULOOP,
-    WM_EXITMENULOOP, WM_GETMINMAXINFO,
+    AllowSetForegroundWindow, CS_HREDRAW, CS_VREDRAW, CW_USEDEFAULT, CreateWindowExW, DI_NORMAL, DLGC_WANTALLKEYS,
+    DLGC_WANTTAB, DefWindowProcW, DestroyIcon, DestroyWindow, DrawIconEx, EN_CHANGE, ES_AUTOHSCROLL, ES_AUTOVSCROLL,
+    ES_MULTILINE, ES_READONLY, FindWindowW, GWLP_USERDATA, GetClientRect, GetDlgItem, GetWindowLongPtrW,
+    GetWindowTextLengthW, GetWindowTextW, GetWindowThreadProcessId, HICON, HMENU, IDC_ARROW, IDCANCEL, IsIconic,
+    IsWindowVisible, KillTimer, LoadCursorW, MoveWindow, PostMessageW, RegisterClassW, SW_HIDE, SW_RESTORE, SW_SHOW,
+    SendMessageW, SetForegroundWindow, SetTimer, SetWindowLongPtrW, SetWindowTextW, ShowWindow, WINDOW_EX_STYLE,
+    WINDOW_STYLE, WM_APP, WM_CLOSE, WM_COMMAND, WM_DRAWITEM, WM_GETDLGCODE, WM_MEASUREITEM, WM_NCDESTROY, WM_NOTIFY,
+    WM_SETFONT, WM_SHOWWINDOW, WM_SIZE, WM_TIMER, WNDCLASSW, WS_CHILD, WS_CLIPCHILDREN, WS_EX_CLIENTEDGE,
+    WS_OVERLAPPEDWINDOW, WS_TABSTOP, WS_VISIBLE, WS_VSCROLL,
+};
+use windows::Win32::UI::WindowsAndMessaging::{DialogBoxParamW, EndDialog, WINDOW_LONG_PTR_INDEX, WM_INITDIALOG};
+use windows::Win32::UI::WindowsAndMessaging::{
+    DrawMenuBar, EndMenu, IDOK, MF_STRING, SetMenu, TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenu, WM_CONTEXTMENU,
+    WM_CTLCOLORSTATIC, WM_DESTROY, WM_MENUCHAR,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    AllowSetForegroundWindow, CreateWindowExW, DefWindowProcW, DestroyIcon, DestroyWindow,
-    DrawIconEx, FindWindowW, GetClientRect, GetDlgItem, GetWindowLongPtrW,
-    GetWindowThreadProcessId, IsIconic, IsWindowVisible, LoadCursorW, MoveWindow, PostMessageW,
-    RegisterClassW, SendMessageW, SetForegroundWindow, SetWindowLongPtrW, ShowWindow,
-    CS_HREDRAW, CS_VREDRAW, CW_USEDEFAULT, DI_NORMAL, ES_AUTOVSCROLL,
-    ES_MULTILINE, ES_READONLY, GWLP_USERDATA, HICON, HMENU, IDC_ARROW,
-    SW_HIDE, SW_RESTORE, SW_SHOW,
-    WINDOW_EX_STYLE, WINDOW_STYLE, WM_APP, WM_CLOSE, WM_DRAWITEM, WM_MEASUREITEM, WM_NCDESTROY,
-    WM_NOTIFY, WM_SETFONT, WM_SHOWWINDOW, WM_SIZE, WNDCLASSW, WS_CHILD, WS_CLIPCHILDREN,
-    WS_EX_CLIENTEDGE, WS_OVERLAPPEDWINDOW, WS_TABSTOP, WS_VISIBLE, WS_VSCROLL,
-    EN_CHANGE, ES_AUTOHSCROLL, GetWindowTextLengthW, GetWindowTextW, IDCANCEL, KillTimer, SetTimer,
-    SetWindowTextW, WM_COMMAND, WM_TIMER, DLGC_WANTALLKEYS, DLGC_WANTTAB, WM_GETDLGCODE,
+    GetCursorPos, HTCLIENT, IDC_SIZENS, IDC_SIZEWE, SetCursor, WM_CAPTURECHANGED, WM_LBUTTONDOWN, WM_LBUTTONUP,
+    WM_MOUSEMOVE, WM_SETCURSOR,
 };
+use windows::Win32::UI::WindowsAndMessaging::{ICON_BIG, ICON_SMALL, SM_CXICON, SM_CXSMICON, WM_SETICON};
+use windows::Win32::UI::WindowsAndMessaging::{IsChild, IsWindow, WA_INACTIVE, WM_ACTIVATE};
+use windows::Win32::UI::WindowsAndMessaging::{IsZoomed, WM_MOVE};
+use windows::Win32::UI::WindowsAndMessaging::{
+    SWP_NOACTIVATE, SWP_NOZORDER, SetWindowPos, WM_DPICHANGED, WM_ENDSESSION,
+};
+use windows::core::HRESULT;
+use windows::core::{HSTRING, PCWSTR, PWSTR, Result as WinResult, w};
 
 use uuid::Uuid;
 
+use crate::busy::BusyGuard;
+use crate::icons;
+use crate::menu_draw::{self, MenuBar, PopupMenu};
 use crate::native::model::{
-    delete_folder_message, readable_bytes, EntryKind, Row, RowCommand, RowMenu, RowTarget, Source, ToolCommand,
-    TreeCommand, TreeMenu, TreeNode, HISTORY_LABEL,
+    EntryKind, HISTORY_LABEL, Row, RowCommand, RowMenu, RowTarget, Source, ToolCommand, TreeCommand, TreeMenu,
+    TreeNode, delete_folder_message, readable_bytes,
 };
-use windows::Win32::UI::WindowsAndMessaging::{WM_RBUTTONDBLCLK, WM_RBUTTONDOWN, WM_RBUTTONUP};
-use windows::Win32::UI::Controls::{
-    TVGN_DROPHILITE, TVHITTESTINFO, TVHT_ONITEM, TVM_ENSUREVISIBLE, TVM_GETITEMRECT, TVM_GETITEMW, TVM_GETNEXTITEM,
-    TVM_HITTEST,
-};
+use crate::store::Direction;
+use crate::tools::text::TextTransform;
+use windows::Win32::Graphics::Gdi::{CreateCompatibleBitmap, DT_CALCRECT, MapWindowPoints, UpdateWindow};
+use windows::Win32::UI::Controls::{LVN_BEGINDRAG, TVGN_PARENT, TVN_BEGINDRAGW};
 use windows::Win32::UI::Controls::{
     NMTVDISPINFOW, NMTVKEYDOWN, TVC_BYKEYBOARD, TVC_BYMOUSE, TVGN_CHILD, TVGN_NEXT, TVGN_ROOT, TVM_EDITLABELW,
     TVM_ENDEDITLABELNOW, TVN_BEGINLABELEDITW, TVN_ENDLABELEDITW, TVN_KEYDOWN, TVS_EDITLABELS,
 };
+use windows::Win32::UI::Controls::{
+    TVGN_DROPHILITE, TVHITTESTINFO, TVHT_ONITEM, TVM_ENSUREVISIBLE, TVM_GETITEMRECT, TVM_GETITEMW, TVM_GETNEXTITEM,
+    TVM_HITTEST,
+};
 use windows::Win32::UI::Input::KeyboardAndMouse::VK_F2;
 use windows::Win32::UI::Input::KeyboardAndMouse::{VK_DOWN, VK_UP};
 use windows::Win32::UI::WindowsAndMessaging::FALT;
-use crate::store::Direction;
-use windows::Win32::Graphics::Gdi::{CreateCompatibleBitmap, MapWindowPoints, UpdateWindow, DT_CALCRECT};
-use windows::Win32::UI::Controls::{LVN_BEGINDRAG, TVGN_PARENT, TVN_BEGINDRAGW};
 use windows::Win32::UI::WindowsAndMessaging::IDC_NO;
-use crate::busy::BusyGuard;
-use crate::icons;
-use crate::menu_draw::{self, MenuBar, PopupMenu};
-use crate::tools::text::TextTransform;
+use windows::Win32::UI::WindowsAndMessaging::{WM_RBUTTONDBLCLK, WM_RBUTTONDOWN, WM_RBUTTONUP};
 
 // 役割ごとに分けた子のモジュール（どれも `use super::*` で、このモジュールの項目と `use` をそのまま使う）
 mod dialogs;
@@ -150,12 +144,12 @@ mod menus;
 mod panes;
 mod row_drag;
 
+pub(crate) use self::dialogs::folder_report_text;
 use self::dialogs::*;
+pub use self::dialogs::{FolderChoice, show_clean_result, show_data_report, show_folder_report};
 use self::menus::*;
 use self::panes::*;
 use self::row_drag::*;
-pub use self::dialogs::{show_clean_result, show_data_report, show_folder_report, FolderChoice};
-pub(crate) use self::dialogs::folder_report_text;
 
 /// 他スレッドからの起床要求。受けたら `ViewerHandler::on_wake` を呼ぶ。
 pub const WM_APP_WAKE: u32 = WM_APP + 1;
@@ -292,7 +286,8 @@ impl Metrics {
             row_height: row_height(hwnd, font, bold_font, icon_size, pad),
             search_height: search_height(hwnd, font, pad),
             tree_images: create_tree_images(crate::menu_tooltip::scale_for_dpi(TREE_ICON_SIZE, dpi)),
-            window_icons: [SM_CXSMICON, SM_CXICON].map(|metric| load_app_icon(unsafe { GetSystemMetricsForDpi(metric, dpi) })),
+            window_icons: [SM_CXSMICON, SM_CXICON]
+                .map(|metric| load_app_icon(unsafe { GetSystemMetricsForDpi(metric, dpi) })),
         }
     }
 }
@@ -317,7 +312,6 @@ impl Drop for Metrics {
         }
     }
 }
-
 
 /// ツリーのアイコンのイメージリストを作る（`size` px 角。32px のアイコンはイメージリストが
 /// 縮めて入れる）。作れなければ無効なハンドル（アイコンなしで表示する）。
@@ -385,7 +379,6 @@ fn tree_label(node: &TreeNode, history_count: usize) -> String {
         _ => node.label.clone(),
     }
 }
-
 
 /// ビューアのウィンドウの出来事を受け取る側（メインスレッドで呼ばれる）。
 pub trait ViewerHandler {
@@ -713,7 +706,15 @@ impl WindowCtx {
         let generation = self.view.borrow().generation;
         if let Some(link) = self.images.borrow().as_ref() {
             let preview_ticket = if purpose == Purpose::Preview { link.next_preview_ticket() } else { 0 };
-            let _ = link.requests.send(ImageRequest { generation, id, purpose, source, max_width, max_height, preview_ticket });
+            let _ = link.requests.send(ImageRequest {
+                generation,
+                id,
+                purpose,
+                source,
+                max_width,
+                max_height,
+                preview_ticket,
+            });
         }
     }
 }
@@ -891,7 +892,8 @@ pub fn show_preview_image(hwnd: HWND, id: Uuid, source: ImageSource) {
     let Some(ctx) = (unsafe { ctx_ref(hwnd) }) else {
         return;
     };
-    let (Ok(edit), Ok(image)) = (unsafe { GetDlgItem(Some(hwnd), ID_PREVIEW) }, unsafe { GetDlgItem(Some(hwnd), ID_IMAGE) })
+    let (Ok(edit), Ok(image)) =
+        (unsafe { GetDlgItem(Some(hwnd), ID_PREVIEW) }, unsafe { GetDlgItem(Some(hwnd), ID_IMAGE) })
     else {
         return;
     };
@@ -1101,7 +1103,12 @@ pub fn set_history_count(hwnd: HWND, count: usize) {
     }
     let history = TreeNode { label: HISTORY_LABEL.to_string(), source: Source::History, children: Vec::new() };
     let mut text: Vec<u16> = tree_label(&history, count).encode_utf16().chain(std::iter::once(0)).collect();
-    let tv = TVITEMW { mask: TVIF_HANDLE | TVIF_TEXT, hItem: HTREEITEM(item), pszText: PWSTR(text.as_mut_ptr()), ..Default::default() };
+    let tv = TVITEMW {
+        mask: TVIF_HANDLE | TVIF_TEXT,
+        hItem: HTREEITEM(item),
+        pszText: PWSTR(text.as_mut_ptr()),
+        ..Default::default()
+    };
     unsafe {
         SendMessageW(tree, TVM_SETITEMW, None, Some(LPARAM(&tv as *const _ as isize)));
     }
@@ -1260,7 +1267,8 @@ fn set_row_height(hwnd: HWND) {
     let height = ctx.metrics.borrow().row_height;
     unsafe {
         let images = ImageList_Create(1, height, ILC_COLOR32, 0, 0);
-        let previous = SendMessageW(list, LVM_SETIMAGELIST, Some(WPARAM(LVSIL_SMALL as usize)), Some(LPARAM(images.0 as isize)));
+        let previous =
+            SendMessageW(list, LVM_SETIMAGELIST, Some(WPARAM(LVSIL_SMALL as usize)), Some(LPARAM(images.0 as isize)));
         if previous.0 != 0 {
             let _ = ImageList_Destroy(Some(HIMAGELIST(previous.0)));
         }
@@ -1569,33 +1577,36 @@ unsafe fn begin_edit(hwnd: HWND, ctx: &WindowCtx, target: EditTarget) {
         let restore = selected_tree_source(ctx, tree);
         let item = match target {
             EditTarget::Rename { id } => find_tree_item(ctx, tree, Source::Pinned(Some(id))),
-            EditTarget::Create { parent } => find_tree_item(ctx, tree, Source::Pinned(parent)).and_then(|parent_item| {
-                let mut text: Vec<u16> = NEW_FOLDER_LABEL.encode_utf16().chain(std::iter::once(0)).collect();
-                let image = tree_image(Source::Pinned(Some(Uuid::nil())));
-                let insert = TVINSERTSTRUCTW {
-                    hParent: parent_item,
-                    hInsertAfter: TVI_LAST,
-                    Anonymous: TVINSERTSTRUCTW_0 {
-                        item: TVITEMW {
-                            mask: TVIF_TEXT | TVIF_PARAM | TVIF_IMAGE | TVIF_SELECTEDIMAGE,
-                            pszText: PWSTR(text.as_mut_ptr()),
-                            iImage: image,
-                            iSelectedImage: image,
-                            lParam: LPARAM(TEMP_TOKEN as isize),
-                            ..Default::default()
+            EditTarget::Create { parent } => {
+                find_tree_item(ctx, tree, Source::Pinned(parent)).and_then(|parent_item| {
+                    let mut text: Vec<u16> = NEW_FOLDER_LABEL.encode_utf16().chain(std::iter::once(0)).collect();
+                    let image = tree_image(Source::Pinned(Some(Uuid::nil())));
+                    let insert = TVINSERTSTRUCTW {
+                        hParent: parent_item,
+                        hInsertAfter: TVI_LAST,
+                        Anonymous: TVINSERTSTRUCTW_0 {
+                            item: TVITEMW {
+                                mask: TVIF_TEXT | TVIF_PARAM | TVIF_IMAGE | TVIF_SELECTEDIMAGE,
+                                pszText: PWSTR(text.as_mut_ptr()),
+                                iImage: image,
+                                iSelectedImage: image,
+                                lParam: LPARAM(TEMP_TOKEN as isize),
+                                ..Default::default()
+                            },
                         },
-                    },
-                };
-                let temp =
-                    HTREEITEM(SendMessageW(tree, TVM_INSERTITEMW, None, Some(LPARAM(&insert as *const _ as isize))).0);
-                if temp.0 == 0 {
-                    return None;
-                }
-                SendMessageW(tree, TVM_EXPAND, Some(WPARAM(TVE_EXPAND.0 as usize)), Some(LPARAM(parent_item.0)));
-                SendMessageW(tree, TVM_ENSUREVISIBLE, None, Some(LPARAM(temp.0)));
-                ctx.edit_temp.set(temp.0);
-                Some(temp)
-            }),
+                    };
+                    let temp = HTREEITEM(
+                        SendMessageW(tree, TVM_INSERTITEMW, None, Some(LPARAM(&insert as *const _ as isize))).0,
+                    );
+                    if temp.0 == 0 {
+                        return None;
+                    }
+                    SendMessageW(tree, TVM_EXPAND, Some(WPARAM(TVE_EXPAND.0 as usize)), Some(LPARAM(parent_item.0)));
+                    SendMessageW(tree, TVM_ENSUREVISIBLE, None, Some(LPARAM(temp.0)));
+                    ctx.edit_temp.set(temp.0);
+                    Some(temp)
+                })
+            }
         };
         let Some(item) = item else {
             return;
@@ -1820,7 +1831,12 @@ unsafe fn set_item_state(list: HWND, index: i32, state: u32) {
         ..Default::default()
     };
     unsafe {
-        SendMessageW(list, LVM_SETITEMSTATE, Some(WPARAM(index as isize as usize)), Some(LPARAM(&item as *const _ as isize)));
+        SendMessageW(
+            list,
+            LVM_SETITEMSTATE,
+            Some(WPARAM(index as isize as usize)),
+            Some(LPARAM(&item as *const _ as isize)),
+        );
     }
 }
 
@@ -2191,12 +2207,26 @@ unsafe fn draw_row_contents(ctx: &WindowCtx, dis: &DRAWITEMSTRUCT) -> Option<(Uu
         let flags = DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX | DT_VCENTER;
 
         let old = SelectObject(hdc, m.bold_font.into());
-        SetTextColor(hdc, windows::Win32::Foundation::COLORREF(GetSysColor(if selected { COLOR_HIGHLIGHTTEXT } else { COLOR_WINDOWTEXT })));
+        SetTextColor(
+            hdc,
+            windows::Win32::Foundation::COLORREF(GetSysColor(if selected {
+                COLOR_HIGHLIGHTTEXT
+            } else {
+                COLOR_WINDOWTEXT
+            })),
+        );
         let mut title_rc = RECT { left: text_left, top: rc.top + pad, right: rc.right - pad, bottom: mid };
         draw_text(hdc, &row.label, &mut title_rc, flags);
 
         SelectObject(hdc, m.font.into());
-        SetTextColor(hdc, windows::Win32::Foundation::COLORREF(GetSysColor(if selected { COLOR_HIGHLIGHTTEXT } else { COLOR_GRAYTEXT })));
+        SetTextColor(
+            hdc,
+            windows::Win32::Foundation::COLORREF(GetSysColor(if selected {
+                COLOR_HIGHLIGHTTEXT
+            } else {
+                COLOR_GRAYTEXT
+            })),
+        );
         let mut detail_rc = RECT { left: text_left, top: mid, right: rc.right - pad, bottom: rc.bottom - pad };
         draw_text(hdc, &row.detail(crate::native::model::unix_now()), &mut detail_rc, flags);
         SelectObject(hdc, old);
@@ -2233,11 +2263,8 @@ unsafe fn receive_images(hwnd: HWND, ctx: &WindowCtx) {
     let mut preview_unreadable = false;
     // 今欲しいプレビューの依頼の番号（0 は無し）。同じ項目を選び直したとき・DPI が変わったとき・読み直す
     // ときは同じ項目への依頼が重なるので、項目の ID だけでなく番号でも照合し、古い依頼の結果を捨てる
-    let wanted_ticket = ctx
-        .images
-        .borrow()
-        .as_ref()
-        .map_or(0, |link| link.wanted_preview.load(std::sync::atomic::Ordering::SeqCst));
+    let wanted_ticket =
+        ctx.images.borrow().as_ref().map_or(0, |link| link.wanted_preview.load(std::sync::atomic::Ordering::SeqCst));
     {
         let mut view = ctx.view.borrow_mut();
         for image in results {
@@ -2256,7 +2283,9 @@ unsafe fn receive_images(hwnd: HWND, ctx: &WindowCtx) {
                 // 来ても種別アイコンのままにする
                 (Purpose::ListThumb, ImageContent::TooLarge { .. } | ImageContent::Unreadable) => {}
                 (Purpose::Preview, content)
-                    if view.preview_wanted == Some(image.id) && wanted_ticket != 0 && image.preview_ticket == wanted_ticket =>
+                    if view.preview_wanted == Some(image.id)
+                        && wanted_ticket != 0
+                        && image.preview_ticket == wanted_ticket =>
                 {
                     match content {
                         ImageContent::Pixels { width, height, bgra, source_width, source_height } => {
@@ -2311,7 +2340,9 @@ fn refit_preview(hwnd: HWND, ctx: &WindowCtx) {
     let (id, source, (source_w, source_h), (shown_w, shown_h)) = {
         let view = ctx.view.borrow();
         match (view.preview_wanted, &view.preview_source, view.preview_source_size, &view.preview_image) {
-            (Some(id), Some(source), Some(size), Some(bmp)) => (id, source.clone(), size, (bmp.width as u32, bmp.height as u32)),
+            (Some(id), Some(source), Some(size), Some(bmp)) => {
+                (id, source.clone(), size, (bmp.width as u32, bmp.height as u32))
+            }
             _ => return,
         }
     };
@@ -2512,8 +2543,8 @@ unsafe fn on_notify(hwnd: HWND, lparam: LPARAM) -> Option<LRESULT> {
         match (hdr.idFrom as i32, hdr.code) {
             (ID_LIST, LVN_ITEMCHANGED) => {
                 let nm = &*(lparam.0 as *const NMLISTVIEW);
-                let selection_changed = (nm.uChanged.0 & LVIF_STATE.0) != 0
-                    && ((nm.uNewState ^ nm.uOldState) & LVIS_SELECTED.0) != 0;
+                let selection_changed =
+                    (nm.uChanged.0 & LVIF_STATE.0) != 0 && ((nm.uNewState ^ nm.uOldState) & LVIS_SELECTED.0) != 0;
                 if selection_changed {
                     report_selection(hwnd, ctx);
                 }
@@ -2785,7 +2816,9 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
                 let (x, y) = mouse_point(lparam);
                 if let (Some(ctx), Some(pane)) = (ctx_ref(hwnd), current_layout(hwnd)) {
                     let drag = match splitter_at(&pane, x, y) {
-                        Some(Splitter::Vertical) => Some(Drag { splitter: Splitter::Vertical, offset: x - pane.vertical_bar.left }),
+                        Some(Splitter::Vertical) => {
+                            Some(Drag { splitter: Splitter::Vertical, offset: x - pane.vertical_bar.left })
+                        }
                         Some(Splitter::Horizontal) => {
                             Some(Drag { splitter: Splitter::Horizontal, offset: y - pane.horizontal_bar.top })
                         }
@@ -2905,7 +2938,10 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
                 let result = DefWindowProcW(hwnd, msg, wparam, lparam);
                 let is_preview = GetDlgItem(Some(hwnd), ID_PREVIEW).is_ok_and(|edit| edit.0 == lparam.0 as *mut _);
                 if is_preview && ctx_ref(hwnd).is_some_and(|ctx| ctx.preview_none.get()) {
-                    SetTextColor(HDC(wparam.0 as *mut _), windows::Win32::Foundation::COLORREF(GetSysColor(COLOR_GRAYTEXT)));
+                    SetTextColor(
+                        HDC(wparam.0 as *mut _),
+                        windows::Win32::Foundation::COLORREF(GetSysColor(COLOR_GRAYTEXT)),
+                    );
                 }
                 result
             }
@@ -3138,7 +3174,7 @@ mod tests {
     use crate::native::model::EntryKind;
     use std::cell::Cell;
     use uuid::Uuid;
-    use windows::Win32::UI::WindowsAndMessaging::{DispatchMessageW, IsWindow, PeekMessageW, MSG, PM_REMOVE};
+    use windows::Win32::UI::WindowsAndMessaging::{DispatchMessageW, IsWindow, MSG, PM_REMOVE, PeekMessageW};
 
     #[derive(Default)]
     struct Recorder {
@@ -3484,7 +3520,9 @@ mod tests {
         (req_rx, res_tx)
     }
 
-    fn attach_test_link_with_wanted(window: &ViewerWindow) -> (Receiver<ImageRequest>, Sender<LoadedImage>, WantedThumbs) {
+    fn attach_test_link_with_wanted(
+        window: &ViewerWindow,
+    ) -> (Receiver<ImageRequest>, Sender<LoadedImage>, WantedThumbs) {
         let (req_tx, req_rx) = std::sync::mpsc::channel();
         let (res_tx, res_rx) = std::sync::mpsc::channel();
         let wanted = WantedThumbs::default();
@@ -3508,7 +3546,8 @@ mod tests {
     fn rows_with_empty_title_or_detail_can_be_drawn() {
         let _gui = crate::tray::lock_gui_resource_tests();
         let (window, _recorder) = create_test_window();
-        let empty_title = Row { formats: "CF_UNICODETEXT".into(), modified: crate::native::model::unix_now(), ..row("") };
+        let empty_title =
+            Row { formats: "CF_UNICODETEXT".into(), modified: crate::native::model::unix_now(), ..row("") };
         // フォルダの行（フォルダのアイコンと中の数）も描ける
         let folder = Row {
             pinned: true,
@@ -3598,7 +3637,8 @@ mod tests {
     }
 
     fn loaded(generation: u64, id: Uuid, purpose: Purpose) -> LoadedImage {
-        let content = ImageContent::Pixels { width: 2, height: 1, bgra: vec![255; 8], source_width: 2, source_height: 1 };
+        let content =
+            ImageContent::Pixels { width: 2, height: 1, bgra: vec![255; 8], source_width: 2, source_height: 1 };
         LoadedImage { generation, id, purpose, preview_ticket: 0, content }
     }
 
@@ -3694,7 +3734,8 @@ mod tests {
         let _ = req_rx.try_iter().count();
 
         show_and_paint(&window);
-        let requested: Vec<Uuid> = req_rx.try_iter().filter(|r| r.purpose == Purpose::ListThumb).map(|r| r.id).collect();
+        let requested: Vec<Uuid> =
+            req_rx.try_iter().filter(|r| r.purpose == Purpose::ListThumb).map(|r| r.id).collect();
         assert!(!requested.contains(&a.id), "残したサムネイルの読み込みを頼み直した");
         assert!(requested.contains(&b.id), "待っていたサムネイルの読み込みを頼み直していない");
     }
@@ -3711,7 +3752,14 @@ mod tests {
         let (edit, image) = unsafe {
             (GetDlgItem(Some(window.hwnd()), ID_PREVIEW).unwrap(), GetDlgItem(Some(window.hwnd()), ID_IMAGE).unwrap())
         };
-        let visible = |h: HWND| unsafe { windows::Win32::UI::WindowsAndMessaging::GetWindowLongW(h, windows::Win32::UI::WindowsAndMessaging::GWL_STYLE) as u32 & WS_VISIBLE.0 != 0 };
+        let visible = |h: HWND| unsafe {
+            windows::Win32::UI::WindowsAndMessaging::GetWindowLongW(
+                h,
+                windows::Win32::UI::WindowsAndMessaging::GWL_STYLE,
+            ) as u32
+                & WS_VISIBLE.0
+                != 0
+        };
         assert!(!visible(edit) && visible(image));
         let request = req_rx.try_recv().expect("読み込みを頼んでいない");
         let mut rc = RECT::default();
@@ -3760,7 +3808,10 @@ mod tests {
 
         deliver(40, 30, first.preview_ticket);
         let again = req_rx.try_recv().expect("読み直しを頼んでいない");
-        assert_eq!((again.id, again.purpose, again.max_width, again.max_height), (id, Purpose::Preview, area_w, area_h));
+        assert_eq!(
+            (again.id, again.purpose, again.max_width, again.max_height),
+            (id, Purpose::Preview, area_w, area_h)
+        );
         assert!(matches!(&again.source, ImageSource::Blob(name) if name == "x.webp"), "{:?}", again.source);
         assert!(ctx.view.borrow().preview_image.is_some(), "届くまで今の画像を出したままにしていない");
 
@@ -3778,7 +3829,14 @@ mod tests {
         let (edit, image) = unsafe {
             (GetDlgItem(Some(window.hwnd()), ID_PREVIEW).unwrap(), GetDlgItem(Some(window.hwnd()), ID_IMAGE).unwrap())
         };
-        let visible = |h: HWND| unsafe { windows::Win32::UI::WindowsAndMessaging::GetWindowLongW(h, windows::Win32::UI::WindowsAndMessaging::GWL_STYLE) as u32 & WS_VISIBLE.0 != 0 };
+        let visible = |h: HWND| unsafe {
+            windows::Win32::UI::WindowsAndMessaging::GetWindowLongW(
+                h,
+                windows::Win32::UI::WindowsAndMessaging::GWL_STYLE,
+            ) as u32
+                & WS_VISIBLE.0
+                != 0
+        };
         let text = |h: HWND| {
             let mut buf = [0u16; 256];
             let n = unsafe { GetWindowTextW(h, &mut buf) } as usize;
@@ -3819,7 +3877,14 @@ mod tests {
         let (edit, image) = unsafe {
             (GetDlgItem(Some(window.hwnd()), ID_PREVIEW).unwrap(), GetDlgItem(Some(window.hwnd()), ID_IMAGE).unwrap())
         };
-        let visible = |h: HWND| unsafe { windows::Win32::UI::WindowsAndMessaging::GetWindowLongW(h, windows::Win32::UI::WindowsAndMessaging::GWL_STYLE) as u32 & WS_VISIBLE.0 != 0 };
+        let visible = |h: HWND| unsafe {
+            windows::Win32::UI::WindowsAndMessaging::GetWindowLongW(
+                h,
+                windows::Win32::UI::WindowsAndMessaging::GWL_STYLE,
+            ) as u32
+                & WS_VISIBLE.0
+                != 0
+        };
         let text = |h: HWND| {
             let mut buf = [0u16; 256];
             let n = unsafe { GetWindowTextW(h, &mut buf) } as usize;
@@ -3921,7 +3986,7 @@ mod tests {
 
     /// ウィンドウのアイコンの一辺（px）。`GetIconInfo` の色のビットマップ（無ければマスク）の幅。
     fn icon_width(icon: HICON) -> i32 {
-        use windows::Win32::Graphics::Gdi::{GetObjectW, BITMAP};
+        use windows::Win32::Graphics::Gdi::{BITMAP, GetObjectW};
         use windows::Win32::UI::WindowsAndMessaging::{GetIconInfo, ICONINFO};
         let mut info = ICONINFO::default();
         unsafe { GetIconInfo(icon, &mut info) }.expect("アイコンの情報を取れない");
@@ -3947,8 +4012,9 @@ mod tests {
         let (window, _recorder) = create_test_window();
         let hwnd = window.hwnd();
         let icons = || {
-            [ICON_SMALL, ICON_BIG]
-                .map(|kind| HICON(unsafe { SendMessageW(hwnd, WM_GETICON, Some(WPARAM(kind as usize)), None) }.0 as *mut _))
+            [ICON_SMALL, ICON_BIG].map(|kind| {
+                HICON(unsafe { SendMessageW(hwnd, WM_GETICON, Some(WPARAM(kind as usize)), None) }.0 as *mut _)
+            })
         };
         let expected = |dpi: u32| [SM_CXSMICON, SM_CXICON].map(|metric| unsafe { GetSystemMetricsForDpi(metric, dpi) });
         let base = unsafe { GetDpiForWindow(hwnd) };
@@ -3959,7 +4025,12 @@ mod tests {
         let dpi = base * 3 / 2;
         let suggested = RECT { left: 100, top: 100, right: 700, bottom: 550 };
         unsafe {
-            SendMessageW(hwnd, WM_DPICHANGED, Some(WPARAM((dpi | (dpi << 16)) as usize)), Some(LPARAM(&suggested as *const _ as isize)));
+            SendMessageW(
+                hwnd,
+                WM_DPICHANGED,
+                Some(WPARAM((dpi | (dpi << 16)) as usize)),
+                Some(LPARAM(&suggested as *const _ as isize)),
+            );
         }
         let after = icons();
         assert!(after.iter().all(|i| !i.is_invalid()));
@@ -3972,7 +4043,7 @@ mod tests {
     /// オブジェクト）も増え続けない。
     #[test]
     fn repeated_dpi_changes_do_not_leak_gdi_objects() {
-        use windows::Win32::System::Threading::{GetCurrentProcess, GetGuiResources, GR_GDIOBJECTS, GR_USEROBJECTS};
+        use windows::Win32::System::Threading::{GR_GDIOBJECTS, GR_USEROBJECTS, GetCurrentProcess, GetGuiResources};
         let _gui = crate::tray::lock_gui_resource_tests();
         let (window, _recorder) = create_test_window();
         set_rows(window.hwnd(), vec![row("a")], false);
@@ -3999,7 +4070,10 @@ mod tests {
         let after = unsafe { GetGuiResources(GetCurrentProcess(), GR_GDIOBJECTS) };
         let after_user = unsafe { GetGuiResources(GetCurrentProcess(), GR_USEROBJECTS) };
         assert_eq!(after, before, "DPI の変更で GDI オブジェクトが増えた: {before} → {after}");
-        assert_eq!(after_user, before_user, "DPI の変更で USER オブジェクト（アイコン）が増えた: {before_user} → {after_user}");
+        assert_eq!(
+            after_user, before_user,
+            "DPI の変更で USER オブジェクト（アイコン）が増えた: {before_user} → {after_user}"
+        );
     }
 
     /// 回帰: どの子コントロールも Tab（と全キー）を自分で求めない。求めると IsDialogMessageW の
@@ -4011,7 +4085,11 @@ mod tests {
         for id in [ID_TREE, ID_SEARCH, ID_LIST, ID_PREVIEW] {
             let child = unsafe { GetDlgItem(Some(window.hwnd()), id).unwrap() };
             let code = unsafe { SendMessageW(child, WM_GETDLGCODE, None, None).0 as u32 };
-            assert_eq!(code & (DLGC_WANTALLKEYS | DLGC_WANTTAB), 0, "子コントロール {id} が Tab を求めている: {code:#x}");
+            assert_eq!(
+                code & (DLGC_WANTALLKEYS | DLGC_WANTTAB),
+                0,
+                "子コントロール {id} が Tab を求めている: {code:#x}"
+            );
         }
     }
 
@@ -4108,7 +4186,12 @@ mod tests {
                 ..Default::default()
             };
             unsafe {
-                SendMessageW(window.hwnd(), WM_NOTIFY, Some(WPARAM(ID_LIST as usize)), Some(LPARAM(&mut nm as *mut _ as isize)));
+                SendMessageW(
+                    window.hwnd(),
+                    WM_NOTIFY,
+                    Some(WPARAM(ID_LIST as usize)),
+                    Some(LPARAM(&mut nm as *mut _ as isize)),
+                );
             }
         }
         assert_eq!(recorder.activated.borrow().as_slice(), [ids[1]]);
@@ -4134,7 +4217,9 @@ mod tests {
     fn row_menu_items_follow_spec_and_commands_round_trip() {
         let _gui = crate::tray::lock_gui_resource_tests();
         use windows::Win32::UI::WindowsAndMessaging::{GetMenuItemCount, GetSubMenu};
-        let minimal = build_row_menu(&RowMenu { can_pin: false, has_image: false, has_text: false, ..RowMenu::default() }, 96).unwrap();
+        let minimal =
+            build_row_menu(&RowMenu { can_pin: false, has_image: false, has_text: false, ..RowMenu::default() }, 96)
+                .unwrap();
         let full = build_row_menu(
             &RowMenu { can_pin: true, has_image: true, has_text: true, can_send_text_only: true, ..RowMenu::default() },
             96,
@@ -4166,7 +4251,9 @@ mod tests {
         let pinned_menu = build_row_menu(&pinned, 96).unwrap();
         unsafe {
             use windows::Win32::UI::WindowsAndMessaging::GetMenuItemID;
-            let ids: Vec<u32> = (0..GetMenuItemCount(Some(pinned_menu.handle()))).map(|i| GetMenuItemID(pinned_menu.handle(), i)).collect();
+            let ids: Vec<u32> = (0..GetMenuItemCount(Some(pinned_menu.handle())))
+                .map(|i| GetMenuItemID(pinned_menu.handle(), i))
+                .collect();
             assert_eq!(ids, [MENU_SEND as u32, MENU_RENAME as u32, MENU_DELETE as u32]);
         }
         for (i, t) in TextTransform::ALL.iter().enumerate() {
@@ -4174,7 +4261,10 @@ mod tests {
         }
         assert_eq!(row_command(0, &spec), None);
         assert_eq!(row_command(MENU_TRANSFORM_BASE + TextTransform::ALL.len(), &spec), None);
-        assert!(MENU_TRANSFORM_BASE + TextTransform::ALL.len() <= MENU_TARGET_BASE, "テキスト変換と入れる先の ID が重なる");
+        assert!(
+            MENU_TRANSFORM_BASE + TextTransform::ALL.len() <= MENU_TARGET_BASE,
+            "テキスト変換と入れる先の ID が重なる"
+        );
     }
 
     /// 入れる先（ルートと、入れ子のフォルダ。名前に `&` を含むもの）。
@@ -4208,9 +4298,11 @@ mod tests {
         let root_only = vec![targets[0].clone()];
 
         let history = RowMenu { can_pin: true, pin_targets: targets.clone(), ..RowMenu::default() };
-        let pinned = RowMenu { can_pin: false, pin_targets: targets.clone(), current: Some(Some(work)), ..RowMenu::default() };
+        let pinned =
+            RowMenu { can_pin: false, pin_targets: targets.clone(), current: Some(Some(work)), ..RowMenu::default() };
         let history_no_folders = RowMenu { can_pin: true, pin_targets: root_only.clone(), ..RowMenu::default() };
-        let pinned_no_folders = RowMenu { can_pin: false, pin_targets: root_only, current: Some(None), ..RowMenu::default() };
+        let pinned_no_folders =
+            RowMenu { can_pin: false, pin_targets: root_only, current: Some(None), ..RowMenu::default() };
         unsafe {
             // 送る・ピン留めに追加（子メニュー）・削除
             let menu = build_row_menu(&history, 96).unwrap();
@@ -4324,7 +4416,8 @@ mod tests {
     fn keyboard_menu_is_closed_by_cancel_without_command() {
         let _gui = crate::tray::lock_gui_resource_tests();
         let (window, recorder, ids) = window_with_rows(&["a", "b"], 1);
-        *recorder.menu.borrow_mut() = Some(RowMenu { can_pin: true, has_image: false, has_text: true, ..RowMenu::default() });
+        *recorder.menu.borrow_mut() =
+            Some(RowMenu { can_pin: true, has_image: false, has_text: true, ..RowMenu::default() });
         let hwnd = window.hwnd();
         let (measured, drawn) = crate::menu_draw::test_support::counts();
         during_menu(move || {
@@ -4355,7 +4448,8 @@ mod tests {
         use windows::Win32::UI::WindowsAndMessaging::{PostQuitMessage, WM_QUIT};
         let _gui = crate::tray::lock_gui_resource_tests();
         let (window, recorder, _ids) = window_with_rows(&["a"], 0);
-        *recorder.menu.borrow_mut() = Some(RowMenu { can_pin: false, has_image: false, has_text: false, ..RowMenu::default() });
+        *recorder.menu.borrow_mut() =
+            Some(RowMenu { can_pin: false, has_image: false, has_text: false, ..RowMenu::default() });
         let hwnd = window.hwnd();
         during_menu(move || {
             cancel_modal(hwnd);
@@ -4387,7 +4481,8 @@ mod tests {
     fn right_click_selects_row_first_and_empty_area_shows_no_menu() {
         let _gui = crate::tray::lock_gui_resource_tests();
         let (window, recorder, ids) = window_with_rows(&["a", "b"], 0);
-        *recorder.menu.borrow_mut() = Some(RowMenu { can_pin: true, has_image: false, has_text: false, ..RowMenu::default() });
+        *recorder.menu.borrow_mut() =
+            Some(RowMenu { can_pin: true, has_image: false, has_text: false, ..RowMenu::default() });
         let list = list(&window);
         let hwnd = window.hwnd();
         let screen = |index: usize, below: bool| unsafe {
@@ -4421,7 +4516,7 @@ mod tests {
     #[test]
     fn menu_bar_and_topmost() {
         use windows::Win32::UI::WindowsAndMessaging::{
-            GetMenuItemCount, GetMenuState, GetSubMenu, GetWindowLongW, GWL_EXSTYLE, WS_EX_TOPMOST,
+            GWL_EXSTYLE, GetMenuItemCount, GetMenuState, GetSubMenu, GetWindowLongW, WS_EX_TOPMOST,
         };
         let _gui = crate::tray::lock_gui_resource_tests();
         let (window, _recorder) = create_test_window();
@@ -4516,7 +4611,8 @@ mod tests {
     fn menu_bar_rebuild_waits_until_menu_or_dialog_closes() {
         let _gui = crate::tray::lock_gui_resource_tests();
         let (window, recorder, _ids) = window_with_rows(&["a"], 0);
-        *recorder.menu.borrow_mut() = Some(RowMenu { can_pin: false, has_image: false, has_text: false, ..RowMenu::default() });
+        *recorder.menu.borrow_mut() =
+            Some(RowMenu { can_pin: false, has_image: false, has_text: false, ..RowMenu::default() });
         let hwnd = window.hwnd();
         let dpi = unsafe { GetDpiForWindow(hwnd) };
         let ctx = unsafe { ctx_ref(hwnd) }.unwrap();
@@ -4538,7 +4634,11 @@ mod tests {
         during_menu(during(Rc::clone(&seen), before.0 as isize));
         context_menu_at(&window, -1, -1);
         assert!(!finish_menu_test(), "右クリックメニューが閉じなかった");
-        assert_eq!(seen.take(), Some((true, true)), "右クリックメニューの表示中に保留しなかった（保留, 付け替えていない）");
+        assert_eq!(
+            seen.take(),
+            Some((true, true)),
+            "右クリックメニューの表示中に保留しなかった（保留, 付け替えていない）"
+        );
         assert_eq!(unsafe { GetMenu(hwnd) }, before, "起床の前に付け替えた");
         pump(hwnd, 30);
         assert!(!ctx.menu_bar_pending.get(), "閉じた後の起床で作り直していない");
@@ -4609,7 +4709,10 @@ mod tests {
             // 中にあれば動かさない
             assert_eq!(fit_into(rect(300, 200, 800, 600), work, frame_x, frame_bottom), (300, 200));
             // 左上の外（タスクバーの上を含む）からは、作業領域の左上へ。左は枠の分まで、上ははみ出させない
-            assert_eq!(fit_into(rect(-500, -500, 800, 600), work, frame_x, frame_bottom), (work.left - frame_x, work.top));
+            assert_eq!(
+                fit_into(rect(-500, -500, 800, 600), work, frame_x, frame_bottom),
+                (work.left - frame_x, work.top)
+            );
             // 右下の外からは、右・下の端へ（枠の分まではみ出してよい）
             assert_eq!(
                 fit_into(rect(5000, 5000, 800, 600), work, frame_x, frame_bottom),
@@ -4627,10 +4730,12 @@ mod tests {
 
     /// 主モニターの作業領域（テスト用）。
     fn primary_work_area() -> RECT {
-        use windows::Win32::Graphics::Gdi::{MonitorFromPoint, MONITOR_DEFAULTTOPRIMARY};
+        use windows::Win32::Graphics::Gdi::{MONITOR_DEFAULTTOPRIMARY, MonitorFromPoint};
         let mut info = MONITORINFO { cbSize: std::mem::size_of::<MONITORINFO>() as u32, ..Default::default() };
         unsafe {
-            assert!(GetMonitorInfoW(MonitorFromPoint(POINT { x: 0, y: 0 }, MONITOR_DEFAULTTOPRIMARY), &mut info).as_bool());
+            assert!(
+                GetMonitorInfoW(MonitorFromPoint(POINT { x: 0, y: 0 }, MONITOR_DEFAULTTOPRIMARY), &mut info).as_bool()
+            );
         }
         info.rcWork
     }
@@ -4712,7 +4817,9 @@ mod tests {
         let _gui = crate::tray::lock_gui_resource_tests();
         let recorder = Rc::new(Recorder::default());
         let handler: Rc<dyn ViewerHandler> = recorder.clone();
-        let window = ViewerWindow::create("CLCLR viewer off-screen test", (400, 300), Some((100_000, 100_000)), handler).unwrap();
+        let window =
+            ViewerWindow::create("CLCLR viewer off-screen test", (400, 300), Some((100_000, 100_000)), handler)
+                .unwrap();
         let hwnd = window.hwnd();
         let rc = window_rect(hwnd);
         assert!(!unsafe { MonitorFromRect(&rc, MONITOR_DEFAULTTONULL) }.is_invalid(), "画面の外に作った: {rc:?}");
@@ -4739,7 +4846,10 @@ mod tests {
         let w = info.rcWork;
         assert_ne!((rc.left, rc.top), saved, "動かしていない");
         assert!(
-            rc.left >= w.left - frame_x && rc.right <= w.right + frame_x && rc.top >= w.top && rc.bottom <= w.bottom + frame_bottom,
+            rc.left >= w.left - frame_x
+                && rc.right <= w.right + frame_x
+                && rc.top >= w.top
+                && rc.bottom <= w.bottom + frame_bottom,
             "作業領域 {w:?} に収まっていない: {rc:?}"
         );
         assert_eq!(normal_position(hwnd), Some((rc.left, rc.top)));
@@ -4884,7 +4994,12 @@ mod tests {
                 assert!(modal_is_open(hwnd), "結果の表示中になっていない");
                 let ctx = unsafe { ctx_ref(hwnd) }.unwrap();
                 unsafe {
-                    SendMessageW(HWND(ctx.dialog.get() as *mut _), TDM_CLICK_BUTTON.0 as u32, Some(WPARAM(id as usize)), Some(LPARAM(0)));
+                    SendMessageW(
+                        HWND(ctx.dialog.get() as *mut _),
+                        TDM_CLICK_BUTTON.0 as u32,
+                        Some(WPARAM(id as usize)),
+                        Some(LPARAM(0)),
+                    );
                 }
             }
         };
@@ -4924,7 +5039,12 @@ mod tests {
                 assert!(modal_is_open(hwnd), "警告の表示中になっていない");
                 let ctx = unsafe { ctx_ref(hwnd) }.unwrap();
                 unsafe {
-                    SendMessageW(HWND(ctx.dialog.get() as *mut _), TDM_CLICK_BUTTON.0 as u32, Some(WPARAM(id as usize)), Some(LPARAM(0)));
+                    SendMessageW(
+                        HWND(ctx.dialog.get() as *mut _),
+                        TDM_CLICK_BUTTON.0 as u32,
+                        Some(WPARAM(id as usize)),
+                        Some(LPARAM(0)),
+                    );
                 }
             }
         };
@@ -4960,7 +5080,10 @@ mod tests {
     fn data_report_and_clean_result_texts() {
         use crate::datacheck::{FileEntry, MissingItem, TempFile};
         let (content, details) = data_report_text(&DataReport::default());
-        assert!(content.contains("問題は見つかりませんでした") && content.contains("中身の破損は調べていません"), "{content}");
+        assert!(
+            content.contains("問題は見つかりませんでした") && content.contains("中身の破損は調べていません"),
+            "{content}"
+        );
         assert!(details.is_empty());
         let report = DataReport {
             orphans: (0..25).map(|i| FileEntry { name: format!("o{i}"), size: 100 }).collect(),
@@ -4972,10 +5095,24 @@ mod tests {
             ignored: vec!["blobs\\desktop.ini".into()],
         };
         let (content, details) = data_report_text(&report);
-        for part in ["25 件（2.4 KB）", "履歴 1 件・ピン留め 1 件", "1 件（2.0 KB）", "対象外のファイル: 1 件", "中身の破損は調べていません"] {
+        for part in [
+            "25 件（2.4 KB）",
+            "履歴 1 件・ピン留め 1 件",
+            "1 件（2.0 KB）",
+            "対象外のファイル: 1 件",
+            "中身の破損は調べていません",
+        ] {
             assert!(content.contains(part), "{part} が無い: {content}");
         }
-        for part in ["blobs\\o0", "blobs\\o19", "ほか 5 件", "履歴: 欠けた履歴", "ピン留め: 欠けたピン", "history.toml.tmp", "blobs\\desktop.ini"] {
+        for part in [
+            "blobs\\o0",
+            "blobs\\o19",
+            "ほか 5 件",
+            "履歴: 欠けた履歴",
+            "ピン留め: 欠けたピン",
+            "history.toml.tmp",
+            "blobs\\desktop.ini",
+        ] {
             assert!(details.contains(part), "{part} が無い: {details}");
         }
         assert!(!details.contains("blobs\\o20"));
@@ -4987,7 +5124,8 @@ mod tests {
             interrupted: true,
             index_error: Some("書けない".into()),
         });
-        for part in ["3 件（3.0 MB）", "項目: 2 件", "途中でやめました", "書き直せませんでした", "1 件あります"] {
+        for part in ["3 件（3.0 MB）", "項目: 2 件", "途中でやめました", "書き直せませんでした", "1 件あります"]
+        {
             assert!(content.contains(part), "{part} が無い: {content}");
         }
         assert!(details.contains("blobs\\a: 使用中"));
@@ -4995,14 +5133,20 @@ mod tests {
 
         // 名前は出す分（先頭 20 件）だけ作り、合計は上限で止める
         let made = Cell::new(0usize);
-        let text = list_names("x", (0..100_000).map(|i| {
-            made.set(made.get() + 1);
-            format!("n{i}")
-        }));
+        let text = list_names(
+            "x",
+            (0..100_000).map(|i| {
+                made.set(made.get() + 1);
+                format!("n{i}")
+            }),
+        );
         assert_eq!(made.get(), REPORT_LIST_MAX, "出さない名前まで作った");
         assert!(text.contains("ほか 99980 件"), "{text}");
         assert_eq!(total_size([u64::MAX, 1].into_iter()), u64::MAX);
-        let huge = DataReport { orphans: vec![FileEntry { name: "a".into(), size: u64::MAX }, FileEntry { name: "b".into(), size: 1 }], ..DataReport::default() };
+        let huge = DataReport {
+            orphans: vec![FileEntry { name: "a".into(), size: u64::MAX }, FileEntry { name: "b".into(), size: 1 }],
+            ..DataReport::default()
+        };
         assert!(data_report_text(&huge).0.contains("16777216.0 TB"));
     }
 
@@ -5027,11 +5171,21 @@ mod tests {
         assert!(!content.contains("書き換え") && !content.contains("差し替え"), "{content}");
         assert!(!content.contains("親のフォルダ"), "{content}");
         assert!(!content.contains("確かめられない"), "{content}");
-        assert!(details.contains(r"C:\Tools\CLCLR\history.toml: NT AUTHORITY\Authenticated Users、S-1-5-21-9 が中身を読めます"), "{details}");
+        assert!(
+            details.contains(
+                r"C:\Tools\CLCLR\history.toml: NT AUTHORITY\Authenticated Users、S-1-5-21-9 が中身を読めます"
+            ),
+            "{details}"
+        );
 
         let report = FolderReport {
             dir: PathBuf::from(r"C:\Tools\CLCLR"),
-            findings: vec![Finding { path: PathBuf::from(r"C:\Tools"), concern: Concern::Replace, sids: vec!["S-1-5-11".into()], ancestor: true }],
+            findings: vec![Finding {
+                path: PathBuf::from(r"C:\Tools"),
+                concern: Concern::Replace,
+                sids: vec!["S-1-5-11".into()],
+                ancestor: true,
+            }],
             unverified: vec![Unverified::Link(PathBuf::from(r"C:\Tools\CLCLR\blobs"))],
             ..FolderReport::default()
         };
@@ -5041,7 +5195,10 @@ mod tests {
         assert!(details.contains("見つかったこと:") && details.contains("確かめられなかったこと:"), "{details}");
         assert!(details.contains(r"C:\Tools\CLCLR\blobs: リンク"), "{details}");
         // 削除・改名だけのときは、権限を変えられるとは書かない
-        assert!(details.contains(r"C:\Tools: S-1-5-11 が、このフォルダかその中の項目を削除・改名できます"), "{details}");
+        assert!(
+            details.contains(r"C:\Tools: S-1-5-11 が、このフォルダかその中の項目を削除・改名できます"),
+            "{details}"
+        );
         assert!(!details.contains("権限・所有者"), "{details}");
     }
 
@@ -5052,7 +5209,8 @@ mod tests {
         use crate::folder_security::Finding;
         use std::path::PathBuf;
         let dir = PathBuf::from(r"C:\Tools\CLCLR");
-        let finding = |path: PathBuf, concern| Finding { path, concern, sids: vec!["S-1-5-11".into()], ancestor: false };
+        let finding =
+            |path: PathBuf, concern| Finding { path, concern, sids: vec!["S-1-5-11".into()], ancestor: false };
         let effects = |findings: Vec<Finding>| {
             let report = FolderReport { dir: dir.clone(), findings, ..FolderReport::default() };
             folder_report_text(&report).0
@@ -5060,9 +5218,18 @@ mod tests {
         let exe_only = effects(vec![finding(dir.join("CLCLR.exe"), Concern::Write)]);
         assert!(exe_only.contains("ほかのアカウントが、CLCLR.exe を差し替えることのできる設定"), "{exe_only}");
         assert!(!exe_only.contains("履歴を読む") && !exe_only.contains("履歴を書き換え"), "{exe_only}");
-        let folder = effects(vec![finding(dir.clone(), Concern::Write), finding(dir.join("blobs"), Concern::Permissions)]);
-        assert!(folder.contains("ほかのアカウントが、履歴を書き換え・削除する、CLCLR.exe を差し替える、権限を変えることのできる設定"), "{folder}");
-        let blob = effects(vec![finding(dir.join("blobs").join("a_0.bin"), Concern::Write), finding(dir.clone(), Concern::Inherit)]);
+        let folder =
+            effects(vec![finding(dir.clone(), Concern::Write), finding(dir.join("blobs"), Concern::Permissions)]);
+        assert!(
+            folder.contains(
+                "ほかのアカウントが、履歴を書き換え・削除する、CLCLR.exe を差し替える、権限を変えることのできる設定"
+            ),
+            "{folder}"
+        );
+        let blob = effects(vec![
+            finding(dir.join("blobs").join("a_0.bin"), Concern::Write),
+            finding(dir.clone(), Concern::Inherit),
+        ]);
         assert!(blob.contains("ほかのアカウントが、履歴を書き換え・削除する、中に新しく作られるファイルを読むか書き換えることのできる設定"), "{blob}");
         assert!(!blob.contains("CLCLR.exe を差し替える"), "{blob}");
     }
@@ -5116,7 +5283,12 @@ mod tests {
             let ctx = unsafe { ctx_ref(hwnd) }.unwrap();
             unsafe {
                 let _ = SetWindowTextW(edit, w!("新名"));
-                SendMessageW(HWND(ctx.dialog.get() as *mut _), WM_COMMAND, Some(WPARAM(IDOK.0 as usize)), Some(LPARAM(0)));
+                SendMessageW(
+                    HWND(ctx.dialog.get() as *mut _),
+                    WM_COMMAND,
+                    Some(WPARAM(IDOK.0 as usize)),
+                    Some(LPARAM(0)),
+                );
             }
         });
         press_f2(&window);
@@ -5131,7 +5303,12 @@ mod tests {
         let cancel_button = move || {
             let ctx = unsafe { ctx_ref(hwnd) }.unwrap();
             unsafe {
-                SendMessageW(HWND(ctx.dialog.get() as *mut _), WM_COMMAND, Some(WPARAM(IDCANCEL.0 as usize)), Some(LPARAM(0)));
+                SendMessageW(
+                    HWND(ctx.dialog.get() as *mut _),
+                    WM_COMMAND,
+                    Some(WPARAM(IDCANCEL.0 as usize)),
+                    Some(LPARAM(0)),
+                );
             }
         };
         during_dialog(hwnd, cancel_button);
@@ -5277,8 +5454,7 @@ mod tests {
                 drop(window);
             })
         };
-        let settings =
-            SettingsWindow::create(Some(hwnd), crate::config::Config::default(), on_ok, on_closed).unwrap();
+        let settings = SettingsWindow::create(Some(hwnd), crate::config::Config::default(), on_ok, on_closed).unwrap();
         let dialog = settings.hwnd();
         *slot.borrow_mut() = Some(settings);
 
@@ -5370,7 +5546,8 @@ mod tests {
         let folder = Uuid::new_v4();
         let (window, recorder, tree, [history, _pinned, folder_item]) = window_with_tree(Source::History, folder);
         let hwnd = window.hwnd();
-        *recorder.tree_menu.borrow_mut() = Some(TreeMenu::PinnedFolder { id: folder, title: "f".into(), items: 0, folders: 0 });
+        *recorder.tree_menu.borrow_mut() =
+            Some(TreeMenu::PinnedFolder { id: folder, title: "f".into(), items: 0, folders: 0 });
 
         let on_folder = tree_point(tree, folder_item, false);
         let hilited = Rc::new(Cell::new(0isize));
@@ -5425,7 +5602,8 @@ mod tests {
         let folder = Uuid::new_v4();
         let (window, recorder, tree, [_history, _pinned, folder_item]) = window_with_tree(Source::History, folder);
         let hwnd = window.hwnd();
-        *recorder.tree_menu.borrow_mut() = Some(TreeMenu::PinnedFolder { id: folder, title: "f".into(), items: 0, folders: 0 });
+        *recorder.tree_menu.borrow_mut() =
+            Some(TreeMenu::PinnedFolder { id: folder, title: "f".into(), items: 0, folders: 0 });
         let on_folder = tree_point(tree, folder_item, false);
         let seen = Rc::new(Cell::new((0isize, 0isize)));
         let seen_in_menu = Rc::clone(&seen);
@@ -5436,7 +5614,11 @@ mod tests {
                 TreeNode {
                     label: "ピン留め".into(),
                     source: Source::Pinned(None),
-                    children: vec![TreeNode { label: "f".into(), source: Source::Pinned(Some(folder)), children: vec![] }],
+                    children: vec![TreeNode {
+                        label: "f".into(),
+                        source: Source::Pinned(Some(folder)),
+                        children: vec![],
+                    }],
                 },
             ];
             set_tree(hwnd, &nodes, Source::History);
@@ -5479,14 +5661,16 @@ mod tests {
             }
             LPARAM(((pt.y as u16 as u32) << 16 | pt.x as u16 as u32) as isize)
         };
-        let (on_folder, on_history, below) = (client(folder_item, false), client(history, false), client(folder_item, true));
+        let (on_folder, on_history, below) =
+            (client(folder_item, false), client(history, false), client(folder_item, true));
         let down = |at: LPARAM| unsafe {
             SendMessageW(tree, WM_RBUTTONDOWN, Some(WPARAM(0x0002)), Some(at));
         };
         let up = |at: LPARAM| unsafe {
             SendMessageW(tree, WM_RBUTTONUP, Some(WPARAM(0)), Some(at));
         };
-        *recorder.tree_menu.borrow_mut() = Some(TreeMenu::PinnedFolder { id: folder, title: "f".into(), items: 0, folders: 0 });
+        *recorder.tree_menu.borrow_mut() =
+            Some(TreeMenu::PinnedFolder { id: folder, title: "f".into(), items: 0, folders: 0 });
 
         // 同じ項目で押して離す: メニューが出る。押している間は強調せず、マウスを捕まえている
         let seen = Rc::new(Cell::new(0isize));
@@ -5521,11 +5705,29 @@ mod tests {
         set_tree(hwnd, &nodes, Source::History);
         up(on_folder);
         assert!(!finish_menu_test(), "作り直しの後に同じ項目で離してメニューが閉じなかった（出なかった）");
-        assert_eq!(recorder.tree_menu_requests.borrow().len(), 2, "作り直しの後に同じ項目で離してもメニューを求めなかった");
+        assert_eq!(
+            recorder.tree_menu_requests.borrow().len(),
+            2,
+            "作り直しの後に同じ項目で離してもメニューを求めなかった"
+        );
 
         // 別の項目・項目の無い所で離す、押下を覚えていない離す操作: 何もしない
-        assert_no_menu(hwnd, || { down(on_folder); up(on_history); }, "別の項目で離してメニューを出した");
-        assert_no_menu(hwnd, || { down(on_folder); up(below); }, "項目の無い所で離してメニューを出した");
+        assert_no_menu(
+            hwnd,
+            || {
+                down(on_folder);
+                up(on_history);
+            },
+            "別の項目で離してメニューを出した",
+        );
+        assert_no_menu(
+            hwnd,
+            || {
+                down(on_folder);
+                up(below);
+            },
+            "項目の無い所で離してメニューを出した",
+        );
         assert_no_menu(hwnd, || up(on_folder), "押下の無い離す操作でメニューを出した");
         assert_eq!(recorder.tree_menu_requests.borrow().len(), 2, "メニューを求めた");
 
@@ -5601,7 +5803,8 @@ mod tests {
         let folder = Uuid::new_v4();
         let (window, recorder, tree, _items) = window_with_tree(Source::Pinned(Some(folder)), folder);
         let hwnd = window.hwnd();
-        *recorder.tree_menu.borrow_mut() = Some(TreeMenu::PinnedFolder { id: folder, title: "f".into(), items: 2, folders: 0 });
+        *recorder.tree_menu.borrow_mut() =
+            Some(TreeMenu::PinnedFolder { id: folder, title: "f".into(), items: 2, folders: 0 });
 
         let reached = Rc::new(Cell::new(false));
         let reached_in_dialog = Rc::clone(&reached);
@@ -5641,11 +5844,15 @@ mod tests {
         use windows::Win32::UI::WindowsAndMessaging::{GetMenuItemCount, GetMenuItemID, GetMenuState, MF_BYPOSITION};
         let _gui = crate::tray::lock_gui_resource_tests();
         let ids_of = |menu: &PopupMenu| unsafe {
-            (0..GetMenuItemCount(Some(menu.handle()))).map(|i| GetMenuItemID(menu.handle(), i) as usize).collect::<Vec<_>>()
+            (0..GetMenuItemCount(Some(menu.handle())))
+                .map(|i| GetMenuItemID(menu.handle(), i) as usize)
+                .collect::<Vec<_>>()
         };
-        let grayed = |menu: &PopupMenu, pos: u32| unsafe { GetMenuState(menu.handle(), pos, MF_BYPOSITION) & MF_GRAYED.0 != 0 };
+        let grayed =
+            |menu: &PopupMenu, pos: u32| unsafe { GetMenuState(menu.handle(), pos, MF_BYPOSITION) & MF_GRAYED.0 != 0 };
 
-        let item = RowMenu { current: Some(None), reorder: Some(Reorder { up: false, down: true }), ..RowMenu::default() };
+        let item =
+            RowMenu { current: Some(None), reorder: Some(Reorder { up: false, down: true }), ..RowMenu::default() };
         let menu = build_row_menu(&item, 96).unwrap();
         assert_eq!(ids_of(&menu), [MENU_SEND, MENU_MOVE_UP, MENU_MOVE_DOWN, MENU_RENAME, MENU_DELETE]);
         assert!(grayed(&menu, 1) && !grayed(&menu, 2), "先頭の「上へ」が灰色でない");
@@ -5659,7 +5866,10 @@ mod tests {
         assert_eq!(row_command(MENU_MOVE_UP, &folder), Some(RowCommand::Reorder(Direction::Up)));
         assert_eq!(row_command(MENU_RENAME, &folder), Some(RowCommand::Rename));
         let folder_while_searching = RowMenu { folder: true, ..RowMenu::default() };
-        assert_eq!(ids_of(&build_row_menu(&folder_while_searching, 96).unwrap()), [MENU_SEND, MENU_RENAME, MENU_DELETE]);
+        assert_eq!(
+            ids_of(&build_row_menu(&folder_while_searching, 96).unwrap()),
+            [MENU_SEND, MENU_RENAME, MENU_DELETE]
+        );
         assert_eq!(row_command(MENU_MOVE_DOWN, &RowMenu::default()), None);
     }
 
@@ -5669,7 +5879,8 @@ mod tests {
         use crate::native::model::FolderCounts;
         let folder = Uuid::new_v4();
         let (window, recorder, _tree, _items) = window_with_tree(Source::Pinned(None), folder);
-        let folder_row = Row { id: folder, pinned: true, folder: Some(FolderCounts { items: 0, folders: 0 }), ..row("f") };
+        let folder_row =
+            Row { id: folder, pinned: true, folder: Some(FolderCounts { items: 0, folders: 0 }), ..row("f") };
         let item_row = Row { pinned: true, ..row("p") };
         let history_row = row("h");
         let ids = [folder, item_row.id, history_row.id];
@@ -5679,7 +5890,8 @@ mod tests {
             let _ = SetFocus(Some(list(&window)));
         }
         pump(window.hwnd(), 20);
-        *recorder.tree_menu.borrow_mut() = Some(TreeMenu::PinnedFolder { id: folder, title: "f".into(), items: 0, folders: 0 });
+        *recorder.tree_menu.borrow_mut() =
+            Some(TreeMenu::PinnedFolder { id: folder, title: "f".into(), items: 0, folders: 0 });
         (window, recorder, ids)
     }
 
@@ -5714,7 +5926,11 @@ mod tests {
             }
         }
         recorder.selected.borrow_mut().clear();
-        let mut nm = NMITEMACTIVATE { hdr: NMHDR { hwndFrom: list(&window), idFrom: ID_LIST as usize, code: NM_DBLCLK }, iItem: 0, ..Default::default() };
+        let mut nm = NMITEMACTIVATE {
+            hdr: NMHDR { hwndFrom: list(&window), idFrom: ID_LIST as usize, code: NM_DBLCLK },
+            iItem: 0,
+            ..Default::default()
+        };
         unsafe {
             SendMessageW(hwnd, WM_NOTIFY, Some(WPARAM(ID_LIST as usize)), Some(LPARAM(&mut nm as *mut _ as isize)));
         }
@@ -5762,7 +5978,12 @@ mod tests {
                 let wide: Vec<u16> = text.encode_utf16().chain(std::iter::once(0)).collect();
                 unsafe {
                     let _ = SetWindowTextW(edit, PCWSTR(wide.as_ptr()));
-                    SendMessageW(HWND(ctx.dialog.get() as *mut _), WM_COMMAND, Some(WPARAM(IDOK.0 as usize)), Some(LPARAM(0)));
+                    SendMessageW(
+                        HWND(ctx.dialog.get() as *mut _),
+                        WM_COMMAND,
+                        Some(WPARAM(IDOK.0 as usize)),
+                        Some(LPARAM(0)),
+                    );
                 }
             }
         };
@@ -5798,7 +6019,13 @@ mod tests {
         let (window, recorder, [folder, item, _]) = window_with_folder_row();
         let hwnd = window.hwnd();
         // lParam の 29 ビット目は Alt を押していることを示すフラグ（WM_SYSKEYDOWN の説明）
-        let key = |vk: u16| MSG { hwnd: list(&window), message: WM_SYSKEYDOWN, wParam: WPARAM(vk as usize), lParam: LPARAM(0x2148_0001), ..Default::default() };
+        let key = |vk: u16| MSG {
+            hwnd: list(&window),
+            message: WM_SYSKEYDOWN,
+            wParam: WPARAM(vk as usize),
+            lParam: LPARAM(0x2148_0001),
+            ..Default::default()
+        };
         let mut saved = [0u8; 256];
         unsafe {
             GetKeyboardState(&mut saved).unwrap();
@@ -5860,9 +6087,16 @@ mod tests {
         assert_eq!(at(&b, 0, 30), Some(DropMark::Before(Some(folder.id))));
 
         // ピン留めの行は移動、履歴の行はツリーのピン留めへのピン留めだけ
-        let drag = RowDrag { target: a.target(), parent: Some(Uuid::nil()), list_folder: Some(Some(Uuid::nil())), mark: None };
-        assert_eq!(drag.command(DropMark::Before(None)), Some(RowCommand::Place { to: Some(Uuid::nil()), before: None }));
-        assert_eq!(drag.command(DropMark::Into(folder.id)), Some(RowCommand::Place { to: Some(folder.id), before: None }));
+        let drag =
+            RowDrag { target: a.target(), parent: Some(Uuid::nil()), list_folder: Some(Some(Uuid::nil())), mark: None };
+        assert_eq!(
+            drag.command(DropMark::Before(None)),
+            Some(RowCommand::Place { to: Some(Uuid::nil()), before: None })
+        );
+        assert_eq!(
+            drag.command(DropMark::Into(folder.id)),
+            Some(RowCommand::Place { to: Some(folder.id), before: None })
+        );
         assert_eq!(drag.command(DropMark::Tree(None)), Some(RowCommand::Place { to: None, before: None }));
         // 一覧に落とせないドラッグ（検索中のツリーのフォルダなど）は、一覧の上の落とす先を操作にしない
         let tree_only = RowDrag { list_folder: None, ..drag };
@@ -5884,7 +6118,12 @@ mod tests {
             ..Default::default()
         };
         unsafe {
-            SendMessageW(window.hwnd(), WM_NOTIFY, Some(WPARAM(ID_LIST as usize)), Some(LPARAM(&mut nm as *mut _ as isize)));
+            SendMessageW(
+                window.hwnd(),
+                WM_NOTIFY,
+                Some(WPARAM(ID_LIST as usize)),
+                Some(LPARAM(&mut nm as *mut _ as isize)),
+            );
         }
     }
 
@@ -5895,7 +6134,8 @@ mod tests {
         unsafe {
             SendMessageW(list, LVM_GETITEMRECT, Some(WPARAM(index)), Some(LPARAM(&mut rc as *mut _ as isize)));
         }
-        let mut points = [POINT { x: (rc.left + rc.right) / 2, y: rc.top + ((rc.bottom - rc.top) as f32 * fraction) as i32 }];
+        let mut points =
+            [POINT { x: (rc.left + rc.right) / 2, y: rc.top + ((rc.bottom - rc.top) as f32 * fraction) as i32 }];
         unsafe {
             MapWindowPoints(Some(list), Some(window.hwnd()), &mut points);
         }
@@ -5961,7 +6201,8 @@ mod tests {
         let (window, recorder, [folder, item, _]) = window_with_folder_row();
         let hwnd = window.hwnd();
         let tree = unsafe { GetDlgItem(Some(hwnd), ID_TREE).unwrap() };
-        let folder_item = unsafe { find_tree_item(ctx_ref(hwnd).unwrap(), tree, Source::Pinned(Some(folder))) }.unwrap();
+        let folder_item =
+            unsafe { find_tree_item(ctx_ref(hwnd).unwrap(), tree, Source::Pinned(Some(folder))) }.unwrap();
         let drag_to = |index: i32, to: POINT| {
             begin_drag(&window, index);
             assert_eq!(unsafe { GetCapture() }, hwnd, "マウスを捕まえていない");
@@ -5980,8 +6221,15 @@ mod tests {
 
         assert_eq!(drag_to(1, list_row_point(&window, 0, 0.5)).0, Some(DropMark::Into(folder)));
         assert_eq!(drag_to(1, list_row_point(&window, 0, 0.1)).0, Some(DropMark::Before(Some(folder))));
-        assert_eq!(drag_to(1, tree_item_point(&window, tree, folder_item)), (Some(DropMark::Tree(Some(folder))), folder_item));
-        assert_eq!(drag_to(0, tree_item_point(&window, tree, folder_item)), (None, HTREEITEM(0)), "フォルダを自分の中へ落とせる");
+        assert_eq!(
+            drag_to(1, tree_item_point(&window, tree, folder_item)),
+            (Some(DropMark::Tree(Some(folder))), folder_item)
+        );
+        assert_eq!(
+            drag_to(0, tree_item_point(&window, tree, folder_item)),
+            (None, HTREEITEM(0)),
+            "フォルダを自分の中へ落とせる"
+        );
         assert_eq!(
             recorder.commands.borrow().as_slice(),
             [
@@ -6001,7 +6249,8 @@ mod tests {
         let (window, recorder, [folder, ..]) = window_with_folder_row();
         let hwnd = window.hwnd();
         let tree = unsafe { GetDlgItem(Some(hwnd), ID_TREE).unwrap() };
-        let folder_item = unsafe { find_tree_item(ctx_ref(hwnd).unwrap(), tree, Source::Pinned(Some(folder))) }.unwrap();
+        let folder_item =
+            unsafe { find_tree_item(ctx_ref(hwnd).unwrap(), tree, Source::Pinned(Some(folder))) }.unwrap();
         let over_tree = tree_item_point(&window, tree, folder_item);
         unsafe {
             let _ = SetWindowTextW(search(&window), w!("x"));
@@ -6052,7 +6301,8 @@ mod tests {
     fn dragging_history_row_pins_into_tree_folder() {
         let _gui = crate::tray::lock_gui_resource_tests();
         let folder = Uuid::new_v4();
-        let (window, recorder, tree, [history_item, pinned_item, folder_item]) = window_with_tree(Source::History, folder);
+        let (window, recorder, tree, [history_item, pinned_item, folder_item]) =
+            window_with_tree(Source::History, folder);
         let hwnd = window.hwnd();
         let rows = vec![row("h1"), row("h2")];
         let id = rows[0].id;
@@ -6114,7 +6364,12 @@ mod tests {
         unsafe {
             SendMessageW(tree, TVM_EXPAND, Some(WPARAM(TVE_EXPAND.0 as usize)), Some(LPARAM(items[2].0)));
         }
-        let folder_row = |id: Uuid, label: &str| Row { id, pinned: true, folder: Some(FolderCounts { items: 0, folders: 0 }), ..row(label) };
+        let folder_row = |id: Uuid, label: &str| Row {
+            id,
+            pinned: true,
+            folder: Some(FolderCounts { items: 0, folders: 0 }),
+            ..row(label)
+        };
         let p = Row { pinned: true, ..row("p") };
         let ids = [f, g, h, p.id];
         set_rows(hwnd, vec![folder_row(f, "f"), p, folder_row(h, "h")], false);
@@ -6195,7 +6450,8 @@ mod tests {
     #[test]
     fn tree_folder_drag_drops_on_list_only_when_list_is_outside_it() {
         let _gui = crate::tray::lock_gui_resource_tests();
-        let (window, recorder, tree, [f, _g, h, _p], [history, root, f_item, g_item, h_item]) = window_with_folder_tree();
+        let (window, recorder, tree, [f, _g, h, _p], [history, root, f_item, g_item, h_item]) =
+            window_with_folder_tree();
         let hwnd = window.hwnd();
         let select = |item: HTREEITEM| unsafe {
             SendMessageW(tree, TVM_SELECTITEM, Some(WPARAM(TVGN_CARET as usize)), Some(LPARAM(item.0)));
@@ -6225,7 +6481,10 @@ mod tests {
         }
         assert_eq!(
             recorder.commands.borrow().as_slice(),
-            [(f, RowCommand::Place { to: Some(h), before: None }), (f, RowCommand::Place { to: Some(h), before: None })]
+            [
+                (f, RowCommand::Place { to: Some(h), before: None }),
+                (f, RowCommand::Place { to: Some(h), before: None })
+            ]
         );
     }
 
@@ -6239,7 +6498,8 @@ mod tests {
         let (window, recorder, [folder, ..]) = window_with_folder_row();
         let hwnd = window.hwnd();
         let tree = unsafe { GetDlgItem(Some(hwnd), ID_TREE).unwrap() };
-        let folder_item = unsafe { find_tree_item(ctx_ref(hwnd).unwrap(), tree, Source::Pinned(Some(folder))) }.unwrap();
+        let folder_item =
+            unsafe { find_tree_item(ctx_ref(hwnd).unwrap(), tree, Source::Pinned(Some(folder))) }.unwrap();
         let over_tree = tree_item_point(&window, tree, folder_item);
         let ctx = unsafe { ctx_ref(hwnd) }.unwrap();
 
@@ -6409,8 +6669,8 @@ mod tests {
     ) -> Option<(bool, Option<DropMark>)> {
         use std::sync::mpsc;
         use windows::Win32::UI::Input::KeyboardAndMouse::{
-            SendInput, INPUT, INPUT_0, INPUT_MOUSE, MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP, MOUSEEVENTF_RIGHTDOWN,
-            MOUSEEVENTF_RIGHTUP, MOUSEINPUT, MOUSE_EVENT_FLAGS,
+            INPUT, INPUT_0, INPUT_MOUSE, MOUSE_EVENT_FLAGS, MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP,
+            MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP, MOUSEINPUT, SendInput,
         };
         use windows::Win32::UI::WindowsAndMessaging::SetCursorPos;
         let hwnd = window.hwnd();
@@ -6427,7 +6687,10 @@ mod tests {
         let over = to_screen(over);
         let under = unsafe { windows::Win32::UI::WindowsAndMessaging::WindowFromPoint(POINT { x: from.0, y: from.1 }) };
         let (mut rect, ex) = (RECT::default(), unsafe {
-            windows::Win32::UI::WindowsAndMessaging::GetWindowLongW(hwnd, windows::Win32::UI::WindowsAndMessaging::GWL_EXSTYLE)
+            windows::Win32::UI::WindowsAndMessaging::GetWindowLongW(
+                hwnd,
+                windows::Win32::UI::WindowsAndMessaging::GWL_EXSTYLE,
+            )
         });
         let _ = unsafe { windows::Win32::UI::WindowsAndMessaging::GetWindowRect(hwnd, &mut rect) };
         assert_eq!(
@@ -6442,7 +6705,10 @@ mod tests {
         let (ack, ack_rx) = mpsc::channel::<()>();
         let input = std::thread::spawn(move || {
             let button = |flags: MOUSE_EVENT_FLAGS| unsafe {
-                let event = INPUT { r#type: INPUT_MOUSE, Anonymous: INPUT_0 { mi: MOUSEINPUT { dwFlags: flags, ..Default::default() } } };
+                let event = INPUT {
+                    r#type: INPUT_MOUSE,
+                    Anonymous: INPUT_0 { mi: MOUSEINPUT { dwFlags: flags, ..Default::default() } },
+                };
                 SendInput(&[event], std::mem::size_of::<INPUT>() as i32);
             };
             let pause = |ms| std::thread::sleep(std::time::Duration::from_millis(ms));
@@ -6452,7 +6718,8 @@ mod tests {
             pause(100);
             // ドラッグと判定される幅を超えるよう、少しずつ動かす
             for step in 1..=10 {
-                unsafe { SetCursorPos(from.0 + (over.0 - from.0) * step / 10, from.1 + (over.1 - from.1) * step / 10) }.unwrap();
+                unsafe { SetCursorPos(from.0 + (over.0 - from.0) * step / 10, from.1 + (over.1 - from.1) * step / 10) }
+                    .unwrap();
                 pause(30);
             }
             pause(100);
@@ -6490,10 +6757,19 @@ mod tests {
     fn real_mouse_drag_moves_row_into_folder() {
         let _gui = crate::tray::lock_gui_resource_tests();
         let (window, recorder, [folder, item, _]) = window_with_folder_row();
-        let during = real_mouse_drag(&window, list(&window), list_row_point(&window, 1, 0.5), list_row_point(&window, 0, 0.5), false);
+        let during = real_mouse_drag(
+            &window,
+            list(&window),
+            list_row_point(&window, 1, 0.5),
+            list_row_point(&window, 0, 0.5),
+            false,
+        );
         assert_eq!(during, Some((true, Some(DropMark::Into(folder)))), "ドラッグが始まらない・マークが違う");
         assert_ne!(unsafe { GetCapture() }, window.hwnd());
-        assert_eq!(recorder.commands.borrow().as_slice(), [(item, RowCommand::Place { to: Some(folder), before: None })]);
+        assert_eq!(
+            recorder.commands.borrow().as_slice(),
+            [(item, RowCommand::Place { to: Some(folder), before: None })]
+        );
     }
 
     /// 実際のマウスの入力で、ツリーのピン留めのフォルダを押して動かすとツリーがドラッグを検知し（`TVN_BEGINDRAG`）、
@@ -6504,13 +6780,30 @@ mod tests {
     #[ignore]
     fn real_mouse_tree_folder_drag_moves_into_tree_and_list() {
         let _gui = crate::tray::lock_gui_resource_tests();
-        let (window, recorder, tree, [f, _g, h, _p], [_history, _root, f_item, _g_item, h_item]) = window_with_folder_tree();
+        let (window, recorder, tree, [f, _g, h, _p], [_history, _root, f_item, _g_item, h_item]) =
+            window_with_folder_tree();
         let hwnd = window.hwnd();
         let ctx = unsafe { ctx_ref(hwnd) }.unwrap();
-        let during = real_mouse_drag(&window, tree, tree_item_point(&window, tree, f_item), tree_item_point(&window, tree, h_item), false);
+        let during = real_mouse_drag(
+            &window,
+            tree,
+            tree_item_point(&window, tree, f_item),
+            tree_item_point(&window, tree, h_item),
+            false,
+        );
         assert_eq!(during, Some((true, Some(DropMark::Tree(Some(h))))), "ドラッグが始まらない・マークが違う");
-        assert_eq!(unsafe { selected_tree_source(ctx, tree) }, Some(Source::Pinned(None)), "押してツリーの選択が変わった");
-        let during = real_mouse_drag(&window, tree, tree_item_point(&window, tree, f_item), list_row_point(&window, 2, 0.9), false);
+        assert_eq!(
+            unsafe { selected_tree_source(ctx, tree) },
+            Some(Source::Pinned(None)),
+            "押してツリーの選択が変わった"
+        );
+        let during = real_mouse_drag(
+            &window,
+            tree,
+            tree_item_point(&window, tree, f_item),
+            list_row_point(&window, 2, 0.9),
+            false,
+        );
         assert_eq!(during, Some((true, Some(DropMark::Before(None)))), "一覧の上に落とせない");
         assert_eq!(unsafe { selected_tree_source(ctx, tree) }, Some(Source::Pinned(None)));
         assert_ne!(unsafe { GetCapture() }, hwnd);
@@ -6529,7 +6822,13 @@ mod tests {
     fn real_mouse_right_click_cancels_drag_without_menu() {
         let _gui = crate::tray::lock_gui_resource_tests();
         let (window, recorder, [folder, ..]) = window_with_folder_row();
-        let during = real_mouse_drag(&window, list(&window), list_row_point(&window, 1, 0.5), list_row_point(&window, 0, 0.5), true);
+        let during = real_mouse_drag(
+            &window,
+            list(&window),
+            list_row_point(&window, 1, 0.5),
+            list_row_point(&window, 0, 0.5),
+            true,
+        );
         assert_eq!(during, Some((true, Some(DropMark::Into(folder)))), "ドラッグが始まらない・マークが違う");
         let ctx = unsafe { ctx_ref(window.hwnd()) }.unwrap();
         assert!(ctx.row_drag.get().is_none() && !ctx.row_drag_right_up.get());
@@ -6595,7 +6894,8 @@ mod tests {
         let (window, recorder, tree, [history, _pinned, folder_item]) = window_with_tree(Source::History, folder);
         let hwnd = window.hwnd();
         let ctx = unsafe { ctx_ref(hwnd) }.unwrap();
-        *recorder.tree_menu.borrow_mut() = Some(TreeMenu::PinnedFolder { id: folder, title: "f".into(), items: 0, folders: 0 });
+        *recorder.tree_menu.borrow_mut() =
+            Some(TreeMenu::PinnedFolder { id: folder, title: "f".into(), items: 0, folders: 0 });
 
         // 「フォルダの作成」「名前の変更」「（区切り線）」「削除...」の2番目
         choose_in_menu(hwnd, KEY_SECOND, None);
@@ -6993,7 +7293,13 @@ mod tests {
         let (window, _recorder) = create_test_window();
         let (other, _other_recorder) = create_test_window();
         let hwnd = window.hwnd();
-        let key = |target: HWND| MSG { hwnd: target, message: WM_KEYDOWN, wParam: WPARAM(b'F' as usize), lParam: LPARAM(0x0021_0001), ..Default::default() };
+        let key = |target: HWND| MSG {
+            hwnd: target,
+            message: WM_KEYDOWN,
+            wParam: WPARAM(b'F' as usize),
+            lParam: LPARAM(0x0021_0001),
+            ..Default::default()
+        };
         let mut saved = [0u8; 256];
         unsafe {
             GetKeyboardState(&mut saved).unwrap();

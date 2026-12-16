@@ -11,15 +11,14 @@ use windows::Win32::Foundation::{HWND, LPARAM, POINT, WPARAM};
 use windows::Win32::Graphics::Gdi::ClientToScreen;
 use windows::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    GetAsyncKeyState, GetFocus, SendInput, SetFocus, INPUT, INPUT_0, INPUT_KEYBOARD,
-    KEYBDINPUT, KEYEVENTF_KEYUP, VIRTUAL_KEY, VK_CONTROL, VK_MENU, VK_SHIFT, VK_V,
+    GetAsyncKeyState, GetFocus, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP, SendInput, SetFocus,
+    VIRTUAL_KEY, VK_CONTROL, VK_MENU, VK_SHIFT, VK_V,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    GetCaretPos, GetForegroundWindow, GetGUIThreadInfo, GetSystemMetrics,
-    GetWindowThreadProcessId, GUITHREADINFO, SendMessageTimeoutW, SetForegroundWindow,
-    SystemParametersInfoW, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN,
-    SM_YVIRTUALSCREEN, SMTO_ABORTIFHUNG, SPI_GETFOREGROUNDLOCKTIMEOUT,
-    SPI_SETFOREGROUNDLOCKTIMEOUT, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, WM_NCACTIVATE,
+    GUITHREADINFO, GetCaretPos, GetForegroundWindow, GetGUIThreadInfo, GetSystemMetrics, GetWindowThreadProcessId,
+    SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, SMTO_ABORTIFHUNG,
+    SPI_GETFOREGROUNDLOCKTIMEOUT, SPI_SETFOREGROUNDLOCKTIMEOUT, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS,
+    SendMessageTimeoutW, SetForegroundWindow, SystemParametersInfoW, WM_NCACTIVATE,
 };
 
 /// メニュー表示前のフォーカス状態のスナップショット。
@@ -83,17 +82,10 @@ fn caret_client_pos_is_plausible(pt: POINT) -> bool {
 /// こうしたアプリでは、設定によって UI Automation で探す（`uia_caret`。呼ぶのは`hotkey::menu_point`）。
 fn caret_screen_pos(target_thread: u32, focus_wnd: HWND) -> Option<(i32, i32)> {
     unsafe {
-        let mut info = GUITHREADINFO {
-            cbSize: std::mem::size_of::<GUITHREADINFO>() as u32,
-            ..Default::default()
-        };
+        let mut info = GUITHREADINFO { cbSize: std::mem::size_of::<GUITHREADINFO>() as u32, ..Default::default() };
         if GetGUIThreadInfo(target_thread, &mut info).is_ok() && !info.hwndCaret.is_invalid() {
-            let mut pt = POINT {
-                x: info.rcCaret.left,
-                y: info.rcCaret.top,
-            };
-            if ClientToScreen(info.hwndCaret, &mut pt).as_bool() && is_point_on_virtual_screen(pt)
-            {
+            let mut pt = POINT { x: info.rcCaret.left, y: info.rcCaret.top };
+            if ClientToScreen(info.hwndCaret, &mut pt).as_bool() && is_point_on_virtual_screen(pt) {
                 return Some((pt.x, pt.y));
             }
         }
@@ -123,9 +115,7 @@ pub fn capture_focus() -> FocusInfo {
 
         let mut focus = active;
         let mut caret_pos = None;
-        if target_thread != current_thread
-            && AttachThreadInput(current_thread, target_thread, true).as_bool()
-        {
+        if target_thread != current_thread && AttachThreadInput(current_thread, target_thread, true).as_bool() {
             let f = GetFocus();
             if !f.is_invalid() {
                 focus = f;
@@ -133,11 +123,7 @@ pub fn capture_focus() -> FocusInfo {
             caret_pos = caret_screen_pos(target_thread, focus);
             let _ = AttachThreadInput(current_thread, target_thread, false);
         }
-        FocusInfo {
-            active_wnd: active.0 as isize,
-            focus_wnd: focus.0 as isize,
-            caret_pos,
-        }
+        FocusInfo { active_wnd: active.0 as isize, focus_wnd: focus.0 as isize, caret_pos }
     }
 }
 
@@ -152,22 +138,17 @@ pub fn force_set_foreground(hwnd: HWND) -> bool {
     unsafe {
         let fg_thread = GetWindowThreadProcessId(GetForegroundWindow(), None);
         let target_thread = GetWindowThreadProcessId(hwnd, None);
-        let attached = fg_thread != 0
-            && fg_thread != target_thread
-            && AttachThreadInput(target_thread, fg_thread, true).as_bool();
+        let attached =
+            fg_thread != 0 && fg_thread != target_thread && AttachThreadInput(target_thread, fg_thread, true).as_bool();
 
         let flags = SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0);
         let mut timeout: usize = 0;
         // 今の値を読めたときだけ 0 にして戻す（読めないまま 0 にすると、戻す値が分からず 0 のまま残る。
         // この値はシステム全体の設定）
-        let saved = SystemParametersInfoW(
-            SPI_GETFOREGROUNDLOCKTIMEOUT,
-            0,
-            Some(&mut timeout as *mut usize as *mut _),
-            flags,
-        )
-        .is_ok()
-        .then_some(timeout);
+        let saved =
+            SystemParametersInfoW(SPI_GETFOREGROUNDLOCKTIMEOUT, 0, Some(&mut timeout as *mut usize as *mut _), flags)
+                .is_ok()
+                .then_some(timeout);
         if saved.is_some() {
             // SPI_SETFOREGROUNDLOCKTIMEOUT はポインタではなく値そのものを pvParam で渡す仕様
             let _ = SystemParametersInfoW(SPI_SETFOREGROUNDLOCKTIMEOUT, 0, Some(std::ptr::null_mut()), flags);
@@ -199,9 +180,7 @@ pub fn restore_focus(fi: &FocusInfo) -> bool {
 
         let target_thread = GetWindowThreadProcessId(active, None);
         let current_thread = GetCurrentThreadId();
-        if target_thread != current_thread
-            && AttachThreadInput(current_thread, target_thread, true).as_bool()
-        {
+        if target_thread != current_thread && AttachThreadInput(current_thread, target_thread, true).as_bool() {
             let _ = SetFocus(Some(HWND(fi.focus_wnd as *mut _)));
             let _ = AttachThreadInput(current_thread, target_thread, false);
         }
@@ -223,15 +202,8 @@ pub fn restore_focus(fi: &FocusInfo) -> bool {
 fn notify_nc_activate(hwnd: HWND) {
     let mut result: usize = 0;
     unsafe {
-        let _ = SendMessageTimeoutW(
-            hwnd,
-            WM_NCACTIVATE,
-            WPARAM(1),
-            LPARAM(0),
-            SMTO_ABORTIFHUNG,
-            200,
-            Some(&mut result),
-        );
+        let _ =
+            SendMessageTimeoutW(hwnd, WM_NCACTIVATE, WPARAM(1), LPARAM(0), SMTO_ABORTIFHUNG, 200, Some(&mut result));
     }
 }
 
@@ -255,12 +227,8 @@ pub enum PasteSkipped {
 /// ほかのアプリが前面を変えると、別のウィンドウへ貼り付けてしまうため）。確かめるのは前面のウィンドウまでで、同じウィンドウの中で入力欄が
 /// 変わったことは見分けない。確かめてから送るまでの間に変わることも防げない。
 pub fn send_paste(fi: &FocusInfo) -> Result<(), PasteSkipped> {
-    let inputs = [
-        key_input(VK_CONTROL, false),
-        key_input(VK_V, false),
-        key_input(VK_V, true),
-        key_input(VK_CONTROL, true),
-    ];
+    let inputs =
+        [key_input(VK_CONTROL, false), key_input(VK_V, false), key_input(VK_V, true), key_input(VK_CONTROL, true)];
     if !wait_modifiers_released() {
         return Err(PasteSkipped::ModifiersHeld);
     }
@@ -429,11 +397,7 @@ mod tests {
     #[test]
     fn restore_focus_returns_false_for_destroyed_window() {
         // 明らかに無効なウィンドウハンドル（現在のプロセスに存在しない値）
-        let fi = FocusInfo {
-            active_wnd: 0x7FFF_0000,
-            focus_wnd: 0x7FFF_0000,
-            caret_pos: None,
-        };
+        let fi = FocusInfo { active_wnd: 0x7FFF_0000, focus_wnd: 0x7FFF_0000, caret_pos: None };
         assert!(fi.has_target());
         assert!(!restore_focus(&fi));
     }
@@ -450,21 +414,15 @@ mod tests {
     fn notify_nc_activate_does_not_block_on_hung_window() {
         use std::sync::mpsc;
         use std::time::Instant;
-        use windows::core::w;
         use windows::Win32::Foundation::LRESULT;
         use windows::Win32::System::LibraryLoader::GetModuleHandleW;
         use windows::Win32::UI::WindowsAndMessaging::{
-            CreateWindowExW, DefWindowProcW, DispatchMessageW, GetMessageW, PostQuitMessage,
-            RegisterClassW, TranslateMessage, CW_USEDEFAULT, MSG, WM_DESTROY, WNDCLASSW,
-            WS_OVERLAPPED,
+            CW_USEDEFAULT, CreateWindowExW, DefWindowProcW, DispatchMessageW, GetMessageW, MSG, PostQuitMessage,
+            RegisterClassW, TranslateMessage, WM_DESTROY, WNDCLASSW, WS_OVERLAPPED,
         };
+        use windows::core::w;
 
-        unsafe extern "system" fn hung_wndproc(
-            hwnd: HWND,
-            msg: u32,
-            wparam: WPARAM,
-            lparam: LPARAM,
-        ) -> LRESULT {
+        unsafe extern "system" fn hung_wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
             if msg == WM_NCACTIVATE {
                 // ハング状態を再現するため、応答をわざと長時間止める
                 // （restore_focus側のタイムアウト200msより十分長い3秒）
@@ -540,14 +498,8 @@ mod tests {
     /// 表示された不具合の回帰（`capture_focus`はこの判定を通った座標のみ採用する）。
     #[test]
     fn is_point_on_virtual_screen_rejects_far_out_of_range_coordinates() {
-        assert!(!is_point_on_virtual_screen(POINT {
-            x: -1_000_000,
-            y: -1_000_000
-        }));
-        assert!(!is_point_on_virtual_screen(POINT {
-            x: 1_000_000,
-            y: 1_000_000
-        }));
+        assert!(!is_point_on_virtual_screen(POINT { x: -1_000_000, y: -1_000_000 }));
+        assert!(!is_point_on_virtual_screen(POINT { x: 1_000_000, y: 1_000_000 }));
     }
 
     /// プライマリモニタ中央付近の座標は有効と判定すること（誤検知でキャレット座標を

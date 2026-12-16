@@ -308,7 +308,9 @@ pub(super) unsafe fn show_tree_menu(hwnd: HWND, ctx: &WindowCtx, tree: HWND, lpa
             }
             // 確認に出す名前・件数は、メニューを出したときの ID で、確認の直前に取り直す
             (TREE_MENU_DELETE_FOLDER, TreeMenu::PinnedFolder { id, .. }) => delete_folder_after_confirm(hwnd, ctx, *id),
-            (TREE_MENU_CREATE_FOLDER, TreeMenu::PinnedRoot) => begin_edit(hwnd, ctx, EditTarget::Create { parent: None }),
+            (TREE_MENU_CREATE_FOLDER, TreeMenu::PinnedRoot) => {
+                begin_edit(hwnd, ctx, EditTarget::Create { parent: None })
+            }
             (TREE_MENU_CREATE_FOLDER, TreeMenu::PinnedFolder { id, .. }) => {
                 begin_edit(hwnd, ctx, EditTarget::Create { parent: Some(*id) })
             }
