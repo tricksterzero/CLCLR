@@ -344,7 +344,7 @@ pub fn webp_header_dimensions(head: &[u8], len: u64) -> Result<(u32, u32)> {
         return Err(DibError::Unsupported("VP8L のほかにチャンクがあるか、長さが合わない"));
     }
     if head[20] != 0x2F {
-        return Err(DibError::Invalid("VP8L の見出しの印が無い"));
+        return Err(DibError::Invalid("VP8L の見出しのシグネチャ（0x2F）が無い"));
     }
     let bits = u32_le(head, 21);
     if bits >> 29 != 0 {

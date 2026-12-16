@@ -1266,7 +1266,7 @@ mod tests {
     #[test]
     fn change_notice_judges_window_filter_by_foreground_at_change() {
         let _gui = crate::tray::lock_gui_resource_tests();
-        let window = TitledWindow::new("CLCLR 除外テスト窓");
+        let window = TitledWindow::new("CLCLR 除外テストのウィンドウ");
         let changed = Changed { foreground: window.hwnd };
         let mut config = Config::default();
         assert!(!changed.source_ignored(&config), "フィルタが無いのに当たった");
@@ -1286,7 +1286,7 @@ mod tests {
         settle_clipboard();
         let watcher = test_support::test_watcher();
         let port = watcher.port();
-        let window = TitledWindow::new("CLCLR 除外テスト窓");
+        let window = TitledWindow::new("CLCLR 除外テストのウィンドウ");
         let mut config = Config::default();
         config.history.add_interval_ms = 50;
         config.window_filters.push(title_filter("除外テスト"));
@@ -1312,7 +1312,7 @@ mod tests {
                 )
             })
         };
-        set_clipboard(&port, &[text("除外したい窓のコピー")]).unwrap();
+        set_clipboard(&port, &[text("除外したいウィンドウのコピー")]).unwrap();
         worker.send(Changed { foreground: window.hwnd });
         assert_eq!(outcomes.recv_timeout(Duration::from_secs(5)).unwrap(), Outcome::Ignored);
         assert!(entries.try_recv().is_err(), "除外したウィンドウのコピーを取り込んだ");
@@ -1325,7 +1325,7 @@ mod tests {
         worker.send(Changed { foreground: 0 });
         let copied = seq();
         assert_eq!(outcomes.recv_timeout(Duration::from_secs(5)).unwrap(), Outcome::Captured { seq: copied });
-        assert_eq!(entry_text(&entries.try_recv().unwrap()), "除外したい窓のコピー");
+        assert_eq!(entry_text(&entries.try_recv().unwrap()), "除外したいウィンドウのコピー");
         worker.finish();
     }
 
@@ -1386,7 +1386,7 @@ mod tests {
                 lpszClassName: class_name,
                 ..Default::default()
             });
-            CreateWindowExW(Default::default(), class_name, w!("CLCLR 除外テスト窓（待つ側）"), WS_OVERLAPPED, 0, 0, 10, 10, None, None, None, None)
+            CreateWindowExW(Default::default(), class_name, w!("CLCLR 除外テストのウィンドウ（待つ側）"), WS_OVERLAPPED, 0, 0, 10, 10, None, None, None, None)
                 .unwrap()
         };
         let mut config = Config::default();
