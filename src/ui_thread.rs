@@ -15,7 +15,9 @@ use std::sync::mpsc;
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
-use windows::Win32::Foundation::{E_FAIL, GetLastError, HANDLE, HWND, LPARAM, WAIT_OBJECT_0, WAIT_TIMEOUT, WPARAM};
+use windows::Win32::Foundation::{
+    E_FAIL, GetLastError, HANDLE, HWND, LPARAM, WAIT_EVENT, WAIT_OBJECT_0, WAIT_TIMEOUT, WPARAM,
+};
 use windows::Win32::UI::WindowsAndMessaging::{
     DispatchMessageW, GetMessageW, MSG, MsgWaitForMultipleObjects, PM_NOREMOVE, PeekMessageW, PostMessageW,
     QS_SENDMESSAGE, TranslateMessage,
@@ -24,6 +26,10 @@ use windows::core::{Error as WinError, Result as WinResult};
 
 /// 止める依頼を投げ直す間隔。
 pub(crate) const REPOST_INTERVAL: Duration = Duration::from_millis(500);
+
+/// `MsgWaitForMultipleObjects` に待つハンドルを1つ渡したとき、メッセージが来たことを表す戻り値（`WAIT_OBJECT_0` +
+/// ハンドルの数）。
+const WAIT_MESSAGE: WAIT_EVENT = WAIT_EVENT(WAIT_OBJECT_0.0 + 1);
 
 /// HWND をスレッドの間で受け渡すための包み。HWND はハンドル（不透明な識別子）で、参照外しはしないので、
 /// スレッドの間でやり取りしても安全。windows crate の HWND は `*mut c_void` を包むだけで、自動では Send に
@@ -56,11 +62,7 @@ pub(crate) fn spawn_window_thread<T: Send + 'static>(
 /// このスレッドのメッセージループ。`GetMessageW` が `WM_QUIT`（0）かエラー（-1）を返したら抜ける。
 pub(crate) fn run_message_loop() {
     let mut msg = MSG::default();
-    loop {
-        let ret = unsafe { GetMessageW(&mut msg, None, 0, 0) };
-        if ret.0 <= 0 {
-            break;
-        }
+    while unsafe { GetMessageW(&mut msg, None, 0, 0) }.0 > 0 {
         unsafe {
             let _ = TranslateMessage(&msg);
             DispatchMessageW(&msg);
@@ -99,24 +101,24 @@ pub(crate) fn join_answering_sent_messages(thread: JoinHandle<()>, interval: Dur
     let handle = HANDLE(thread.as_raw_handle());
     let wait_ms = u32::try_from(interval.as_millis()).unwrap_or(u32::MAX);
     loop {
-        let result = unsafe { MsgWaitForMultipleObjects(Some(&[handle]), false, wait_ms, QS_SENDMESSAGE) };
-        if result == WAIT_OBJECT_0 {
-            break;
-        } else if result.0 == WAIT_OBJECT_0.0 + 1 {
-            // 送られたメッセージ・システムの事象。1回処理して待ち直す（確かめた後の入力は「古い」扱いに
-            // なり、新しい入力が来るまで待ちは起きない）
-            let mut msg = MSG::default();
-            unsafe {
-                let _ = PeekMessageW(&mut msg, None, 0, 0, PM_NOREMOVE);
+        match unsafe { MsgWaitForMultipleObjects(Some(&[handle]), false, wait_ms, QS_SENDMESSAGE) } {
+            WAIT_OBJECT_0 => break,
+            WAIT_MESSAGE => {
+                // 送られたメッセージ・システムの事象。1回処理して待ち直す（確かめた後の入力は「古い」扱いに
+                // なり、新しい入力が来るまで待ちは起きない）
+                let mut msg = MSG::default();
+                unsafe {
+                    let _ = PeekMessageW(&mut msg, None, 0, 0, PM_NOREMOVE);
+                }
             }
-        } else if result == WAIT_TIMEOUT {
-            on_interval();
-        } else {
-            let error = unsafe { GetLastError() };
-            eprintln!(
-                "スレッドの終わりを待てませんでした（{result:?}、{error:?}）。送られたメッセージに応じずに待ちます"
-            );
-            break;
+            WAIT_TIMEOUT => on_interval(),
+            result => {
+                let error = unsafe { GetLastError() };
+                eprintln!(
+                    "スレッドの終わりを待てませんでした（{result:?}、{error:?}）。送られたメッセージに応じずに待ちます"
+                );
+                break;
+            }
         }
     }
     let _ = thread.join();
@@ -128,13 +130,12 @@ mod tests {
     use std::cell::Cell;
     use std::sync::Arc;
     use std::sync::atomic::{AtomicUsize, Ordering};
-    use std::sync::mpsc;
     use std::time::Instant;
     use windows::Win32::Foundation::LRESULT;
     use windows::Win32::System::LibraryLoader::GetModuleHandleW;
     use windows::Win32::UI::WindowsAndMessaging::{
-        CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetMessageW, HWND_MESSAGE, PM_REMOVE,
-        PostQuitMessage, RegisterClassW, SendMessageW, WINDOW_EX_STYLE, WM_APP, WM_USER, WNDCLASSW, WS_OVERLAPPED,
+        CreateWindowExW, DefWindowProcW, DestroyWindow, HWND_MESSAGE, PM_REMOVE, PostQuitMessage, RegisterClassW,
+        SendMessageW, WINDOW_EX_STYLE, WM_APP, WM_USER, WNDCLASSW, WS_OVERLAPPED,
     };
     use windows::core::w;
 
@@ -194,9 +195,6 @@ mod tests {
         }
     }
 
-    struct SendHwnd(isize);
-    unsafe impl Send for SendHwnd {}
-
     /// 止める依頼（WM_TEST_SHUTDOWN）を受けたら `on_shutdown` を行い、`quit_after` 回目で抜ける UI スレッド。
     /// ウィンドウと、受けた止める依頼の数を返す。
     fn spawn_ui(
@@ -208,7 +206,7 @@ mod tests {
         let seen = Arc::clone(&count);
         let thread = std::thread::spawn(move || {
             let hwnd = own_window();
-            tx.send(SendHwnd(hwnd.0 as isize)).unwrap();
+            tx.send(SendHwnd(hwnd)).unwrap();
             let mut msg = MSG::default();
             while unsafe { GetMessageW(&mut msg, None, 0, 0) }.0 > 0 {
                 if msg.message == WM_TEST_SHUTDOWN {
@@ -225,7 +223,7 @@ mod tests {
                 unsafe { DispatchMessageW(&msg) };
             }
         });
-        let hwnd = HWND(rx.recv().unwrap().0 as *mut _);
+        let hwnd = rx.recv().unwrap().0;
         (hwnd, thread, count)
     }
 
