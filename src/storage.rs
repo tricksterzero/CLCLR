@@ -17,7 +17,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::data::{CF_DIB_NAME, CF_UNICODETEXT_NAME, Entry, Format};
+use crate::data::{CF_DIB_NAME, CF_UNICODETEXT_NAME, Entry, Format, utf16_chars};
 use crate::dib;
 use crate::store::{PinnedFolder, PinnedNode};
 use crate::thumb_cache::{ScaledThumb, ThumbCache};
@@ -336,10 +336,8 @@ impl Storage {
     /// `load_pinned`のツリー全体）の失敗に波及しないようにする。全形式が
     /// 読めない場合もformatsが空のEntryとして返し、エントリ自体は保全する
     /// （エラーで弾くと次回保存時にツリーから静かに消えてしまうため）。
-    #[allow(
-        dead_code,
-        reason = "送る・ピン留めは厳密な読み込み（load_entry_data_strict）に移し、今は使う所がない（テストが使う）"
-    )]
+    /// 送る・ピン留めは厳密な読み込み（`load_entry_data_strict`）を使うので、これはテストだけが使う。
+    #[cfg(test)]
     pub fn load_entry_data(&self, meta: &EntryMeta) -> Result<Entry> {
         let formats = meta.formats.iter().filter_map(|fm| self.load_format(fm).ok()).collect();
         Ok(Entry {
@@ -781,10 +779,10 @@ fn build_children(
 
     targets
         .into_iter()
-        .filter_map(|meta| {
+        .map(|meta| {
             reached.insert(meta.id);
             match meta.kind.as_str() {
-                "item" => Some(check_blob_names("pinned.toml", &meta.formats).map(|()| {
+                "item" => check_blob_names("pinned.toml", &meta.formats).map(|()| {
                     PinnedNode::Item(EntryMeta {
                         id: meta.id,
                         title: meta.title.clone(),
@@ -794,24 +792,24 @@ fn build_children(
                         preview: None,
                         formats: meta.formats.clone(),
                     })
-                })),
+                }),
                 "folder" => {
                     if !visited.insert(meta.id) {
-                        return Some(Err(StorageError::PinnedTreeCorrupt));
+                        return Err(StorageError::PinnedTreeCorrupt);
                     }
-                    Some(build_children(flat, Some(meta.id), visited, reached).map(|c| {
+                    build_children(flat, Some(meta.id), visited, reached).map(|c| {
                         PinnedNode::Folder(PinnedFolder {
                             id: meta.id,
                             title: meta.title.clone().unwrap_or_default(),
                             children: c,
                         })
-                    }))
+                    })
                 }
                 // 知らない種類は黙って捨てない（捨てると、次の保存でファイルからも消える）
-                other => Some(Err(StorageError::Parse {
+                other => Err(StorageError::Parse {
                     file: "pinned.toml",
                     detail: format!("kind が item・folder のどちらでもない項目があります（{other}）"),
-                })),
+                }),
             }
         })
         .collect()
@@ -873,17 +871,8 @@ const PREVIEW_MAX_CHARS: usize = 200;
 
 fn text_preview<'a>(formats: impl IntoIterator<Item = &'a Format>) -> Option<String> {
     let fmt = formats.into_iter().find(|f| f.format_name == CF_UNICODETEXT_NAME)?;
-    // 先頭だけを読む（全文をコピーしない。大きなテキストの取り込みのたびに全文の分を余計に使わないため）。
-    // 1文字は UTF-16 で最大 2 単位なので、2倍の単位を読めば `PREVIEW_MAX_CHARS` 文字に足りる
-    let units: Vec<u16> = fmt
-        .data
-        .chunks_exact(2)
-        .map(|c| u16::from_le_bytes([c[0], c[1]]))
-        .take_while(|&u| u != 0)
-        .take(PREVIEW_MAX_CHARS * 2)
-        .collect();
-    let text = String::from_utf16_lossy(&units);
-    Some(text.chars().take(PREVIEW_MAX_CHARS).collect())
+    // 先頭の文字だけを読む（全文をコピーしない。大きなテキストの取り込みのたびに全文の分を余計に使わないため）
+    Some(utf16_chars(&fmt.data).take(PREVIEW_MAX_CHARS).collect())
 }
 
 impl EntryMeta {
@@ -953,7 +942,7 @@ mod tests {
 
     #[test]
     fn text_preview_returns_none_without_unicodetext_format() {
-        let formats = vec![Format { format_name: "CF_DIB".to_string(), format_id: 8, data: Vec::new() }];
+        let formats = [Format { format_name: "CF_DIB".to_string(), format_id: 8, data: Vec::new() }];
         assert!(text_preview(formats.iter()).is_none());
     }
 
