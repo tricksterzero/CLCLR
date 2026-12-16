@@ -433,7 +433,7 @@ struct MenuRow {
     /// 種別（サムネイルの無い行の種別アイコン。ビューアの一覧と同じ）
     kind: EntryKind,
     /// サムネイルのファイル名（CF_DIBに`thumb`があるエントリのみ）。サービスのロックの中では
-    /// 名前だけを写し、ファイルはロックの外で読む（`load_menu_thumbnails`）
+    /// 名前だけをコピーし、ファイルはロックの外で読む（`load_menu_thumbnails`）
     thumb_name: Option<String>,
     /// 行の大きさへ縮めたサムネイル。表示時にHBITMAP化する。無ければ（サムネイルの無い画像・読めない
     /// ファイル）種別アイコンを出す
@@ -530,10 +530,10 @@ const PINNED_MENU_LABEL: &str = "ピン留め(&P)";
 const EMPTY_FOLDER_LABEL: &str = "（空）";
 
 /// 履歴・ピン留めのスナップショットからメニュー構成を作る（サービスのロックの中で呼ぶ。
-/// I/O はせず、サムネイルはファイル名だけを写す）。
+/// I/O はせず、サムネイルはファイル名だけをコピーする）。
 /// 階層表示が有効な間は履歴全件を区画つきで出し、`menu_max_items`は使わない
 /// （メニューの構造をビューアの階層表示と一致させるため）。ピン留めは全部（フォルダの中も）出す。
-/// `content` が出さないと決めた側（ピン留めのみの履歴、履歴のみのピン留め）は写さない。
+/// `content` が出さないと決めた側（ピン留めのみの履歴、履歴のみのピン留め）はコピーしない。
 fn build_menu_layout(history: &store::History, pinned: &[PinnedNode], config: &Config, content: MenuContent) -> MenuLayout {
     let grouping = &config.history.grouping;
     let history_take = if content == MenuContent::PinnedOnly {
@@ -574,7 +574,7 @@ fn build_menu_layout(history: &store::History, pinned: &[PinnedNode], config: &C
     }
 }
 
-/// ピン留めの木を、`rows` にアイテムの行を足しながら子メニューの形へ写す。
+/// ピン留めの木を、`rows` にアイテムの行を足しながら子メニューの形に組み直す。
 fn pinned_menu_nodes(nodes: &[PinnedNode], rows: &mut Vec<MenuRow>) -> Vec<PinnedMenuNode> {
     nodes
         .iter()
@@ -747,7 +747,7 @@ fn show_popup_menu(hwnd: HWND, ctx: &HotkeyContext, use_caret: bool, content: Me
         fill_popup_menu(&mut popup, &layout);
 
         // TrackPopupMenuを閉じられるようにするための前面化（トレイメニューと同じ定石）。
-        // 二度押し（キーフック）経由ではフォアグラウンド権限がないため強制版を使う
+        // 二度押し（キーフック）経由ではフォアグラウンド権限がないため強制的に前面に出す関数を使う
         let _ = crate::paste::force_set_foreground(hwnd);
         // メニュー表示中のWM_MENUSELECT/WM_TIMERで項目ツールチップを出す。
         // セッションは自己完結（wndprocが再入して&mut ctxと衝突しないため）
@@ -1479,7 +1479,7 @@ mod tests {
         }
     }
 
-    /// ピン留めは、フォルダの中も含めて全部を木の形のまま写す（ルートが空でフォルダの中だけでも出る）。
+    /// ピン留めは、フォルダの中も含めて全部を木の形のままコピーする（ルートが空でフォルダの中だけでも出る）。
     /// 行の文字に「[ピン]」は付けない。
     #[test]
     fn menu_layout_keeps_whole_pinned_tree() {

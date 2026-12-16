@@ -8,7 +8,7 @@
 //! 対応する DIB は 24/32bpp の BI_RGB と、標準マスク（BGRX）の 32bpp BI_BITFIELDS
 //! のみ。パレット形式・16bpp 等は `DibError::Unsupported` を返し、呼び出し側が
 //! 生バイナリ保存へフォールバックする（クリップボードの実データはほぼ全て
-//! 24/32bpp であり、稀な形式のために変換器を複雑にしない）。
+//! 24/32bpp であり、稀な形式のために変換の処理を複雑にしない）。
 
 use std::fmt;
 use std::io::Cursor;
@@ -206,7 +206,7 @@ fn rgb_to_rgba(rgb: &[u8]) -> Vec<u8> {
 }
 
 /// CF_DIB を長辺 `max_edge` px 以下へ縮小した RGBA8（トップダウン）にする。
-/// 元画像が既にそれ以下なら縮小しない（`webp_to_rgba_scaled`のDIB版）。
+/// 元画像が既にそれ以下なら縮小しない（`webp_to_rgba_scaled` の DIB 用）。
 pub fn dib_to_rgba_scaled(dib: &[u8], max_edge: u32) -> Result<(u32, u32, Vec<u8>)> {
     let (w, h, rgba) = dib_to_rgba(dib)?;
     Ok(scale_rgba(w, h, rgba, max_edge))
@@ -348,7 +348,7 @@ pub fn webp_header_dimensions(head: &[u8], len: u64) -> Result<(u32, u32)> {
     }
     let bits = u32_le(head, 21);
     if bits >> 29 != 0 {
-        return Err(DibError::Unsupported("VP8L の版が 0 ではない"));
+        return Err(DibError::Unsupported("VP8L のバージョンが 0 ではない"));
     }
     Ok(((bits & 0x3FFF) + 1, ((bits >> 14) & 0x3FFF) + 1))
 }
@@ -441,7 +441,7 @@ fn i32_le(d: &[u8], off: usize) -> i32 {
     u32_le(d, off) as i32
 }
 
-/// 解析した DIB の配置（画素はまだ写さない）。
+/// 解析した DIB の配置（画素はまだコピーしない）。
 struct DibLayout {
     width: u32,
     height: u32,

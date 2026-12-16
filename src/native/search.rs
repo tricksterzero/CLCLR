@@ -1,6 +1,6 @@
 //! ビューアの検索を行う専用スレッド。
 //!
-//! メインスレッドは候補の軽い情報（ID・タイトル・全文の在りか）を写して依頼するだけで、全文の
+//! メインスレッドは候補の軽い情報（ID・タイトル・全文の在りか）をコピーして依頼するだけで、全文の
 //! 読み込み・小文字化・照合と、全文の置き場（キャッシュ）の管理はこのスレッドで行う
 //! （入力全体を走査する重い処理はメインスレッドの外で行い、完了を同期的に待たない）。
 //! 結果は一致した項目の ID を候補の順に返し、呼び出し側から受け取った `notify` でメインスレッドを
@@ -30,7 +30,7 @@ pub enum TextSource {
     /// ディスクの blob（CF_UNICODETEXT）
     Blob(String),
     /// ディスクに書かない CF_UNICODETEXT（履歴の resident）。このスレッドがサービスのロックを
-    /// 項目ごとに短く取って resident の `Arc` を写し、全文の取り出しはロックの外で行う
+    /// 項目ごとに短く取って resident の `Arc` をコピーし、全文の取り出しはロックの外で行う
     Resident,
 }
 
@@ -147,8 +147,8 @@ impl Worker {
                 return Outcome::Superseded;
             }
             let hit = match &candidate.text {
-                // メモリだけに持つ全文はキャッシュに写さず、元のデータを小文字化しながら照合する
-                // （写すと全文の分のメモリが倍になる）
+                // メモリだけに持つ全文はキャッシュにコピーせず、元のデータを小文字化しながら照合する
+                // （コピーすると全文の分のメモリが倍になる）
                 TextSource::Resident => {
                     model::search_matches(&request.needle, candidate.title.as_deref(), None)
                         || self.resident_contains(candidate.id, &request.needle)
@@ -178,7 +178,7 @@ impl Worker {
         Some(model::search_fold(&utf16_text(&self.storage.load_blob(name).ok()?)))
     }
 
-    /// メモリだけに持つ全文が `needle` を含むか。ロックの中では resident の `Arc` だけを写し、照合は
+    /// メモリだけに持つ全文が `needle` を含むか。ロックの中では resident の `Arc` だけをコピーし、照合は
     /// ロックの外で、全文のコピーを作らずに行う。
     fn resident_contains(&self, id: Uuid, needle: &str) -> bool {
         let Some(Some(resident)) = self.core.read(|s| s.history.get_by_id(id).map(|i| Arc::clone(&i.resident))) else {
@@ -276,7 +276,7 @@ mod tests {
         assert!(!w.cache.contains_key(&gone));
     }
 
-    /// メモリだけに持つ全文はキャッシュに写さずに照合する（写すと全文の分のメモリが倍になる）。
+    /// メモリだけに持つ全文はキャッシュにコピーせずに照合する（コピーすると全文の分のメモリが倍になる）。
     /// 語末のシグマも、検索文字列の σ で見つかる（ディスクの全文と同じ規則）。
     #[test]
     fn resident_text_is_matched_without_caching() {
@@ -290,7 +290,7 @@ mod tests {
         let mut w = worker(&service);
         assert_eq!(run_search(&mut w, &model::search_needle("σ"), cands.clone()), vec![sigma]);
         assert_eq!(run_search(&mut w, "lai", cands), vec![plain]);
-        assert!(w.cache.is_empty(), "メモリだけの全文をキャッシュに写している");
+        assert!(w.cache.is_empty(), "メモリだけの全文をキャッシュにコピーしている");
     }
 
     /// 溜まった依頼は最新の検索だけを行い、キャッシュを捨てる依頼は順に処理する。結果には依頼の

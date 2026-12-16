@@ -216,7 +216,7 @@ fn snapshot_source(service: &HistoryService, target: TooltipTarget) -> Option<Sn
 }
 
 impl Snapshot {
-    /// residentの必要な先頭部分だけを写す（ロックの外で呼ぶ）。
+    /// residentの必要な先頭部分だけをコピーする（ロックの外で呼ぶ）。
     fn from_source(source: SnapshotSource, cfg: &MenuTooltipConfig) -> Self {
         let resident = &source.resident;
         let head = |name: &str, cap: usize| {
@@ -852,7 +852,7 @@ pub fn on_timer() {
     let Some(anchor) = menu_item_bounds(owner, menu, command) else {
         return;
     };
-    // サービスのロックはメタデータと resident の `Arc` を写す間だけ持ち、先頭の切り出し・I/O・
+    // サービスのロックはメタデータと resident の `Arc` をコピーする間だけ持ち、先頭の切り出し・I/O・
     // 復号はロックの外で行う
     let snap = core.read(|service| snapshot_source(service, target)).flatten().map(|s| Snapshot::from_source(s, &cfg));
     let Some(content) = snap.and_then(|snap| build_content(&snap, &cfg)) else {

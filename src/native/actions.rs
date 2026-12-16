@@ -1475,7 +1475,7 @@ mod tests {
         std::fs::create_dir_all(h.dir.join("history.toml.tmp")).unwrap();
         h.handle(Action::Delete { id, pinned: false });
         assert_eq!(h.core.read(|s| s.history.len()), Some(1));
-        assert_eq!(h.wakes(), 1, "知らせでビューアを起こしていない");
+        assert_eq!(h.wakes(), 1, "通知でビューアを起こしていない");
         let failures = h.failures();
         assert_eq!(failures.len(), 1, "{failures:?}");
         // 見出しは「削除できませんでした」ではなく保存の失敗（項目は消えているため）

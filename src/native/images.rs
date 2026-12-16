@@ -37,8 +37,8 @@ pub enum ImageSource {
     Thumb(String),
     /// CF_DIB の blob（通常は `.webp`、WebP への変換に失敗したものは元の DIB のまま `.bin`）
     Blob(String),
-    /// ディスクに書かない CF_DIB（完全メモリモードなど）。履歴の resident を写さずに共有し、この
-    /// スレッドが中の CF_DIB から直接縮小する（メインスレッドで写さない）
+    /// ディスクに書かない CF_DIB（完全メモリモードなど）。履歴の resident をコピーせずに共有し、この
+    /// スレッドが中の CF_DIB から直接縮小する（メインスレッドでコピーしない）
     Resident(Arc<Vec<Format>>),
 }
 
@@ -440,7 +440,7 @@ mod tests {
         }
     }
 
-    /// メモリだけに持つ画像は、履歴の resident を写さずに共有したまま読む。
+    /// メモリだけに持つ画像は、履歴の resident をコピーせずに共有したまま読む。
     #[test]
     fn resident_image_is_read_without_copy() {
         let dir = crate::test_dir::TempDir::unique("clclr-test");

@@ -616,7 +616,7 @@ pub(crate) unsafe fn on_draw_item(lparam: LPARAM) -> bool {
     true
 }
 
-/// 項目を `rect`（`hdc` の座標）に描く。作業用のメモリ DC（原点 (0, 0)）に描いてから写す。メモリ DC が
+/// 項目を `rect`（`hdc` の座標）に描く。作業用のメモリ DC（原点 (0, 0)）に描いてから `hdc` へコピーする。メモリ DC が
 /// 作れなければ、`hdc` へ直接描く（空白の行にしない）。`rect` の外には描かない。
 unsafe fn draw_item(data: &ItemData, hdc: HDC, rect: RECT, state: u32) {
     let (width, height) = (rect.right - rect.left, rect.bottom - rect.top);

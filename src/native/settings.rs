@@ -925,7 +925,7 @@ fn fill_editor(ctx: &Ctx, rl: &RowList) {
         return;
     };
     let selected = selected_row(list).filter(|&i| i < ctx.row_count(rl.page));
-    // 値を写してから UI を呼ぶ（入力欄への書き込みは同期の通知を起こす）
+    // 値をコピーしてから UI を呼ぶ（入力欄への書き込みは同期の通知を起こす）
     let format = (rl.page == PAGE_FORMAT).then(|| selected.and_then(|i| ctx.formats.borrow().get(i).cloned()));
     let window = (rl.page == PAGE_WINDOW).then(|| selected.and_then(|i| ctx.windows.borrow().get(i).cloned()));
     let _syncing = BusyGuard::enter(&ctx.syncing);

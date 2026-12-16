@@ -320,7 +320,7 @@ impl Core {
         Ok(())
     }
 
-    /// 履歴の項目を消す（ID で照合する。一覧を写してから操作するまでの間に監視が項目を
+    /// 履歴の項目を消す（ID で照合する。一覧をコピーしてから操作するまでの間に監視が項目を
     /// 足しても、別の項目を消さない）。
     /// インデックスを書けなかったときは `IndexNotSaved`（項目はメモリから除いてある）。
     pub fn delete_history(&self, id: Uuid) -> Result<(), OpError> {
@@ -370,7 +370,7 @@ impl Core {
         let copy = Entry::new(entry.formats);
         // ピン留めは明示的な保存の意思なので、save=false の形式も含めて全形式を書く
         let mut meta = self.inner.storage.save_entry(&copy)?;
-        // 一覧に出すタイトル。preview は pinned.toml に残らないので title に写す
+        // 一覧に出すタイトル。preview は pinned.toml に残らないので title にコピーする
         if meta.title.is_none() {
             meta.title = meta.preview.as_deref().and_then(auto_title);
         }
@@ -2024,7 +2024,7 @@ pub(crate) mod tests {
         assert!(!index_text(&dir).contains("古い項目"));
     }
 
-    /// ID で照合するので、一覧を写した後に取り込みが割り込んでも、別の項目を消さない・複製しない。
+    /// ID で照合するので、一覧をコピーした後に取り込みが割り込んでも、別の項目を消さない・複製しない。
     #[test]
     fn delete_and_pin_target_correct_entry_even_after_new_capture() {
         let (_dir, core) = temp_core(Config::default());

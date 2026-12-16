@@ -299,7 +299,7 @@ enum Capture {
     Marked(u32),
     /// 読んだ（形式が無ければ `None`）
     Read(u32, Option<Entry>),
-    /// 取り込む形式の大きさの合計が上限を超えた。中身は写していない
+    /// 取り込む形式の大きさの合計が上限を超えた。中身はコピーしていない
     TooLarge(u32, TooLarge),
 }
 
@@ -344,12 +344,12 @@ fn exceeds_total(total: u64, limit: u64) -> bool {
 }
 
 /// 開いているクリップボード（`guard`）の中身を読む（`capture_clipboard` の本体）。先に取り込む形式と大きさを
-/// 数え、合計が上限を超えたら中身を写さずに `Err` を返す（大きな確保そのものをしない）。
+/// 数え、合計が上限を超えたら中身をコピーせずに `Err` を返す（大きな確保そのものをしない）。
 ///
-/// 数えるときに取ったハンドルは、写すときには使わない。遅延描画では、後の形式を描くときにオーナーが前の形式を
-/// 設定し直すことがあり、そのとき前に取ったハンドルは使えない（GetClipboardData の文書は、取ったらすぐ写すことと、
-/// 同じ形式の SetClipboardData の後はハンドルを使わないことを求める）。写すときに形式ごとにハンドルを取り直し、
-/// 大きさを読み直して上限を確かめ直してから、すぐ写す（どの形式も数えるときに描き終えているので、取り直しでは
+/// 数えるときに取ったハンドルは、コピーするときには使わない。遅延描画では、後の形式を描くときにオーナーが前の形式を
+/// 設定し直すことがあり、そのとき前に取ったハンドルは使えない（GetClipboardData の文書は、取ったらすぐコピーすることと、
+/// 同じ形式の SetClipboardData の後はハンドルを使わないことを求める）。コピーするときに形式ごとにハンドルを取り直し、
+/// 大きさを読み直して上限を確かめ直してから、すぐコピーする（どの形式も数えるときに描き終えているので、取り直しでは
 /// 描き直さない）。
 fn read_entry(_guard: &ClipboardGuard, config: &Config) -> std::result::Result<Option<Entry>, TooLarge> {
     let mut picked = Vec::new();
@@ -547,7 +547,7 @@ fn write_formats(_guard: &ClipboardGuard, formats: &[Format]) -> Result<()> {
     Ok(())
 }
 
-/// `data` を写した `GMEM_MOVEABLE` のメモリ（`SetClipboardData` に渡すメモリの API の要件）。確保・ロックが
+/// `data` をコピーした `GMEM_MOVEABLE` のメモリ（`SetClipboardData` に渡すメモリの API の要件）。確保・ロックが
 /// できなければ None（確保したものは解放する）。
 fn global_copy(data: &[u8]) -> Option<HGLOBAL> {
     unsafe {
@@ -705,7 +705,7 @@ pub(crate) enum Outcome {
     WatchOff,
     /// 読み取りか取り込み（`on_entry`）がパニックした（監視を止め、`on_problem` を呼んだ後）
     Panicked,
-    /// 取り込む形式の大きさの合計が上限を超えた（中身は写さず、`on_problem` を呼んだ後）
+    /// 取り込む形式の大きさの合計が上限を超えた（中身はコピーせず、`on_problem` を呼んだ後）
     TooLarge { seq: u32 },
 }
 
@@ -1661,8 +1661,8 @@ mod tests {
         }
     }
 
-    /// 取り込みは、形式ごとにハンドルを取ってすぐ写す: 後の形式（ファイルの一覧）を描くときにオーナーが前の形式
-    /// （テキスト）を設定し直しても、前に取ったハンドルを使わず、設定し直した中身を写す。
+    /// 取り込みは、形式ごとにハンドルを取ってすぐコピーする: 後の形式（ファイルの一覧）を描くときにオーナーが前の形式
+    /// （テキスト）を設定し直しても、前に取ったハンドルを使わず、設定し直した中身をコピーする。
     #[test]
     fn delayed_render_that_resets_earlier_format_is_read_from_new_handle() {
         let f = fixture();

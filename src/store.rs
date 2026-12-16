@@ -79,7 +79,7 @@ pub fn remove_node(nodes: &mut Vec<PinnedNode>, id: Uuid) -> Option<PinnedNode> 
     None
 }
 
-/// `find_item` の書き換えられる版（名前の変更用）。
+/// `find_item` の、書き換えられる参照を返すもの（名前の変更用）。
 pub fn find_item_mut(nodes: &mut [PinnedNode], id: Uuid) -> Option<&mut EntryMeta> {
     for node in nodes {
         match node {

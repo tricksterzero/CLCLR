@@ -207,7 +207,7 @@ struct SearchLink {
     results: Receiver<SearchResult>,
 }
 
-/// 一覧の1行を作るためのコピー（ロック中に写す）。
+/// 一覧の1行を作るためのコピー（ロック中に取る）。
 struct RowSource {
     meta: EntryMeta,
     /// ディスクに書かない形式の名前（一覧の2行目用）
@@ -232,7 +232,7 @@ enum Listing {
     Search(Vec<search::Candidate>, Vec<RowSource>),
 }
 
-/// プレビューの読み込み元（ロック中に写す）。ディスクに書かない形式（resident）は `Arc` の
+/// プレビューの読み込み元（ロック中にコピーする）。ディスクに書かない形式（resident）は `Arc` の
 /// コピーだけを持ち、先頭の切り出し・上限の判定はロックの外（`build_preview`）で行う。
 struct PreviewSource {
     meta: EntryMeta,
@@ -243,7 +243,7 @@ struct PreviewSource {
 /// ディスクに書かない形式の先頭のコピー。
 struct ResidentHead {
     data: Vec<u8>,
-    /// 写す前の大きさ（バイト）
+    /// コピーする前の大きさ（バイト）
     total: usize,
 }
 
@@ -944,7 +944,7 @@ fn resident_head(formats: &[Format], name: &str, cap: usize) -> Option<ResidentH
         .map(|f| ResidentHead { data: f.data[..f.data.len().min(cap)].to_vec(), total: f.data.len() })
 }
 
-/// 検索の候補を写す（ロック中に呼ぶ。I/O はせず、全文も写さない。全文の在りかだけを渡し、
+/// 検索の候補をコピーする（ロック中に呼ぶ。I/O はせず、全文もコピーしない。全文の在りかだけを渡し、
 /// 読み込みは検索スレッドが行う）。履歴系の表示中は履歴の全件（階層表示の区画は無視して横断）、
 /// ピン留めの表示中はフォルダをまたいだピン留めの全件。
 fn search_candidates(service: &HistoryService, source: Source) -> (Vec<search::Candidate>, Vec<RowSource>) {
@@ -992,7 +992,7 @@ fn rows_from_matches(rows: Vec<RowSource>, matched: &[Uuid]) -> Vec<Row> {
         .collect()
 }
 
-/// プレビューの読み込み元を写す（ロック中に呼ぶ。I/O はせず、resident は `Arc` のコピーだけ）。
+/// プレビューの読み込み元をコピーする（ロック中に呼ぶ。I/O はせず、resident は `Arc` のコピーだけ）。
 fn preview_source(service: &HistoryService, id: Uuid) -> Option<PreviewSource> {
     let (meta, resident) = match service.history.get_by_id(id) {
         Some(item) => (&item.meta, Arc::clone(&item.resident)),
@@ -1007,11 +1007,11 @@ fn preview_source(service: &HistoryService, id: Uuid) -> Option<PreviewSource> {
 fn build_preview(s: PreviewSource) -> PreviewContent {
     let resident_text = resident_head(&s.resident, "CF_UNICODETEXT", PREVIEW_TEXT_BYTES);
     let resident_hdrop = resident_head(&s.resident, "CF_HDROP", PREVIEW_HDROP_BYTES);
-    // メモリだけに持つ画像は写さず、resident の `Arc` のまま読み込みスレッドへ渡す（大きさの判定と
+    // メモリだけに持つ画像はコピーせず、resident の `Arc` のまま読み込みスレッドへ渡す（大きさの判定と
     // 縮小は読み込みスレッドが行う）
     let resident_dib = s.resident.iter().any(|f| f.format_name == "CF_DIB");
     let format = |name: &str| s.meta.formats.iter().find(|f| f.format_name == name);
-    // 先頭のコピーと、全体の大きさ（ディスクに書かない形式なら写す前の大きさ、ディスクにある形式なら
+    // 先頭のコピーと、全体の大きさ（ディスクに書かない形式ならコピーする前の大きさ、ディスクにある形式なら
     // メタデータの大きさ）
     let head = |resident: Option<ResidentHead>, name: &str, cap: usize| -> Option<(Vec<u8>, u64)> {
         match resident {
@@ -1238,7 +1238,7 @@ impl ViewerHandler for App {
     }
 
     /// 行がピン留めの項目ならピン留めから、そうでなければ履歴から探し、その形式から決める。
-    /// ロックの中では読み込み元（メタデータと resident の `Arc`）を写すだけ。
+    /// ロックの中では読み込み元（メタデータと resident の `Arc`）をコピーするだけ。
     /// ピン留めの入れる先の並び（ルートとフォルダ）と、ピン留めの行なら今いる所も、メタデータから
     /// 組み立てる。フォルダの行は、そのフォルダがあれば、開く・移動・名前の変更・削除と並べ替えだけ（移動の
     /// 入れる先からは、自分とその中を除く）。
@@ -1469,7 +1469,7 @@ mod tests {
         assert_eq!(service.read(|s| s.history.len()), Some(1), "メインスレッドで消した");
     }
 
-    /// 検索の候補は全文を写さず、在りか（ディスクの blob か、メモリだけに持つ resident か）だけを
+    /// 検索の候補は全文をコピーせず、在りか（ディスクの blob か、メモリだけに持つ resident か）だけを
     /// 渡す。結果の ID からは、候補の順で行を作る。
     #[test]
     fn search_candidates_carry_text_location_and_rows_follow_matches() {
@@ -1610,7 +1610,7 @@ mod tests {
         }
     }
 
-    /// メモリだけに持つ画像は写さず、履歴の resident を共有したまま読み込みスレッドへ渡す（大きさの
+    /// メモリだけに持つ画像はコピーせず、履歴の resident を共有したまま読み込みスレッドへ渡す（大きさの
     /// 判定は読み込みスレッドが行う）。
     #[test]
     fn resident_image_preview_is_shared_without_copy() {
@@ -1629,7 +1629,7 @@ mod tests {
         let held = service.read(|s| Arc::clone(&s.history.front().unwrap().resident)).unwrap();
         match text_preview_of(&service) {
             PreviewContent::Image(ImageSource::Resident(shared)) => {
-                assert!(Arc::ptr_eq(&shared, &held), "resident を写している");
+                assert!(Arc::ptr_eq(&shared, &held), "resident をコピーしている");
             }
             _ => panic!("メモリだけの画像を画像として渡していない"),
         }
@@ -2665,7 +2665,7 @@ mod tests {
         assert!(!app.applying.get(), "反映の後にフラグを下ろしていない");
     }
 
-    /// フィルタは、OK の後に共有の設定を写す処理（取り込みのスレッドは変更のたびに写す）から効く: 反映すると
+    /// フィルタは、OK の後に共有の設定をコピーする処理（取り込みのスレッドは変更のたびにコピーする）から効く: 反映すると
     /// 共有の設定の判定が変わり、その場の反映（依頼）は無い。実際の取り込みの時点は実機で見る。
     #[test]
     fn apply_settings_puts_filters_into_shared_config() {

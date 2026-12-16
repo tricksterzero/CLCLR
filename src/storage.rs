@@ -342,7 +342,7 @@ impl Storage {
         })
     }
 
-    /// `load_entry_data` の厳密版。メタデータにある形式が1つでも読めなければエラーにする
+    /// `load_entry_data` を厳しくしたもの。メタデータにある形式が1つでも読めなければエラーにする
     /// （送る・ピン留めの複製で、一部の形式だけが欠けたものを正常として扱わないため）。
     pub fn load_entry_data_strict(&self, meta: &EntryMeta) -> Result<Entry> {
         let formats = meta.formats.iter().map(|fm| self.load_format(fm)).collect::<Result<Vec<Format>>>()?;
@@ -385,7 +385,7 @@ impl Storage {
         self.save_entry_filtered(entry, |_| true)
     }
 
-    /// `save_entry`の形式フィルタ付き版。`keep`がfalseを返した形式はディスクに
+    /// `save_entry` に形式フィルタを付けたもの。`keep`がfalseを返した形式はディスクに
     /// 書かずメタデータからも除外する（`FormatFilter.save=false`＝プロセス実行中
     /// のみメモリ保持、の実現手段）。blob名は元のインデックスから決まるため、
     /// フィルタの有無で他形式のblob名は変わらない。
@@ -879,7 +879,7 @@ fn text_preview<'a>(formats: impl IntoIterator<Item = &'a Format>) -> Option<Str
     let fmt = formats
         .into_iter()
         .find(|f| f.format_name == "CF_UNICODETEXT")?;
-    // 先頭だけを読む（全文を写さない。大きなテキストの取り込みのたびに全文の分を余計に使わないため）。
+    // 先頭だけを読む（全文をコピーしない。大きなテキストの取り込みのたびに全文の分を余計に使わないため）。
     // 1文字は UTF-16 で最大 2 単位なので、2倍の単位を読めば `PREVIEW_MAX_CHARS` 文字に足りる
     let units: Vec<u16> = fmt
         .data

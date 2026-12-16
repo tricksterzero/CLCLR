@@ -41,7 +41,7 @@ pub fn parse_hdrop(data: &[u8]) -> Vec<String> {
 mod tests {
     use super::parse_hdrop;
 
-    /// DROPFILES構造体（wide版）を組み立てる。pFiles=20固定（ヘッダ直後から開始）。
+    /// DROPFILES構造体（ワイド文字のもの）を組み立てる。pFiles=20固定（ヘッダ直後から開始）。
     fn dropfiles_wide(paths: &[&str]) -> Vec<u8> {
         let mut data = vec![0u8; 20];
         data[0..4].copy_from_slice(&20u32.to_le_bytes()); // pFiles
@@ -56,7 +56,7 @@ mod tests {
         data
     }
 
-    /// DROPFILES構造体（ANSI版）。fWideはゼロ初期化のままFALSE。
+    /// DROPFILES構造体（ANSI のもの）。fWideはゼロ初期化のままFALSE。
     fn dropfiles_ansi(paths: &[&str]) -> Vec<u8> {
         let mut data = vec![0u8; 20];
         data[0..4].copy_from_slice(&20u32.to_le_bytes());

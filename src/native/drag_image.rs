@@ -1,6 +1,6 @@
 //! ドラッグ中の行の絵。ビューアの一覧の行・ツリーのフォルダをドラッグしている間、カーソルに付いて動く半透明の小さいウィンドウ。
 //!
-//! 絵はビューアが描いたビットマップをそのまま写す（描くのは `viewer`）。ウィンドウはビューアをオーナーにして、オーナーより
+//! 絵はビューアが描いたビットマップをそのまま表示する（描くのは `viewer`）。ウィンドウはビューアをオーナーにして、オーナーより
 //! 常に前に出し、オーナーと一緒に破棄されるようにする（Microsoft Learn の Window Features の Owned Windows）。
 //! `WS_EX_LAYERED` で半透明にし（`SetLayeredWindowAttributes`）、`WS_EX_TRANSPARENT` でマウスを下のウィンドウへ
 //! 素通しし、`WS_EX_NOACTIVATE` でフォーカスを奪わない。
@@ -33,7 +33,7 @@ struct Picture {
     height: i32,
 }
 
-/// `bitmap`（大きさ `width`×`height`）を写す小さいウィンドウを、画面座標 (`x`, `y`) を左上にして出す。`bitmap` の所有者は
+/// `bitmap`（大きさ `width`×`height`）を表示する小さいウィンドウを、画面座標 (`x`, `y`) を左上にして出す。`bitmap` の所有者は
 /// ウィンドウになり、ウィンドウの破棄で解放する（作れなければここで解放して None）。
 pub fn show(owner: HWND, bitmap: HBITMAP, width: i32, height: i32, x: i32, y: i32) -> Option<HWND> {
     let free = || unsafe {

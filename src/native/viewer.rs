@@ -2608,7 +2608,7 @@ unsafe fn on_notify(hwnd: HWND, lparam: LPARAM) -> Option<LRESULT> {
                 };
                 Some(LRESULT(if allowed { 0 } else { 1 }))
             }
-            // 文字（確定なら）を写し、後始末を投げて、FALSE を返す（ツリーの文字は変えない。保存が
+            // 文字（確定なら）をコピーし、後始末を投げて、FALSE を返す（ツリーの文字は変えない。保存が
             // 済んだ後の起床で作り直されて新しい名前が出る）。ここでは項目の削除・作り直し・ハンドラの
             // 呼び出しをしない
             (ID_TREE, TVN_ENDLABELEDITW) => {
@@ -4348,7 +4348,7 @@ mod tests {
     /// メニューのモーダルループの中で終了の要求が来たとき（トレイの「終了」・トレイなしで閉じる）、
     /// アプリは `cancel_modal` でメニューを閉じてから `PostQuitMessage` を呼ぶ（`App::begin_exit`）。
     /// この順で、メニューは閉じ、WM_QUIT が残る（メインのメッセージループが抜けられる）。
-    /// `PostQuitMessage` だけではメニューは閉じない（2026-09-23 にこのテストの初版で確かめた。
+    /// `PostQuitMessage` だけではメニューは閉じない（2026-09-23 にこのテストの最初のバージョンで確かめた。
     /// メッセージボックスとは違う）ので、`cancel_modal` を省かない。
     #[test]
     fn menu_closed_by_cancel_before_quit_leaves_wm_quit() {

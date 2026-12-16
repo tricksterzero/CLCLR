@@ -5,7 +5,7 @@ CLCLR の配布用の zip と、リリースのページの文面を作る（Git
 .DESCRIPTION
 次の順に行い、どこかで失敗したら止まる。
 
-1. 作業ツリーに未コミットの変更が無く、main の最新（origin/main と同じ）であることを確かめる
+1. 作業ツリーに未コミットの変更が無く、main の最新（リモートのリポジトリ origin の main と同じ）であることを確かめる
 2. Cargo.toml のバージョンを読み、CHANGELOG.md にそのバージョンの節（「## v<バージョン>（公開日）」）があることと、タグ v<バージョン> が
    origin にまだ無いことを確かめる
 3. cargo test（debug）と cargo build --release。どちらも C ランタイムを静的にリンクし（-C target-feature=+crt-static）、
@@ -213,7 +213,7 @@ function Get-ImportedDll([string]$path) {
 # 区別しない（混ざっていても見つける）。大文字・小文字は ASCII の文字だけ区別しない（ASCII 以外の文字はバイト列の
 # 一致で探す）。探すのは指定したパスだけで、ビルドした環境のパスが全く無いことまでは確かめない
 function Find-LocalPath([string]$path, [string[]]$needles) {
-    # 1バイトを1文字に写す（Latin-1）ので、バイト列のまま文字列として探せる。/（0x2F）を \（0x5C）にそろえる
+    # 1バイトを1文字に対応させる（Latin-1）ので、バイト列のまま文字列として探せる。/（0x2F）を \（0x5C）にそろえる
     # （UTF-16 の / も下位のバイトが 0x2F なので、同じ置き換えでそろう）
     $latin1 = [System.Text.Encoding]::GetEncoding(28591)
     $text = $latin1.GetString([System.IO.File]::ReadAllBytes($path)).Replace('/', '\')
@@ -307,7 +307,7 @@ try {
     $head = Get-GitLine @('rev-parse', 'HEAD')
     $remoteHead = Get-GitLine @('rev-parse', 'origin/main')
     if ($head -ne $remoteHead) {
-        Stop-OrWarn 'HEAD が origin/main と違います（push していないコミットか、取り込んでいない変更があります）'
+        Stop-OrWarn 'HEAD（今取り出しているコミット）が origin/main と違います（push していないコミットか、取り込んでいない変更があります）'
     }
     $originUrl = Get-GitLine @('remote', 'get-url', 'origin')
     $repo = Get-GitHubRepo $originUrl
