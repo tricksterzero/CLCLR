@@ -713,7 +713,7 @@ fn show_popup_menu(hwnd: HWND, ctx: &HotkeyContext, use_caret: bool, content: Me
     let config = crate::config::read(&ctx.config).clone();
     // サービスのロックの中では行のコピーだけを取り、サムネイルのファイルはロックの外で読む
     let Some(mut layout) =
-        ctx.core.read(|service| build_menu_layout(&service.history, &service.pinned, &config, content))
+        ctx.core.read(|service| build_menu_layout(service.history(), service.pinned(), &config, content))
     else {
         return;
     };

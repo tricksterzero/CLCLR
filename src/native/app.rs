@@ -862,7 +862,7 @@ impl App {
         let needle = self.needle.borrow().clone();
         let current = self.source.get();
         let read = self.core.read(|service| {
-            let tree = model::build_tree(service.history.len(), &grouping, &service.pinned);
+            let tree = model::build_tree(service.history().len(), &grouping, service.pinned());
             // 表示中の対象が消えた（ピン留めフォルダの削除、階層フォルダの減少）ときは履歴へ戻す
             let source = if model::tree_contains(&tree, current) { current } else { Source::History };
             let listing = if needle.is_empty() {
@@ -871,7 +871,7 @@ impl App {
                 let (candidates, rows) = search_candidates(service, source);
                 Listing::Search(candidates, rows)
             };
-            (tree, source, listing, service.revision(), service.history.len())
+            (tree, source, listing, service.revision(), service.history().len())
         });
         // サービスのロックが壊れている（別のスレッドのパニック）ときは作り直さない
         let Some((tree, source, listing, revision, history_count)) = read else {
@@ -972,7 +972,7 @@ fn resident_head(formats: &[Format], name: &str, cap: usize) -> Option<ResidentH
 fn search_candidates(service: &HistoryService, source: Source) -> (Vec<search::Candidate>, Vec<RowSource>) {
     let rows: Vec<RowSource> = match source {
         Source::History | Source::HistoryGroup(_) => service
-            .history
+            .history()
             .iter()
             .map(|item| RowSource {
                 meta: item.meta.clone(),
@@ -982,7 +982,7 @@ fn search_candidates(service: &HistoryService, source: Source) -> (Vec<search::C
             .collect(),
         Source::Pinned(_) => {
             let mut metas = Vec::new();
-            for node in &service.pinned {
+            for node in service.pinned() {
                 store::collect_item_metas(node, &mut metas);
             }
             metas.into_iter().map(|meta| RowSource { meta, extra_formats: Vec::new(), pinned: true }).collect()
@@ -1016,9 +1016,9 @@ fn rows_from_matches(rows: Vec<RowSource>, matched: &[Uuid]) -> Vec<Row> {
 
 /// プレビューの読み込み元をコピーする（ロック中に呼ぶ。I/O はせず、resident は `Arc` のコピーだけ）。
 fn preview_source(service: &HistoryService, id: Uuid) -> Option<PreviewSource> {
-    let (meta, resident) = match service.history.get_by_id(id) {
+    let (meta, resident) = match service.history().get_by_id(id) {
         Some(item) => (&item.meta, Arc::clone(&item.resident)),
-        None => (store::find_item(&service.pinned, id)?, Arc::default()),
+        None => (store::find_item(service.pinned(), id)?, Arc::default()),
     };
     Some(PreviewSource { meta: meta.clone(), resident, storage: service.storage_handle() })
 }
@@ -1269,17 +1269,17 @@ impl ViewerHandler for App {
         let RowTarget { id, pinned, folder } = target;
         let reorderable = pinned && self.needle.borrow().is_empty();
         let reorder_of = |s: &HistoryService| {
-            reorderable.then(|| store::shift_bounds(&s.pinned, id)).flatten().map(|(up, down)| Reorder { up, down })
+            reorderable.then(|| store::shift_bounds(s.pinned(), id)).flatten().map(|(up, down)| Reorder { up, down })
         };
         if folder {
             return self
                 .core
                 .read(|s| {
-                    store::find_folder(&s.pinned, id).map(|_| RowMenu {
+                    store::find_folder(s.pinned(), id).map(|_| RowMenu {
                         folder: true,
                         reorder: reorder_of(s),
-                        pin_targets: model::pin_targets_except(&s.pinned, Some(id)),
-                        current: store::parent_of(&s.pinned, id),
+                        pin_targets: model::pin_targets_except(s.pinned(), Some(id)),
+                        current: store::parent_of(s.pinned(), id),
                         ..RowMenu::default()
                     })
                 })
@@ -1287,8 +1287,8 @@ impl ViewerHandler for App {
         }
         let (source, targets, current, reorder) = self.core.read(|s| {
             let source = if pinned { s.pinned_source(id) } else { s.history_source(id) };
-            let current = if pinned { store::parent_of(&s.pinned, id) } else { None };
-            (source, model::pin_targets(&s.pinned), current, reorder_of(s))
+            let current = if pinned { store::parent_of(s.pinned(), id) } else { None };
+            (source, model::pin_targets(s.pinned()), current, reorder_of(s))
         })?;
         let source = source?;
         let names = source.meta.formats.iter().map(|f| f.format_name.as_str());
@@ -1334,7 +1334,7 @@ impl ViewerHandler for App {
     }
 
     fn pinned_title(&self, id: Uuid) -> Option<Option<String>> {
-        self.core.read(|s| store::find_item(&s.pinned, id).map(|meta| meta.title.clone())).flatten()
+        self.core.read(|s| store::find_item(s.pinned(), id).map(|meta| meta.title.clone())).flatten()
     }
 
     /// 操作スレッドへ依頼する（完了を待たない。保存が済んだ後の起床で一覧に新しい名前が出る）。
@@ -1367,7 +1367,7 @@ impl ViewerHandler for App {
             Source::History => Some(TreeMenu::History),
             Source::HistoryGroup(_) => None,
             Source::Pinned(None) => Some(TreeMenu::PinnedRoot),
-            Source::Pinned(Some(id)) => self.core.read(|s| model::pinned_folder_menu(&s.pinned, id)).flatten(),
+            Source::Pinned(Some(id)) => self.core.read(|s| model::pinned_folder_menu(s.pinned(), id)).flatten(),
         }
     }
 
@@ -1411,7 +1411,7 @@ mod tests {
         test_app(&service).on_end_session(HWND::default());
         assert!(dir.join("history.toml").exists());
         let reopened = Core::open_at(dir.to_path_buf(), Arc::new(RwLock::new(Config::default()))).unwrap();
-        assert_eq!(reopened.read(|s| s.history.len()), Some(1));
+        assert_eq!(reopened.read(|s| s.history().len()), Some(1));
         drop(reopened);
     }
 
@@ -1486,7 +1486,7 @@ mod tests {
         app.on_tool_command(HWND::default(), ToolCommand::ClearHistory);
         app.on_tool_command(HWND::default(), ToolCommand::ClearClipboard);
         assert_eq!(rx.try_iter().collect::<Vec<_>>(), [Action::ClearHistory, Action::ClearClipboard]);
-        assert_eq!(service.read(|s| s.history.len()), Some(1), "メインスレッドで消した");
+        assert_eq!(service.read(|s| s.history().len()), Some(1), "メインスレッドで消した");
     }
 
     /// 検索の候補は全文をコピーせず、在りか（ディスクの blob か、メモリだけに持つ resident か）だけを
@@ -1594,7 +1594,7 @@ mod tests {
     fn text_preview_of(core: &Core) -> PreviewContent {
         let source = core
             .read(|service| {
-                let id = service.history.front().unwrap().meta.id;
+                let id = service.history().front().unwrap().meta.id;
                 preview_source(service, id)
             })
             .flatten()
@@ -1647,7 +1647,7 @@ mod tests {
         service
             .capture(Entry::new(vec![Format { format_name: "CF_DIB".to_string(), format_id: 8, data: dib }]))
             .unwrap();
-        let held = service.read(|s| Arc::clone(&s.history.front().unwrap().resident)).unwrap();
+        let held = service.read(|s| Arc::clone(&s.history().front().unwrap().resident)).unwrap();
         match text_preview_of(&service) {
             PreviewContent::Image(ImageSource::Resident(shared)) => {
                 assert!(Arc::ptr_eq(&shared, &held), "resident をコピーしている");
@@ -1664,7 +1664,7 @@ mod tests {
         service.capture(text_entry(&"あ".repeat(units))).unwrap();
         let source = service
             .read(|service| {
-                let id = service.history.front().unwrap().meta.id;
+                let id = service.history().front().unwrap().meta.id;
                 preview_source(service, id)
             })
             .flatten()
@@ -1955,7 +1955,7 @@ mod tests {
         core.create_folder(Some(work), "中").unwrap();
         let nested = crate::ops::tests::folder_id(&core, "中");
         core.pin(text_id, Some(nested)).unwrap();
-        let pinned_id = core.read(|s| store::find_folder(&s.pinned, nested).unwrap().children[0].id()).unwrap();
+        let pinned_id = core.read(|s| store::find_folder(s.pinned(), nested).unwrap().children[0].id()).unwrap();
         let app = test_app(&core);
 
         let menu = app.row_menu(RowTarget { id: pinned_id, pinned: true, folder: false }).unwrap();

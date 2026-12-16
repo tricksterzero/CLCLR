@@ -186,7 +186,8 @@ impl Worker {
     /// メモリだけに持つ全文が `needle` を含むか。ロックの中では resident の `Arc` だけをコピーし、照合は
     /// ロックの外で、全文のコピーを作らずに行う。
     fn resident_contains(&self, id: Uuid, needle: &str) -> bool {
-        let Some(Some(resident)) = self.core.read(|s| s.history.get_by_id(id).map(|i| Arc::clone(&i.resident))) else {
+        let Some(Some(resident)) = self.core.read(|s| s.history().get_by_id(id).map(|i| Arc::clone(&i.resident)))
+        else {
             return false;
         };
         resident
@@ -212,7 +213,7 @@ mod tests {
     fn candidates(core: &Core) -> Vec<Candidate> {
         core.read(|service| {
             service
-                .history
+                .history()
                 .iter()
                 .map(|item| {
                     let text = match item.meta.formats.iter().find(|f| f.format_name == "CF_UNICODETEXT") {

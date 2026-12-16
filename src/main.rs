@@ -187,7 +187,7 @@ fn sync_clipboard_on_start(config: &RwLock<Config>, core: &Core, watcher: &Clipb
 /// 空の確認と書き込みは、クリップボードを開いたまま続けて行う（間に入った新しいコピーを消さない）。
 /// 戻した内容は取り込まない（書いた変更の番号を抑止する番号として記録する）。書けたら true。
 fn restore_latest_entry(core: &Core, port: &ClipboardPort) -> bool {
-    let Some(Some(id)) = core.read(|s| s.history.front().map(|item| item.meta.id)) else {
+    let Some(Some(id)) = core.read(|s| s.history().front().map(|item| item.meta.id)) else {
         return false;
     };
     let entry = match core.load_for_send(id, false) {

@@ -188,14 +188,14 @@ fn generate_test_data() {
         entry.modified = now - Duration::from_secs(((HISTORY_COUNT - i) * 180) as u64);
         core.capture(entry).unwrap();
     }
-    assert_eq!(core.read(|s| s.history.len()), Some(HISTORY_COUNT), "件数上限か重複判定で減っている");
+    assert_eq!(core.read(|s| s.history().len()), Some(HISTORY_COUNT), "件数上限か重複判定で減っている");
 
     // ピン留め: 新しい方から12件を複製し、入れ子のフォルダへ振り分ける
-    let ids: Vec<_> = core.read(|s| s.history.iter().take(12).map(|item| item.meta.id).collect()).unwrap();
+    let ids: Vec<_> = core.read(|s| s.history().iter().take(12).map(|item| item.meta.id).collect()).unwrap();
     for id in &ids {
         core.pin(*id, None).unwrap();
     }
-    let mut items: Vec<PinnedNode> = core.read(|s| s.pinned.clone()).unwrap();
+    let mut items: Vec<PinnedNode> = core.read(|s| s.pinned().to_vec()).unwrap();
     let nested: Vec<PinnedNode> = items.drain(..3).collect();
     let work: Vec<PinnedNode> = items.drain(..4).collect();
     let mut work_children = work;

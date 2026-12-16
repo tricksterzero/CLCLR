@@ -312,18 +312,18 @@ pub fn rows_for(service: &HistoryService, source: Source, grouping: &HistoryGrou
     match source {
         Source::History => {
             let visible = if grouping.enabled {
-                store::group_history(service.history.len(), grouping).0
+                store::group_history(service.history().len(), grouping).0
             } else {
-                service.history.len()
+                service.history().len()
             };
-            service.history.iter().take(visible).map(history_row).collect()
+            service.history().iter().take(visible).map(history_row).collect()
         }
         Source::HistoryGroup(i) => {
-            let (_, groups) = store::group_history(service.history.len(), grouping);
+            let (_, groups) = store::group_history(service.history().len(), grouping);
             let range = groups.get(i).map_or(0..0, |g| g.range.clone());
-            service.history.iter().skip(range.start).take(range.len()).map(history_row).collect()
+            service.history().iter().skip(range.start).take(range.len()).map(history_row).collect()
         }
-        Source::Pinned(folder) => store::find_children(&service.pinned, folder)
+        Source::Pinned(folder) => store::find_children(service.pinned(), folder)
             .unwrap_or(&[])
             .iter()
             .map(|node| match node {

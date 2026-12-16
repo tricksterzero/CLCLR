@@ -205,9 +205,9 @@ struct SnapshotSource {
 /// 項目に対応するエントリの読み込み元を取り出す（ロック中に呼ぶ。I/Oはしない）。
 fn snapshot_source(service: &HistoryService, target: TooltipTarget) -> Option<SnapshotSource> {
     let (meta, resident) = if target.pinned {
-        (store::find_item(&service.pinned, target.id)?, Arc::default())
+        (store::find_item(service.pinned(), target.id)?, Arc::default())
     } else {
-        let item = service.history.get_by_id(target.id)?;
+        let item = service.history().get_by_id(target.id)?;
         (&item.meta, Arc::clone(&item.resident))
     };
     Some(SnapshotSource { meta: meta.clone(), storage: service.storage_handle(), resident })

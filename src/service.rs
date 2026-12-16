@@ -19,12 +19,12 @@ use crate::storage::{EntryMeta, Storage, StorageError};
 use crate::store::{self, History, HistoryItem, PinnedNode};
 
 pub struct HistoryService {
-    pub history: History,
+    history: History,
     /// ピン留めツリー（メタデータのみ。履歴と同じ遅延ロード方式）
-    pub pinned: Vec<PinnedNode>,
+    pinned: Vec<PinnedNode>,
     storage: Storage,
-    /// 履歴・ピン留めを変える操作のたびに増える番号（`revision`）。`history`・`pinned` を
-    /// 直接書き換えた場合は増えないので、変更はこの型のメソッドを通す
+    /// 履歴・ピン留めを変える操作のたびに増える番号（`revision`）。`history`・`pinned` は非公開にして、
+    /// 変更はこの型のメソッドだけが行う（直接書き換えると増えないため）
     revision: u64,
 }
 
@@ -46,6 +46,16 @@ impl HistoryService {
         let evicted = history.trim_to_max(&cfg.history);
         let pinned = storage.load_pinned()?;
         Ok((Self { history, pinned, storage, revision: 0 }, evicted))
+    }
+
+    /// 履歴（新しい順）。
+    pub fn history(&self) -> &History {
+        &self.history
+    }
+
+    /// ピン留めツリー。
+    pub fn pinned(&self) -> &[PinnedNode] {
+        &self.pinned
     }
 
     /// 履歴・ピン留めの変更番号。表示側は前に見た値と比べて、変わっていなければ一覧を

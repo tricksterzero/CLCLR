@@ -1186,7 +1186,7 @@ mod tests {
     fn send_with_missing_blob_reports_failure_and_writes_nothing() {
         let h = Harness::new(Fake::default());
         h.core.capture(text_entry("消える")).unwrap();
-        let meta = h.core.read(|s| s.history.front().unwrap().meta.clone()).unwrap();
+        let meta = h.core.read(|s| s.history().front().unwrap().meta.clone()).unwrap();
         std::fs::remove_file(blob_path(&h.dir, &meta)).unwrap();
         h.handle(Action::Send { id: meta.id, pinned: false });
         assert!(h.fake.calls().is_empty());
@@ -1247,7 +1247,7 @@ mod tests {
         h.core.pin(id, None).unwrap();
         let pinned_id = pinned_item(&h.core, 0).id;
         let blob = |meta: crate::storage::EntryMeta| std::fs::read(blob_path(&h.dir, &meta)).unwrap();
-        let saved = blob(h.core.read(|s| s.history.front().unwrap().meta.clone()).unwrap());
+        let saved = blob(h.core.read(|s| s.history().front().unwrap().meta.clone()).unwrap());
         let pinned_saved = blob(pinned_item(&h.core, 0));
         h.handle(Action::OpenImage { id, pinned: false });
         h.handle(Action::OpenImage { id, pinned: false });
@@ -1291,7 +1291,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(dir);
 
         h.core.capture(dib_entry()).unwrap();
-        let meta = h.core.read(|s| s.history.front().unwrap().meta.clone()).unwrap();
+        let meta = h.core.read(|s| s.history().front().unwrap().meta.clone()).unwrap();
         std::fs::write(blob_path(&h.dir, &meta), b"not a webp").unwrap();
         worker.handle(Action::OpenImage { id: meta.id, pinned: false });
         assert_eq!(exported(&h).len(), 1, "壊れた WebP を書き出した");
@@ -1482,14 +1482,14 @@ mod tests {
         h.core.capture(text_entry("ピン留めと削除")).unwrap();
         let id = front_id(&h.core);
         h.handle(Action::Pin { id, to: None });
-        assert_eq!(h.core.read(|s| s.pinned.len()), Some(1));
+        assert_eq!(h.core.read(|s| s.pinned().len()), Some(1));
         assert_eq!(h.wakes(), 1);
         let pinned_id = pinned_item(&h.core, 0).id;
         h.handle(Action::Delete { id, pinned: false });
-        assert!(h.core.read(|s| s.history.is_empty()).unwrap());
+        assert!(h.core.read(|s| s.history().is_empty()).unwrap());
         assert_eq!(h.wakes(), 2);
         h.handle(Action::Delete { id: pinned_id, pinned: true });
-        assert!(h.core.read(|s| s.pinned.is_empty()).unwrap());
+        assert!(h.core.read(|s| s.pinned().is_empty()).unwrap());
         assert_eq!(h.wakes(), 3);
         assert!(h.failures().is_empty());
 
@@ -1513,7 +1513,7 @@ mod tests {
         // `write_atomic` の一時ファイルと同じ名前のフォルダで、history.toml への書き込みを失敗させる
         std::fs::create_dir_all(h.dir.join("history.toml.tmp")).unwrap();
         h.handle(Action::Delete { id, pinned: false });
-        assert_eq!(h.core.read(|s| s.history.len()), Some(1));
+        assert_eq!(h.core.read(|s| s.history().len()), Some(1));
         assert_eq!(h.wakes(), 1, "通知でビューアを起こしていない");
         let failures = h.failures();
         assert_eq!(failures.len(), 1, "{failures:?}");
@@ -1523,7 +1523,7 @@ mod tests {
         let text = failures[0].to_string();
         assert!(text.starts_with("履歴のファイルを保存できませんでした: 項目は消しました。"), "{text}");
         h.handle(Action::ClearHistory);
-        assert!(h.core.read(|s| s.history.is_empty()).unwrap());
+        assert!(h.core.read(|s| s.history().is_empty()).unwrap());
         assert_eq!(h.wakes(), 2);
         assert_eq!(h.failures().len(), 1);
     }
@@ -1540,10 +1540,10 @@ mod tests {
         h.handle(Action::Pin { id, to: Some(folder) });
         assert_eq!(h.wakes(), 1);
         let pinned_id =
-            h.core.read(|s| crate::store::find_folder(&s.pinned, folder).unwrap().children[0].id()).unwrap();
+            h.core.read(|s| crate::store::find_folder(s.pinned(), folder).unwrap().children[0].id()).unwrap();
         h.handle(Action::MovePinned { id: pinned_id, to: None, before: None });
         assert_eq!(h.wakes(), 2);
-        assert_eq!(h.core.read(|s| crate::store::parent_of(&s.pinned, pinned_id)), Some(Some(None)));
+        assert_eq!(h.core.read(|s| crate::store::parent_of(s.pinned(), pinned_id)), Some(Some(None)));
         assert!(h.failures().is_empty());
 
         h.handle(Action::Pin { id, to: Some(Uuid::new_v4()) });
@@ -1565,7 +1565,7 @@ mod tests {
         let item = pinned_item(&h.core, 0).id;
         h.handle(Action::ReorderPinned { id: item, direction: Direction::Down });
         assert_eq!(h.wakes(), 1);
-        assert_eq!(h.core.read(|s| s.pinned[1].id()), Some(item));
+        assert_eq!(h.core.read(|s| s.pinned()[1].id()), Some(item));
         h.handle(Action::ReorderPinned { id: item, direction: Direction::Down });
         assert_eq!(h.wakes(), 2);
         assert!(h.failures().is_empty());
@@ -1663,8 +1663,8 @@ mod tests {
         }
         h.core.pin(front_id(&h.core), None).unwrap();
         h.handle(Action::ClearHistory);
-        assert!(h.core.read(|s| s.history.is_empty()).unwrap());
-        assert_eq!(h.core.read(|s| s.pinned.len()), Some(1));
+        assert!(h.core.read(|s| s.history().is_empty()).unwrap());
+        assert_eq!(h.core.read(|s| s.pinned().len()), Some(1));
         assert_eq!(h.wakes(), 1);
         h.handle(Action::ClearClipboard);
         assert_eq!(h.fake.calls().as_slice(), [Call::ClearClipboard]);
@@ -1674,7 +1674,7 @@ mod tests {
         h.core.shutdown(None).unwrap();
         h.handle(Action::ClearHistory);
         h.handle(Action::ClearClipboard);
-        assert_eq!(h.core.read(|s| s.history.len()), Some(1), "終了処理の後に消した");
+        assert_eq!(h.core.read(|s| s.history().len()), Some(1), "終了処理の後に消した");
         assert_eq!(h.fake.calls().len(), 1, "終了処理の後にクリップボードに触った");
         assert!(h.failures().is_empty(), "終了中は知らせない");
     }
@@ -1687,7 +1687,7 @@ mod tests {
         let id = front_id(&h.core);
         h.sink.close();
         h.handle(Action::Pin { id, to: None });
-        assert_eq!(h.core.read(|s| s.pinned.len()), Some(1));
+        assert_eq!(h.core.read(|s| s.pinned().len()), Some(1));
         assert_eq!(h.wakes(), 0);
     }
 
