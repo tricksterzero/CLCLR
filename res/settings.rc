@@ -21,17 +21,35 @@ STYLE DS_SETFONT | DS_CONTROL | WS_CHILD
 EXSTYLE WS_EX_CONTROLPARENT
 FONT 9, "Yu Gothic UI", 400, 0, 0x80
 BEGIN
+    AUTOCHECKBOX "トレイアイコンを表示する(&T)", IDC_GEN_TRAY, 7, 7, 266, 10, WS_TABSTOP
+    AUTOCHECKBOX "起動時にビューアを表示しない（トレイ常駐で開始）(&H)", IDC_GEN_START_HIDDEN, 19, 22, 254, 10, WS_TABSTOP
+    LTEXT "（次の起動から有効）", -1, 31, 34, 242, 8
+    AUTOCHECKBOX "ビューアの操作の失敗を知らせる(&N)", IDC_GEN_NOTIFY, 7, 49, 266, 10, WS_TABSTOP
+    AUTOCHECKBOX "起動時に保存先のフォルダの権限を確かめる(&P)", IDC_GEN_FOLDER_CHECK, 7, 64, 266, 10, WS_TABSTOP
+    LTEXT "（ほかのアカウントから履歴を読み書きできる設定なら知らせる。次の起動から有効）", -1, 19, 76, 254, 8
+    AUTOCHECKBOX "メモリを多めに使って表示を速くする(&M)", IDC_GEN_MEMORY_SPEED, 7, 91, 266, 10, WS_TABSTOP
+    LTEXT "（サムネイルの縮小画像をメモリに残す）", -1, 19, 103, 254, 8
+END
+
+// 取り込み。クリップボードの変化を履歴に加えるときの動き（どの形式・どのウィンドウからかは、形式フィルタ・
+// ウィンドウフィルタのページ）。
+IDD_PAGE_CAPTURE DIALOGEX 0, 0, 280, 232
+STYLE DS_SETFONT | DS_CONTROL | WS_CHILD
+EXSTYLE WS_EX_CONTROLPARENT
+FONT 9, "Yu Gothic UI", 400, 0, 0x80
+BEGIN
     AUTOCHECKBOX "クリップボードを監視する(&W)", IDC_GEN_WATCH, 7, 7, 266, 10, WS_TABSTOP
     AUTOCHECKBOX "起動時にクリップボードを同期する(&S)", IDC_GEN_SYNC, 7, 22, 266, 10, WS_TABSTOP
     LTEXT "（空なら最新の履歴を戻し、データがあれば取り込む）", -1, 19, 34, 254, 8
-    AUTOCHECKBOX "トレイアイコンを表示する(&T)", IDC_GEN_TRAY, 7, 49, 266, 10, WS_TABSTOP
-    AUTOCHECKBOX "起動時にビューアを表示しない（トレイ常駐で開始）(&H)", IDC_GEN_START_HIDDEN, 7, 64, 266, 10, WS_TABSTOP
-    LTEXT "（次の起動から有効）", -1, 19, 76, 254, 8
-    AUTOCHECKBOX "ビューアの操作の失敗を知らせる(&N)", IDC_GEN_NOTIFY, 7, 91, 266, 10, WS_TABSTOP
-    AUTOCHECKBOX "起動時に保存先のフォルダの権限を確かめる(&P)", IDC_GEN_FOLDER_CHECK, 7, 106, 266, 10, WS_TABSTOP
-    LTEXT "（ほかのアカウントから履歴を読み書きできる設定なら知らせる。次の起動から有効）", -1, 19, 118, 254, 8
-    AUTOCHECKBOX "メモリを多めに使って表示を速くする(&M)", IDC_GEN_MEMORY_SPEED, 7, 133, 266, 10, WS_TABSTOP
-    LTEXT "（サムネイルの縮小画像をメモリに残す）", -1, 19, 145, 254, 8
+    LTEXT "重複チェック(&D)", -1, 7, 51, 116, 8
+    COMBOBOX IDC_HIS_OVERLAP, 126, 49, 100, 60, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
+    LTEXT "追加までの遅延（ミリ秒）(&Y)", -1, 7, 67, 116, 8
+    EDITTEXT IDC_HIS_INTERVAL, 126, 65, 50, 12, ES_NUMBER | WS_TABSTOP
+    CONTROL "", IDC_HIS_INTERVAL_SPIN, "msctls_updown32", UDS_SETBUDDYINT | UDS_NOTHOUSANDS | UDS_ALIGNRIGHT | UDS_AUTOBUDDY | UDS_ARROWKEYS, 0, 0, 0, 0
+    AUTOCHECKBOX "履歴・ピン留めから送った内容を履歴に加えない(&E)", IDC_HIS_DELETE_ON_SEND, 7, 82, 266, 10, WS_TABSTOP
+    AUTOCHECKBOX "履歴に追加されたときに音を鳴らす(&U)", IDC_HIS_SOUND, 7, 97, 266, 10, WS_TABSTOP
+    LTEXT "WAVファイル（空欄はシステム音）(&A)", -1, 19, 113, 116, 8
+    EDITTEXT IDC_HIS_SOUND_FILE, 138, 111, 135, 12, ES_AUTOHSCROLL | WS_TABSTOP
 END
 
 IDD_PAGE_HISTORY DIALOGEX 0, 0, 280, 232
@@ -56,18 +74,9 @@ BEGIN
     EDITTEXT IDC_HIS_FORMAT, 126, 81, 80, 12, ES_AUTOHSCROLL | WS_TABSTOP
     LTEXT "（%1=先頭番号、%2=末尾番号）", -1, 126, 95, 147, 8
     LTEXT "", IDC_HIS_TOTAL, 19, 107, 254, 8
-    AUTOCHECKBOX "終了時に履歴を保存する(&X)", IDC_HIS_SAVE_EXIT, 7, 122, 130, 10, WS_TABSTOP
-    AUTOCHECKBOX "変更の都度履歴を保存する(&C)", IDC_HIS_SAVE_CHANGE, 140, 122, 133, 10, WS_TABSTOP
-    LTEXT "（両方オフで完全メモリモード。保存の有無の切り替えは次の起動から有効）", -1, 19, 134, 254, 8
-    LTEXT "重複チェック(&D)", -1, 7, 151, 116, 8
-    COMBOBOX IDC_HIS_OVERLAP, 126, 149, 100, 60, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
-    LTEXT "追加までの遅延（ミリ秒）(&Y)", -1, 7, 167, 116, 8
-    EDITTEXT IDC_HIS_INTERVAL, 126, 165, 50, 12, ES_NUMBER | WS_TABSTOP
-    CONTROL "", IDC_HIS_INTERVAL_SPIN, "msctls_updown32", UDS_SETBUDDYINT | UDS_NOTHOUSANDS | UDS_ALIGNRIGHT | UDS_AUTOBUDDY | UDS_ARROWKEYS, 0, 0, 0, 0
-    AUTOCHECKBOX "履歴・ピン留めから送った内容を履歴に加えない(&E)", IDC_HIS_DELETE_ON_SEND, 7, 182, 266, 10, WS_TABSTOP
-    AUTOCHECKBOX "履歴に追加されたときに音を鳴らす(&U)", IDC_HIS_SOUND, 7, 197, 266, 10, WS_TABSTOP
-    LTEXT "WAVファイル（空欄はシステム音）(&A)", -1, 19, 213, 116, 8
-    EDITTEXT IDC_HIS_SOUND_FILE, 138, 211, 135, 12, ES_AUTOHSCROLL | WS_TABSTOP
+    LTEXT "履歴の保存(&S)", -1, 7, 125, 116, 8
+    COMBOBOX IDC_HIS_SAVE, 126, 123, 130, 60, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
+    LTEXT "（「保存しない」との切り替えは次の起動から有効）", -1, 19, 139, 254, 8
 END
 
 IDD_PAGE_HOTKEY DIALOGEX 0, 0, 280, 232
@@ -94,6 +103,7 @@ BEGIN
     LTEXT "メニューに出す履歴件数(&M)", -1, 7, 121, 124, 8
     EDITTEXT IDC_HK_MENU_ITEMS, 134, 119, 50, 12, ES_NUMBER | WS_TABSTOP
     CONTROL "", IDC_HK_MENU_ITEMS_SPIN, "msctls_updown32", UDS_SETBUDDYINT | UDS_NOTHOUSANDS | UDS_ALIGNRIGHT | UDS_AUTOBUDDY | UDS_ARROWKEYS, 0, 0, 0, 0
+    LTEXT "（まとめている間は全件）", -1, 188, 121, 85, 8
     AUTOCHECKBOX "ピン留めを履歴より上に表示する(&U)", IDC_HK_PINNED_FIRST, 7, 136, 266, 10, WS_TABSTOP
     AUTOCHECKBOX "メニュー項目にツールチップ（全文・サムネイル）を表示する(&T)", IDC_HK_TOOLTIP, 7, 151, 266, 10, WS_TABSTOP
     LTEXT "表示までの待ち時間（ミリ秒）(&D)", -1, 19, 168, 112, 8
@@ -123,12 +133,13 @@ BEGIN
     LTEXT "挟み込み: 後(&E)", -1, 7, 57, 100, 8
     EDITTEXT IDC_TX_CLOSE, 110, 55, 90, 12, ES_AUTOHSCROLL | WS_TABSTOP
     AUTOCHECKBOX "改行の除去のときに2行目以降の行頭の空白も除く(&R)", IDC_TX_TRIM, 7, 72, 266, 10, WS_TABSTOP
-    AUTOCHECKBOX "ピン留めを送るときに %d/%t を日時に置き換える(&D)", IDC_TX_DATE, 7, 87, 266, 10, WS_TABSTOP
-    LTEXT "日付書式(&F)", -1, 19, 103, 88, 8
-    EDITTEXT IDC_TX_DATE_FMT, 110, 101, 90, 12, ES_AUTOHSCROLL | WS_TABSTOP
-    LTEXT "時刻書式(&T)", -1, 19, 119, 88, 8
-    EDITTEXT IDC_TX_TIME_FMT, 110, 117, 90, 12, ES_AUTOHSCROLL | WS_TABSTOP
-    LTEXT "書式例: yyyy/MM/dd・HH:mm:ss（空欄は Windows の既定）", -1, 19, 133, 254, 8
+    LTEXT "ピン留めを送るとき", -1, 7, 92, 266, 8
+    AUTOCHECKBOX "ピン留めを送るときに %d/%t を日時に置き換える(&D)", IDC_TX_DATE, 19, 105, 254, 10, WS_TABSTOP
+    LTEXT "日付書式(&F)", -1, 31, 121, 76, 8
+    EDITTEXT IDC_TX_DATE_FMT, 110, 119, 90, 12, ES_AUTOHSCROLL | WS_TABSTOP
+    LTEXT "時刻書式(&T)", -1, 31, 137, 76, 8
+    EDITTEXT IDC_TX_TIME_FMT, 110, 135, 90, 12, ES_AUTOHSCROLL | WS_TABSTOP
+    LTEXT "書式例: yyyy/MM/dd・HH:mm:ss（空欄は Windows の既定）", -1, 31, 151, 242, 8
 END
 
 // 形式フィルタ。一覧は表示だけで、選んだ行を下の入力欄で編集する（別のダイアログは開かない）。
@@ -137,7 +148,7 @@ STYLE DS_SETFONT | DS_CONTROL | WS_CHILD
 EXSTYLE WS_EX_CONTROLPARENT
 FONT 9, "Yu Gothic UI", 400, 0, 0x80
 BEGIN
-    LTEXT "一覧にない形式(&D)", -1, 7, 9, 90, 8
+    LTEXT "一覧にない形式の動作(&D)", -1, 7, 9, 90, 8
     COMBOBOX IDC_FMT_DEFAULT, 100, 7, 70, 60, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
     LTEXT "コピーの合計の上限(&T)", -1, 7, 25, 90, 8
     EDITTEXT IDC_FMT_TOTAL, 100, 23, 70, 12, ES_NUMBER | WS_TABSTOP

@@ -9,12 +9,13 @@
 #define IDD_PAGE_TEXT       204
 #define IDD_PAGE_FORMAT     205
 #define IDD_PAGE_WINDOW     206
+#define IDD_PAGE_CAPTURE    207
 
 // 親のダイアログ
 #define IDC_SET_TAB         1000
 #define IDC_SET_ERROR       1001
 
-// 全般
+// 全般（IDC_GEN_WATCH・IDC_GEN_SYNC は取り込みのページにある）
 #define IDC_GEN_WATCH       1100
 #define IDC_GEN_TRAY        1101
 #define IDC_GEN_START_HIDDEN 1102
@@ -23,7 +24,7 @@
 #define IDC_GEN_FOLDER_CHECK 1105
 #define IDC_GEN_MEMORY_SPEED 1106
 
-// 履歴
+// 履歴（IDC_HIS_OVERLAP・IDC_HIS_INTERVAL・IDC_HIS_DELETE_ON_SEND・IDC_HIS_SOUND・IDC_HIS_SOUND_FILE は取り込みのページにある）
 #define IDC_HIS_MAX         1200
 #define IDC_HIS_MAX_SPIN    1201
 #define IDC_HIS_GROUP       1202
@@ -38,13 +39,12 @@
 #define IDC_HIS_OVERLAP     1211
 #define IDC_HIS_INTERVAL    1212
 #define IDC_HIS_INTERVAL_SPIN 1213
-#define IDC_HIS_SAVE_EXIT   1214
-#define IDC_HIS_SAVE_CHANGE 1215
+#define IDC_HIS_SAVE        1214
 #define IDC_HIS_DELETE_ON_SEND 1216
 #define IDC_HIS_SOUND       1217
 #define IDC_HIS_SOUND_FILE  1218
 
-// ホットキー
+// メニュー（ホットキーとメニューの表示）
 #define IDC_HK_POPUP        1300
 #define IDC_HK_CTRL         1301
 #define IDC_HK_SHIFT        1302

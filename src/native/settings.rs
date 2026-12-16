@@ -91,20 +91,23 @@ const UDM_SETRANGE32: u32 = 0x0400 + 111;
 const DWLP_USER: WINDOW_LONG_PTR_INDEX = WINDOW_LONG_PTR_INDEX((2 * std::mem::size_of::<isize>()) as i32);
 
 /// タブ（ページ）の並び。
-const PAGES: [(i32, &str); 6] = [
+const PAGES: [(i32, &str); 7] = [
     (IDD_PAGE_GENERAL, "全般"),
+    (IDD_PAGE_CAPTURE, "取り込み"),
     (IDD_PAGE_HISTORY, "履歴"),
-    (IDD_PAGE_HOTKEY, "ホットキー"),
+    // ホットキー・二度押しと、それで出すメニューの表示（トレイのアイコンの左クリックで出すメニューにも効く）
+    (IDD_PAGE_HOTKEY, "メニュー"),
     (IDD_PAGE_TEXT, "テキスト変換"),
     (IDD_PAGE_FORMAT, "形式フィルタ"),
     (IDD_PAGE_WINDOW, "ウィンドウフィルタ"),
 ];
 const PAGE_GENERAL: usize = 0;
-const PAGE_HISTORY: usize = 1;
-const PAGE_HOTKEY: usize = 2;
-const PAGE_TEXT: usize = 3;
-const PAGE_FORMAT: usize = 4;
-const PAGE_WINDOW: usize = 5;
+const PAGE_CAPTURE: usize = 1;
+const PAGE_HISTORY: usize = 2;
+const PAGE_HOTKEY: usize = 3;
+const PAGE_TEXT: usize = 4;
+const PAGE_FORMAT: usize = 5;
+const PAGE_WINDOW: usize = 6;
 
 /// 数値の入力欄（項目の鍵・見出し・範囲・値の読み書きは `number`。`config::NUMBER_FIELDS` の項目ごとに1つ）。
 struct NumField {
@@ -119,7 +122,7 @@ const NUMS: [NumField; 10] = [
     NumField { number: &config::GROUPING_VISIBLE_ITEMS, page: PAGE_HISTORY, ctl: IDC_HIS_VISIBLE, spin: IDC_HIS_VISIBLE_SPIN },
     NumField { number: &config::GROUPING_FOLDERS, page: PAGE_HISTORY, ctl: IDC_HIS_FOLDERS, spin: IDC_HIS_FOLDERS_SPIN },
     NumField { number: &config::GROUPING_ITEMS_PER_FOLDER, page: PAGE_HISTORY, ctl: IDC_HIS_PER_FOLDER, spin: IDC_HIS_PER_FOLDER_SPIN },
-    NumField { number: &config::HISTORY_ADD_INTERVAL, page: PAGE_HISTORY, ctl: IDC_HIS_INTERVAL, spin: IDC_HIS_INTERVAL_SPIN },
+    NumField { number: &config::HISTORY_ADD_INTERVAL, page: PAGE_CAPTURE, ctl: IDC_HIS_INTERVAL, spin: IDC_HIS_INTERVAL_SPIN },
     NumField { number: &config::MENU_MAX_ITEMS, page: PAGE_HOTKEY, ctl: IDC_HK_MENU_ITEMS, spin: IDC_HK_MENU_ITEMS_SPIN },
     NumField { number: &config::TOOLTIP_DELAY, page: PAGE_HOTKEY, ctl: IDC_HK_TIP_DELAY, spin: IDC_HK_TIP_DELAY_SPIN },
     NumField { number: &config::TOOLTIP_MAX_CHARS, page: PAGE_HOTKEY, ctl: IDC_HK_TIP_CHARS, spin: IDC_HK_TIP_CHARS_SPIN },
@@ -146,7 +149,7 @@ const PLACES: [FieldPlace; 15] = [
     FieldPlace { field: "history.grouping.visible_items", page: PAGE_HISTORY, ctl: IDC_HIS_VISIBLE, enabler: Some((IDC_HIS_GROUP, "古い履歴をフォルダにまとめる")) },
     FieldPlace { field: "history.grouping.folders", page: PAGE_HISTORY, ctl: IDC_HIS_FOLDERS, enabler: Some((IDC_HIS_GROUP, "古い履歴をフォルダにまとめる")) },
     FieldPlace { field: "history.grouping.items_per_folder", page: PAGE_HISTORY, ctl: IDC_HIS_PER_FOLDER, enabler: Some((IDC_HIS_GROUP, "古い履歴をフォルダにまとめる")) },
-    FieldPlace { field: "history.add_interval_ms", page: PAGE_HISTORY, ctl: IDC_HIS_INTERVAL, enabler: None },
+    FieldPlace { field: "history.add_interval_ms", page: PAGE_CAPTURE, ctl: IDC_HIS_INTERVAL, enabler: None },
     FieldPlace { field: "hotkey.menu_max_items", page: PAGE_HOTKEY, ctl: IDC_HK_MENU_ITEMS, enabler: None },
     FieldPlace { field: "hotkey.tooltip.delay_ms", page: PAGE_HOTKEY, ctl: IDC_HK_TIP_DELAY, enabler: Some((IDC_HK_TOOLTIP, "メニュー項目にツールチップを表示する")) },
     FieldPlace { field: "hotkey.tooltip.max_chars", page: PAGE_HOTKEY, ctl: IDC_HK_TIP_CHARS, enabler: Some((IDC_HK_TOOLTIP, "メニュー項目にツールチップを表示する")) },
@@ -156,12 +159,14 @@ const PLACES: [FieldPlace; 15] = [
 ];
 
 /// チェックボックスで入力できる・できないを切り替える欄（機能が無効な間は隠さずに灰色）。
-const ENABLERS: [(usize, i32, &[i32]); 5] = [
+const ENABLERS: [(usize, i32, &[i32]); 6] = [
+    // トレイのアイコンが無いと、ビューアを出さずに起動する設定は効かない（`main.rs` の `start_hidden`）
+    (PAGE_GENERAL, IDC_GEN_TRAY, &[IDC_GEN_START_HIDDEN]),
     (PAGE_HISTORY, IDC_HIS_GROUP, &[
         IDC_HIS_VISIBLE, IDC_HIS_VISIBLE_SPIN, IDC_HIS_FOLDERS, IDC_HIS_FOLDERS_SPIN, IDC_HIS_PER_FOLDER,
         IDC_HIS_PER_FOLDER_SPIN, IDC_HIS_FORMAT,
     ]),
-    (PAGE_HISTORY, IDC_HIS_SOUND, &[IDC_HIS_SOUND_FILE]),
+    (PAGE_CAPTURE, IDC_HIS_SOUND, &[IDC_HIS_SOUND_FILE]),
     (PAGE_HOTKEY, IDC_HK_POPUP, &[IDC_HK_CTRL, IDC_HK_SHIFT, IDC_HK_ALT, IDC_HK_WIN, IDC_HK_KEY]),
     (PAGE_HOTKEY, IDC_HK_TOOLTIP, &[
         IDC_HK_TIP_DELAY, IDC_HK_TIP_DELAY_SPIN, IDC_HK_TIP_CHARS, IDC_HK_TIP_CHARS_SPIN, IDC_HK_TIP_LINES,
@@ -188,6 +193,50 @@ const MENU_POSITIONS: [(MenuPosition, &str); 3] = [
 const MODIFIERS: [(&str, i32); 4] = [("ctrl", IDC_HK_CTRL), ("shift", IDC_HK_SHIFT), ("alt", IDC_HK_ALT), ("win", IDC_HK_WIN)];
 const ACTIONS: [(FilterAction, &str); 2] = [(FilterAction::Add, "取り込む"), (FilterAction::Ignore, "無視")];
 
+/// 履歴の保存の仕方。設定は `history.save_on_change`・`save_on_exit` の2つの真偽値だが、動きは3通り:
+/// `save_on_change` が真なら `save_on_exit` によらず変更のたびに書き、終了時にも書く（`ops.rs` の
+/// `persist_enabled` と終了時の保存）。両方偽なら保存しない（完全メモリモード）。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SaveMode {
+    OnChange,
+    OnExit,
+    Never,
+}
+
+impl SaveMode {
+    /// 設定の2つの値が表す仕方（4通りの組のどれも、3つのどれかに当たる）。
+    fn of(history: &config::HistoryConfig) -> Self {
+        if history.save_on_change {
+            Self::OnChange
+        } else if history.save_on_exit {
+            Self::OnExit
+        } else {
+            Self::Never
+        }
+    }
+
+    /// この仕方にした設定を返す（`history` は変えない）。`history` がすでにこの仕方なら、2つの値をそのまま残す
+    /// （開いたときと同じ選択で、変えていない値を「変えた」にしないため。例: 両方真のまま）。`OnChange` にするときは
+    /// `save_on_exit` を残す（`save_on_change` が真なら効かない）。事後条件: `Self::of(&返り値) == self`。
+    fn applied_to(self, history: &config::HistoryConfig) -> config::HistoryConfig {
+        let mut h = history.clone();
+        if Self::of(history) != self {
+            match self {
+                Self::OnChange => h.save_on_change = true,
+                Self::OnExit => (h.save_on_change, h.save_on_exit) = (false, true),
+                Self::Never => (h.save_on_change, h.save_on_exit) = (false, false),
+            }
+        }
+        h
+    }
+}
+
+const SAVE_MODES: [(SaveMode, &str); 3] = [
+    (SaveMode::OnChange, "変更のたびに保存する"),
+    (SaveMode::OnExit, "終了時に保存する"),
+    (SaveMode::Never, "保存しない（ピン留めは保存する）"),
+];
+
 /// チェックボックスと、設定の真偽値の項目の対応（`load` が画面へ入れ、`read_draft` が読み戻す）。欄（ページと ID）は
 /// 表の中で重ならず、`get` と `set` は同じ項目を指す（テストで確かめる）。
 struct CheckField {
@@ -197,19 +246,17 @@ struct CheckField {
     set: fn(&mut Config, bool),
 }
 
-const CHECKS: [CheckField; 18] = [
-    CheckField { page: PAGE_GENERAL, ctl: IDC_GEN_WATCH, get: |c| c.general.clipboard_watch, set: |c, v| c.general.clipboard_watch = v },
+const CHECKS: [CheckField; 16] = [
+    CheckField { page: PAGE_CAPTURE, ctl: IDC_GEN_WATCH, get: |c| c.general.clipboard_watch, set: |c, v| c.general.clipboard_watch = v },
     CheckField { page: PAGE_GENERAL, ctl: IDC_GEN_TRAY, get: |c| c.general.show_trayicon, set: |c, v| c.general.show_trayicon = v },
     CheckField { page: PAGE_GENERAL, ctl: IDC_GEN_START_HIDDEN, get: |c| c.general.start_hidden, set: |c, v| c.general.start_hidden = v },
-    CheckField { page: PAGE_GENERAL, ctl: IDC_GEN_SYNC, get: |c| c.general.startup_clipboard_sync, set: |c, v| c.general.startup_clipboard_sync = v },
+    CheckField { page: PAGE_CAPTURE, ctl: IDC_GEN_SYNC, get: |c| c.general.startup_clipboard_sync, set: |c, v| c.general.startup_clipboard_sync = v },
     CheckField { page: PAGE_GENERAL, ctl: IDC_GEN_NOTIFY, get: |c| c.general.notify_action_errors, set: |c, v| c.general.notify_action_errors = v },
     CheckField { page: PAGE_GENERAL, ctl: IDC_GEN_FOLDER_CHECK, get: |c| c.general.check_folder_permissions, set: |c, v| c.general.check_folder_permissions = v },
     CheckField { page: PAGE_GENERAL, ctl: IDC_GEN_MEMORY_SPEED, get: |c| c.general.memory_for_speed, set: |c, v| c.general.memory_for_speed = v },
     CheckField { page: PAGE_HISTORY, ctl: IDC_HIS_GROUP, get: |c| c.history.grouping.enabled, set: |c, v| c.history.grouping.enabled = v },
-    CheckField { page: PAGE_HISTORY, ctl: IDC_HIS_SAVE_EXIT, get: |c| c.history.save_on_exit, set: |c, v| c.history.save_on_exit = v },
-    CheckField { page: PAGE_HISTORY, ctl: IDC_HIS_SAVE_CHANGE, get: |c| c.history.save_on_change, set: |c, v| c.history.save_on_change = v },
-    CheckField { page: PAGE_HISTORY, ctl: IDC_HIS_DELETE_ON_SEND, get: |c| c.history.delete_on_send, set: |c, v| c.history.delete_on_send = v },
-    CheckField { page: PAGE_HISTORY, ctl: IDC_HIS_SOUND, get: |c| c.history.sound_on_add, set: |c, v| c.history.sound_on_add = v },
+    CheckField { page: PAGE_CAPTURE, ctl: IDC_HIS_DELETE_ON_SEND, get: |c| c.history.delete_on_send, set: |c, v| c.history.delete_on_send = v },
+    CheckField { page: PAGE_CAPTURE, ctl: IDC_HIS_SOUND, get: |c| c.history.sound_on_add, set: |c, v| c.history.sound_on_add = v },
     CheckField { page: PAGE_HOTKEY, ctl: IDC_HK_POPUP, get: |c| c.hotkey.popup_menu.enabled, set: |c, v| c.hotkey.popup_menu.enabled = v },
     CheckField { page: PAGE_HOTKEY, ctl: IDC_HK_AUTOPASTE, get: |c| c.hotkey.auto_paste, set: |c, v| c.hotkey.auto_paste = v },
     CheckField { page: PAGE_HOTKEY, ctl: IDC_HK_PINNED_FIRST, get: |c| c.hotkey.menu_pinned_first, set: |c, v| c.hotkey.menu_pinned_first = v },
@@ -229,7 +276,7 @@ struct TextField {
 
 const TEXTS: [TextField; 8] = [
     TextField { page: PAGE_HISTORY, ctl: IDC_HIS_FORMAT, get: |c| c.history.grouping.folder_name_format.as_str(), set: |c, v| c.history.grouping.folder_name_format = v },
-    TextField { page: PAGE_HISTORY, ctl: IDC_HIS_SOUND_FILE, get: |c| c.history.sound_file.as_str(), set: |c, v| c.history.sound_file = v },
+    TextField { page: PAGE_CAPTURE, ctl: IDC_HIS_SOUND_FILE, get: |c| c.history.sound_file.as_str(), set: |c, v| c.history.sound_file = v },
     TextField { page: PAGE_HOTKEY, ctl: IDC_HK_KEY, get: |c| c.hotkey.popup_menu.key.as_str(), set: |c, v| c.hotkey.popup_menu.key = v },
     TextField { page: PAGE_TEXT, ctl: IDC_TX_QUOTE, get: |c| c.tools.text.quote_char.as_str(), set: |c, v| c.tools.text.quote_char = v },
     TextField { page: PAGE_TEXT, ctl: IDC_TX_OPEN, get: |c| c.tools.text.put_text_open.as_str(), set: |c, v| c.tools.text.put_text_open = v },
@@ -722,6 +769,7 @@ fn combo_choice<T: Copy>(page: HWND, id: i32, choices: &[(T, &str)]) -> T {
 fn load(ctx: &Ctx) {
     let (pages, c) = (&ctx.pages[..], &ctx.base);
     let (history, hotkey) = (pages[PAGE_HISTORY], pages[PAGE_HOTKEY]);
+    let capture = pages[PAGE_CAPTURE];
     // 入れる順は途中の表示（`sync_page`）にだけ関わる。最後に全ページの `sync_page` で合わせる
     for f in &CHECKS {
         set_check(pages[f.page], f.ctl, (f.get)(c));
@@ -740,7 +788,8 @@ fn load(ctx: &Ctx) {
         // 範囲外の値（手で書き換えた設定ファイル）もそのまま出す（OK で誤りとして知らせる）
         set_text(pages[num.page], num.ctl, &(num.number.get)(c).to_string());
     }
-    fill_choices(history, IDC_HIS_OVERLAP, &OVERLAPS, &c.history.overlap_check);
+    fill_choices(capture, IDC_HIS_OVERLAP, &OVERLAPS, &c.history.overlap_check);
+    fill_choices(history, IDC_HIS_SAVE, &SAVE_MODES, &SaveMode::of(&c.history));
 
     let k = &c.hotkey;
     for (name, id) in MODIFIERS {
@@ -1053,7 +1102,8 @@ fn read_draft(pages: &[HWND], base: &Config, formats: &[FormatRow], windows: &[W
         read_num(pages, num, &mut c, &mut issues);
     }
 
-    c.history.overlap_check = combo_choice(pages[PAGE_HISTORY], IDC_HIS_OVERLAP, &OVERLAPS);
+    c.history.overlap_check = combo_choice(pages[PAGE_CAPTURE], IDC_HIS_OVERLAP, &OVERLAPS);
+    c.history = combo_choice(pages[PAGE_HISTORY], IDC_HIS_SAVE, &SAVE_MODES).applied_to(&c.history);
 
     // 修飾キーは、チェックの集合が開いたときと同じなら開いたときの並びのまま（並びの違いで「変えた」と
     // 見なされ、合わせ方で今の値を上書きしないため）。違えば ctrl・shift・alt・win の順
@@ -1739,7 +1789,7 @@ mod tests {
         assert!(find(1, RT_GROUP_ICON), "アイコンが無い");
         assert!(find(1, RT_MANIFEST), "マニフェストが無い");
         assert!(find(1, RT_VERSION), "バージョン情報が無い");
-        for id in [IDD_SETTINGS, IDD_PAGE_GENERAL, IDD_PAGE_HISTORY, IDD_PAGE_HOTKEY, IDD_PAGE_TEXT, IDD_PAGE_FORMAT, IDD_PAGE_WINDOW, IDD_RENAME] {
+        for id in [IDD_SETTINGS, IDD_PAGE_GENERAL, IDD_PAGE_CAPTURE, IDD_PAGE_HISTORY, IDD_PAGE_HOTKEY, IDD_PAGE_TEXT, IDD_PAGE_FORMAT, IDD_PAGE_WINDOW, IDD_RENAME] {
             assert!(find(id as usize, RT_DIALOG), "ダイアログ {id} が無い");
         }
     }
@@ -1814,6 +1864,37 @@ mod tests {
         assert_eq!(choice_at(&choices, usize::MAX), 2);
     }
 
+    /// 保存の仕方: 2つの真偽値の4通りの組は、それぞれ3つの仕方のどれかに当たる。どの組からどの仕方にしても、
+    /// 結果はその仕方に当たり、同じ仕方を選んだときは2つの値を変えない（両方真も残る）。
+    #[test]
+    fn save_mode_maps_four_pairs_and_keeps_unchanged_choice() {
+        let pair = |change: bool, exit: bool| {
+            let mut h = config::HistoryConfig::default();
+            (h.save_on_change, h.save_on_exit) = (change, exit);
+            h
+        };
+        let cases = [
+            ((true, true), SaveMode::OnChange),
+            ((true, false), SaveMode::OnChange),
+            ((false, true), SaveMode::OnExit),
+            ((false, false), SaveMode::Never),
+        ];
+        for ((change, exit), mode) in cases {
+            let h = pair(change, exit);
+            assert_eq!(SaveMode::of(&h), mode, "({change}, {exit})");
+            for (to, _) in SAVE_MODES {
+                let after = to.applied_to(&h);
+                assert_eq!(SaveMode::of(&after), to, "({change}, {exit}) → {to:?}");
+                if to == mode {
+                    assert_eq!((after.save_on_change, after.save_on_exit), (change, exit), "同じ仕方で値が変わった");
+                }
+            }
+        }
+        // 終了時だけから変更のたびにしても、終了時の値は残す
+        assert!(!SaveMode::OnChange.applied_to(&pair(false, false)).save_on_exit);
+        assert!(SaveMode::OnChange.applied_to(&pair(false, true)).save_on_exit);
+    }
+
     /// 選択肢の表が空なら、番号から値を引かずに止める（事前条件）。
     #[test]
     #[should_panic(expected = "選択肢の表が空")]
@@ -1834,7 +1915,11 @@ mod tests {
         empty.hotkey.menu_position = MenuPosition::Caret;
         let mut empty_add = empty.clone();
         empty_add.format_filter_default = FilterAction::Add;
-        for base in [Config::default(), unusual(), empty, empty_add] {
+        // 保存の仕方の選択欄: 保存しない（両方偽）と、変更のたびの両方の組（unusual は両方真）
+        empty_add.history.save_on_exit = false;
+        let mut change_only = Config::default();
+        (change_only.history.save_on_change, change_only.history.save_on_exit) = (true, false);
+        for base in [Config::default(), unusual(), empty, empty_add, change_only] {
             let h = Harness::open(base.clone(), || Ok(()));
             let draft = h.read(&base).expect("読み戻せない");
             assert_eq!(toml::to_string(&draft).unwrap(), toml::to_string(&base).unwrap());
@@ -2014,7 +2099,7 @@ mod tests {
         let h = Harness::open(base, || Ok(()));
         let pages = h.pages();
         set_text(pages[PAGE_HISTORY], IDC_HIS_MAX, "");
-        set_text(pages[PAGE_HISTORY], IDC_HIS_INTERVAL, "");
+        set_text(pages[PAGE_CAPTURE], IDC_HIS_INTERVAL, "");
         h.command(IDOK.0);
         let shown = get_text(h.dialog, IDC_SET_ERROR);
         assert!(shown.contains("「最大件数」に数値を入力してください"), "{shown}");
@@ -2167,6 +2252,11 @@ mod tests {
         assert!(enabled(PAGE_HISTORY, IDC_HIS_FORMAT) && enabled(PAGE_HOTKEY, IDC_HK_TIP_LINES) && enabled(PAGE_TEXT, IDC_TX_TIME_FMT));
         click(PAGE_HOTKEY, IDC_HK_POPUP, false);
         assert!(!enabled(PAGE_HOTKEY, IDC_HK_KEY) && !enabled(PAGE_HOTKEY, IDC_HK_WIN));
+        assert!(enabled(PAGE_GENERAL, IDC_GEN_START_HIDDEN), "トレイのアイコンが既定で表示なのに灰色");
+        click(PAGE_GENERAL, IDC_GEN_TRAY, false);
+        assert!(!enabled(PAGE_GENERAL, IDC_GEN_START_HIDDEN));
+        click(PAGE_GENERAL, IDC_GEN_TRAY, true);
+        assert!(enabled(PAGE_GENERAL, IDC_GEN_START_HIDDEN));
 
         set_text(pages[PAGE_HISTORY], IDC_HIS_VISIBLE, "5");
         set_text(pages[PAGE_HISTORY], IDC_HIS_FOLDERS, "2");
