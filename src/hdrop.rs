@@ -1,21 +1,24 @@
 //! CF_HDROP（DROPFILES構造体）の解釈。
 //! ビューアとメニューのツールチップ（`menu_tooltip.rs`）が共用するため、UI から独立させている。
 
+/// DROPFILES 構造体の大きさ: pFiles(u32) + pt(POINT, 8バイト) + fNC(BOOL) + fWide(BOOL)。
+const DROPFILES_SIZE: usize = 20;
+
 /// CF_HDROP（DROPFILES構造体 + ファイル名リスト）からパス一覧を取り出す。
 /// DROPFILES: pFiles(u32) + pt(POINT, 8バイト) + fNC(BOOL) + fWide(BOOL)、
 /// オフセットpFilesから二重NUL終端の文字列リストが続く。
 pub fn parse_hdrop(data: &[u8]) -> Vec<String> {
     let mut paths = Vec::new();
-    if data.len() < 20 {
+    if data.len() < DROPFILES_SIZE {
         return paths;
     }
-    let p_files = u32::from_le_bytes([data[0], data[1], data[2], data[3]]) as usize;
-    let f_wide = u32::from_le_bytes([data[16], data[17], data[18], data[19]]) != 0;
+    let p_files = u32::from_le_bytes([data[0], data[1], data[2], data[3]]) as usize; // pFiles
+    let f_wide = u32::from_le_bytes([data[16], data[17], data[18], data[19]]) != 0; // fWide
     if p_files >= data.len() {
         return paths;
     }
     if f_wide {
-        let units: Vec<u16> = data[p_files..].chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect();
+        let units: Vec<u16> = data[p_files..].as_chunks::<2>().0.iter().map(|&pair| u16::from_le_bytes(pair)).collect();
         for chunk in units.split(|&u| u == 0) {
             if chunk.is_empty() {
                 break; // 連続NUL＝リスト終端
