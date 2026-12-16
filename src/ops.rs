@@ -77,7 +77,7 @@ impl fmt::Display for OpError {
             Self::IntoItself => write!(f, "フォルダを、そのフォルダ自身やその中へは移せません"),
             Self::Empty => write!(f, "項目に形式がありません"),
             Self::TimedOut => write!(f, "処理中の操作が終わらないため、保存しませんでした"),
-            Self::Unsaved(n) => write!(f, "履歴のインデックスから {n} 件を消せていません"),
+            Self::Unsaved(n) => write!(f, "履歴の一覧（history.toml）から {n} 件を消せていません"),
             Self::IndexNotSaved(e) => {
                 write!(f, "履歴のファイルへ書けませんでした（項目は消しました。あとで書き直します）: {e}")
             }

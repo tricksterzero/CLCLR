@@ -378,7 +378,7 @@ pub(super) fn data_report_text(report: &DataReport) -> (String, String) {
             details.push(list_names("対象外のファイル", report.ignored.iter().cloned()));
         }
         let content = format!(
-            "ファイルの有無と参照を調べ、問題は見つかりませんでした（ファイルの中身の破損は調べていません）。{ignored}"
+            "ファイルの有無と参照を調べましたが、問題は見つかりませんでした（ファイルの中身の破損は調べていません）。{ignored}"
         );
         return (content, details.join("\n"));
     }

@@ -94,7 +94,7 @@ impl fmt::Display for StorageError {
             }
             Self::ImageTooLarge { width, height } => write!(
                 f,
-                "画像が大きすぎるため、元に戻せません（{width} × {height}。戻せるのは、画素を RGBA に換算して {} MiB まで）",
+                "画像が大きすぎるため、元に戻せません（{width} × {height}。戻せるのは、画素1つを4バイトとして {} MiB まで）",
                 MAX_RESTORE_RGBA / (1024 * 1024)
             ),
         }

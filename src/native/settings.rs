@@ -1118,10 +1118,10 @@ fn sync_page(page: HWND, index: usize) {
         let read = |id| get_text(page, id).trim().parse::<u64>().ok();
         let text = match (read(IDC_HIS_VISIBLE), read(IDC_HIS_FOLDERS), read(IDC_HIS_PER_FOLDER)) {
             (Some(v), Some(f), Some(p)) => format!(
-                "有効な間の保持総数: {}件（「最大件数」より優先）",
+                "まとめている間に残す件数: {}件（「最大件数」より優先）",
                 v.saturating_add(f.saturating_mul(p))
             ),
-            _ => "有効な間の保持総数: —".to_string(),
+            _ => "まとめている間に残す件数: —".to_string(),
         };
         set_text(page, IDC_HIS_TOTAL, &text);
     }
@@ -1176,7 +1176,7 @@ fn issue_text(pages: &[HWND], issues: &[ConfigIssue]) -> String {
         .unwrap_or_default();
     let rest = match issues.len() - 1 {
         0 => String::new(),
-        n => format!("\nほかに {n} 件の誤りがあります（直して OK を押すと次を示します）"),
+        n => format!("\nほかに {n} 件の誤りがあります（直して OK を押すと次を表示します）"),
     };
     format!("{}{hint}{rest}", first.message)
 }

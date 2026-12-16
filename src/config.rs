@@ -312,7 +312,8 @@ pub struct HistoryConfig {
     pub save_on_exit: bool,
     /// 変更の都度、常に履歴を保存するか（trueならsave_on_exitと無関係に毎回保存）
     pub save_on_change: bool,
-    /// ピン留めアイテムをクリップボードへ貼り付けた時、その変更を履歴に追加しないか。
+    /// 履歴・ピン留めの項目をクリップボードへ送った時（ホットキーのメニュー・ビューアのどちらからも）、その変更を
+    /// 履歴に追加しないか。テキスト変換の結果は対象外（新しい履歴として取り込む）。
     /// `clipboard::set_clipboard_suppressed`の抑止（書いた変更の番号を記録して取り込まない）と対になる設定。
     pub delete_on_send: bool,
     /// 履歴にアイテムが追加された時に音を鳴らす（C版 CLCL の tool_utl「音を鳴らす」の統合）

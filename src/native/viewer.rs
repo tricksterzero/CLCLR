@@ -1957,7 +1957,7 @@ fn create_children(parent: HWND, font: HFONT) -> WinResult<()> {
             search,
             EM_SETCUEBANNER,
             Some(WPARAM(0)),
-            Some(LPARAM(w!("検索（タイトルとテキスト）").as_ptr() as isize)),
+            Some(LPARAM(w!("検索（名前とテキスト）").as_ptr() as isize)),
         );
     }
     // 複数選択は実装していないが、将来の複数選択と衝突させないため LVS_SINGLESEL は

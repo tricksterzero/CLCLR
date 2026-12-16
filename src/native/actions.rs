@@ -165,7 +165,7 @@ impl ActionKind {
             Self::CheckData => "データをチェックできませんでした",
             Self::CleanData => "データを削除できませんでした",
             Self::Capture => "クリップボードの内容を履歴に取り込めませんでした",
-            Self::CapturePanic => "クリップボードの取り込み中に予期しない誤りが起きました",
+            Self::CapturePanic => "クリップボードの取り込み中に予期しないエラーが起きました",
             Self::CaptureIndex => "取り込んだ項目を履歴のファイルへ書けませんでした",
         }
     }

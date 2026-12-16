@@ -2167,7 +2167,7 @@ mod tests {
         sink.report(ActionFailure { kind: ActionKind::CapturePanic, message: "止めた".into() });
         app.on_wake(HWND::default());
         assert_eq!(log.borrow().len(), 4, "{:?}", log.borrow());
-        assert_eq!(log.borrow()[2..], ["reveal", "F:クリップボードの取り込み中に予期しない誤りが起きました: 止めた"]);
+        assert_eq!(log.borrow()[2..], ["reveal", "F:クリップボードの取り込み中に予期しないエラーが起きました: 止めた"]);
     }
 
     /// 操作スレッドとつないでいなくても（作れなかったとき）、通知先だけつなげば、監視からの取り込みの失敗を受け取って
@@ -2188,7 +2188,7 @@ mod tests {
         }
         sink.report(ActionFailure { kind: ActionKind::CapturePanic, message: "止めた".into() });
         app.on_wake(HWND::default());
-        assert_eq!(log.borrow().as_slice(), ["クリップボードの取り込み中に予期しない誤りが起きました: 止めた"]);
+        assert_eq!(log.borrow().as_slice(), ["クリップボードの取り込み中に予期しないエラーが起きました: 止めた"]);
 
         app.finish_actions();
         sink.report(ActionFailure { kind: ActionKind::Capture, message: "終了の後".into() });

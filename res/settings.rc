@@ -29,7 +29,7 @@ BEGIN
     LTEXT "（次の起動から有効）", -1, 19, 76, 254, 8
     AUTOCHECKBOX "ビューアの操作の失敗を知らせる(&N)", IDC_GEN_NOTIFY, 7, 91, 266, 10, WS_TABSTOP
     AUTOCHECKBOX "起動時に保存先のフォルダの権限を確かめる(&P)", IDC_GEN_FOLDER_CHECK, 7, 106, 266, 10, WS_TABSTOP
-    LTEXT "（ほかのアカウントから履歴を読み書きできそうなら知らせる。次の起動から有効）", -1, 19, 118, 254, 8
+    LTEXT "（ほかのアカウントから履歴を読み書きできる設定なら知らせる。次の起動から有効）", -1, 19, 118, 254, 8
     AUTOCHECKBOX "メモリを多めに使って表示を速くする(&M)", IDC_GEN_MEMORY_SPEED, 7, 133, 266, 10, WS_TABSTOP
     LTEXT "（サムネイルの縮小画像をメモリに残す）", -1, 19, 145, 254, 8
 END
@@ -64,8 +64,8 @@ BEGIN
     LTEXT "追加までの遅延（ミリ秒）(&Y)", -1, 7, 167, 116, 8
     EDITTEXT IDC_HIS_INTERVAL, 126, 165, 50, 12, ES_NUMBER | WS_TABSTOP
     CONTROL "", IDC_HIS_INTERVAL_SPIN, "msctls_updown32", UDS_SETBUDDYINT | UDS_NOTHOUSANDS | UDS_ALIGNRIGHT | UDS_AUTOBUDDY | UDS_ARROWKEYS, 0, 0, 0, 0
-    AUTOCHECKBOX "アイテム送出によるクリップボード変更を履歴に加えない(&E)", IDC_HIS_DELETE_ON_SEND, 7, 182, 266, 10, WS_TABSTOP
-    AUTOCHECKBOX "履歴に追加された時に音を鳴らす(&U)", IDC_HIS_SOUND, 7, 197, 266, 10, WS_TABSTOP
+    AUTOCHECKBOX "履歴・ピン留めから送った内容を履歴に加えない(&E)", IDC_HIS_DELETE_ON_SEND, 7, 182, 266, 10, WS_TABSTOP
+    AUTOCHECKBOX "履歴に追加されたときに音を鳴らす(&U)", IDC_HIS_SOUND, 7, 197, 266, 10, WS_TABSTOP
     LTEXT "WAVファイル（空欄はシステム音）(&A)", -1, 19, 213, 116, 8
     EDITTEXT IDC_HIS_SOUND_FILE, 138, 211, 135, 12, ES_AUTOHSCROLL | WS_TABSTOP
 END
@@ -105,7 +105,7 @@ BEGIN
     LTEXT "最大行数(&L)", -1, 19, 198, 112, 8
     EDITTEXT IDC_HK_TIP_LINES, 134, 196, 50, 12, ES_NUMBER | WS_TABSTOP
     CONTROL "", IDC_HK_TIP_LINES_SPIN, "msctls_updown32", UDS_SETBUDDYINT | UDS_NOTHOUSANDS | UDS_ALIGNRIGHT | UDS_AUTOBUDDY | UDS_ARROWKEYS, 0, 0, 0, 0
-    AUTOCHECKBOX "メニュー選択後に自動でペーストする（Shift押下で抑制）(&A)", IDC_HK_AUTOPASTE, 7, 214, 266, 10, WS_TABSTOP
+    AUTOCHECKBOX "選んだ後に自動で貼り付ける（Shift を押すと貼り付けない）(&A)", IDC_HK_AUTOPASTE, 7, 214, 266, 10, WS_TABSTOP
 END
 
 IDD_PAGE_TEXT DIALOGEX 0, 0, 280, 232
@@ -122,13 +122,13 @@ BEGIN
     EDITTEXT IDC_TX_OPEN, 110, 39, 90, 12, ES_AUTOHSCROLL | WS_TABSTOP
     LTEXT "挟み込み: 後(&E)", -1, 7, 57, 100, 8
     EDITTEXT IDC_TX_CLOSE, 110, 55, 90, 12, ES_AUTOHSCROLL | WS_TABSTOP
-    AUTOCHECKBOX "改行の除去で2行目以降の行頭空白も除去する(&R)", IDC_TX_TRIM, 7, 72, 266, 10, WS_TABSTOP
-    AUTOCHECKBOX "ピン留めの送出時に %d/%t を日時へ変換する(&D)", IDC_TX_DATE, 7, 87, 266, 10, WS_TABSTOP
+    AUTOCHECKBOX "改行の除去のときに2行目以降の行頭の空白も除く(&R)", IDC_TX_TRIM, 7, 72, 266, 10, WS_TABSTOP
+    AUTOCHECKBOX "ピン留めを送るときに %d/%t を日時に置き換える(&D)", IDC_TX_DATE, 7, 87, 266, 10, WS_TABSTOP
     LTEXT "日付書式(&F)", -1, 19, 103, 88, 8
     EDITTEXT IDC_TX_DATE_FMT, 110, 101, 90, 12, ES_AUTOHSCROLL | WS_TABSTOP
     LTEXT "時刻書式(&T)", -1, 19, 119, 88, 8
     EDITTEXT IDC_TX_TIME_FMT, 110, 117, 90, 12, ES_AUTOHSCROLL | WS_TABSTOP
-    LTEXT "書式例: yyyy/MM/dd・HH:mm:ss（空欄はロケール既定）", -1, 19, 133, 254, 8
+    LTEXT "書式例: yyyy/MM/dd・HH:mm:ss（空欄は Windows の既定）", -1, 19, 133, 254, 8
 END
 
 // 形式フィルタ。一覧は表示だけで、選んだ行を下の入力欄で編集する（別のダイアログは開かない）。
@@ -137,7 +137,7 @@ STYLE DS_SETFONT | DS_CONTROL | WS_CHILD
 EXSTYLE WS_EX_CONTROLPARENT
 FONT 9, "Yu Gothic UI", 400, 0, 0x80
 BEGIN
-    LTEXT "リストにない形式(&D)", -1, 7, 9, 90, 8
+    LTEXT "一覧にない形式(&D)", -1, 7, 9, 90, 8
     COMBOBOX IDC_FMT_DEFAULT, 100, 7, 70, 60, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
     LTEXT "コピーの合計の上限(&T)", -1, 7, 25, 90, 8
     EDITTEXT IDC_FMT_TOTAL, 100, 23, 70, 12, ES_NUMBER | WS_TABSTOP
