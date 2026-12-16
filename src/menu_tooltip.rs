@@ -34,10 +34,10 @@ use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI, SystemParametersInfoForDpi};
 use windows::Win32::UI::WindowsAndMessaging::{
     CS_DROPSHADOW, CreateWindowExW, DefWindowProcW, DestroyWindow, GWLP_USERDATA, GetMenuItemCount, GetMenuItemID,
-    GetMenuItemRect, GetWindowLongPtrW, HMENU, HWND_TOPMOST, KillTimer, MA_NOACTIVATE, MF_POPUP, MF_SEPARATOR,
-    NONCLIENTMETRICSW, RegisterClassW, SPI_GETNONCLIENTMETRICS, SW_HIDE, SWP_NOACTIVATE, SWP_SHOWWINDOW, SetTimer,
-    SetWindowLongPtrW, SetWindowPos, ShowWindow, WM_MOUSEACTIVATE, WM_NCDESTROY, WM_NCHITTEST, WM_PAINT, WNDCLASSW,
-    WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
+    GetMenuItemRect, GetWindowLongPtrW, HMENU, HTTRANSPARENT, HWND_TOPMOST, KillTimer, MA_NOACTIVATE, MF_POPUP,
+    MF_SEPARATOR, NONCLIENTMETRICSW, RegisterClassW, SPI_GETNONCLIENTMETRICS, SW_HIDE, SWP_NOACTIVATE, SWP_SHOWWINDOW,
+    SetTimer, SetWindowLongPtrW, SetWindowPos, ShowWindow, WM_MOUSEACTIVATE, WM_NCDESTROY, WM_NCHITTEST, WM_PAINT,
+    WNDCLASSW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
 };
 use windows::core::{PCWSTR, w};
 
@@ -392,7 +392,7 @@ unsafe extern "system" fn tooltip_wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, 
         match msg {
             // マウス操作は下のメニューへ素通しし、クリックでメニューが閉じる等の
             // 副作用や、アクティブ化によるフォーカス移動を起こさない
-            WM_NCHITTEST => LRESULT(-1), // HTTRANSPARENT
+            WM_NCHITTEST => LRESULT(HTTRANSPARENT as isize),
             WM_MOUSEACTIVATE => LRESULT(MA_NOACTIVATE as isize),
             WM_PAINT => {
                 let state = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *const PaintState;
