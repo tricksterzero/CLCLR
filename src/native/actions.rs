@@ -1418,7 +1418,7 @@ mod tests {
     fn shell_execute_info_passes_no_window_and_waits_for_launch() {
         let file: Vec<u16> = "x.bmp\0".encode_utf16().collect();
         let info = shell_execute_info(&file);
-        assert!(info.hwnd.is_invalid(), "窓を渡している");
+        assert!(info.hwnd.is_invalid(), "ウィンドウを渡している");
         assert_eq!(info.fMask, SEE_MASK_NOASYNC | SEE_MASK_FLAG_LOG_USAGE | SEE_MASK_FLAG_NO_UI);
         assert!(info.lpVerb.is_null());
     }

@@ -450,7 +450,7 @@ impl MenuBar {
 impl Drop for MenuBar {
     fn drop(&mut self) {
         if self.attached {
-            debug_assert!(false, "窓に付けたままのメニューバーを破棄した（先に SetMenu で外す）");
+            debug_assert!(false, "ウィンドウに付けたままのメニューバーを破棄した（先に SetMenu で外す）");
             // ウィンドウがまだこのメニューを使うかもしれないので、項目のデータを解放しない
             std::mem::forget(std::mem::take(&mut self.store.items));
             return;
@@ -1102,7 +1102,7 @@ mod tests {
             (left..left + CHECK_COLUMN).flat_map(|x| (rect.top..rect.bottom).map(move |y| (x, y))).map(|(x, y)| at(px, x, y)).collect::<Vec<_>>()
         };
         let checked = render(&item, w, h, rect, ODS_CHECKED.0);
-        assert!(column(&checked).contains(&dib_color(COLOR_MENUTEXT)), "チェック印を文字の色で描いていない");
+        assert!(column(&checked).contains(&dib_color(COLOR_MENUTEXT)), "チェックマークを文字の色で描いていない");
         let unchecked = render(&item, w, h, rect, 0);
         assert!(column(&unchecked).iter().all(|&p| p == dib_color(COLOR_MENU)), "チェックの無い行の左の欄に何か描いた");
     }

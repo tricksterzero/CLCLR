@@ -2662,7 +2662,7 @@ mod tests {
         assert_eq!(saved.general.clipboard_watch, !base.general.clipboard_watch, "トレイの切り替えを上書きした");
         assert_eq!(toml::to_string(&*app.config.read().unwrap()).unwrap(), toml::to_string(&saved).unwrap());
         assert_eq!(rx.try_iter().collect::<Vec<_>>(), [Action::Trim]);
-        assert!(!app.applying.get(), "反映の後に印を下ろしていない");
+        assert!(!app.applying.get(), "反映の後にフラグを下ろしていない");
     }
 
     /// フィルタは、OK の後に共有の設定を写す処理（取り込みのスレッドは変更のたびに写す）から効く: 反映すると

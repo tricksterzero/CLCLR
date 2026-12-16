@@ -2154,7 +2154,7 @@ mod tests {
         });
         dialog_cell.set(h.dialog.0 as isize);
         h.command(IDOK.0);
-        assert!(!unsafe { ctx_ref(h.dialog) }.unwrap().ok_running.get(), "OK の処理中の印が残っている");
+        assert!(!unsafe { ctx_ref(h.dialog) }.unwrap().ok_running.get(), "OK の処理中のフラグが残っている");
         pump(100);
         assert_eq!(h.closed.get(), 1);
         assert!(!h.is_open());
@@ -2173,7 +2173,7 @@ mod tests {
                 unsafe {
                     SendMessageW(dialog, WM_APP_SETTINGS_CLOSE, None, None);
                     SendMessageW(dialog, WM_APP_SETTINGS_CLOSE, None, None);
-                    assert!(IsWindow(Some(dialog)).as_bool(), "OK の処理中に窓を破棄した");
+                    assert!(IsWindow(Some(dialog)).as_bool(), "OK の処理中にウィンドウを破棄した");
                     let ctx = ctx_ref(dialog).expect("OK の処理中にコンテキストを解放した");
                     assert!(ctx.close_pending.get() && !ctx.closing.get());
                 }
@@ -2217,7 +2217,7 @@ mod tests {
         h.command(IDCANCEL.0);
         pump(100);
         assert!(h.calls.borrow().is_empty() && h.closed.get() == 0);
-        assert!(h.is_open(), "持ち主が捨てる前に破棄した");
+        assert!(h.is_open(), "所有者が捨てる前に破棄した");
         let window = h.slot.borrow_mut().take();
         drop(window);
         assert!(!unsafe { IsWindow(Some(h.dialog)) }.as_bool());

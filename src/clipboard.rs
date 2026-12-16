@@ -227,7 +227,7 @@ impl ClipboardPort {
     }
 
     pub(crate) fn open(&self) -> Result<ClipboardGuard> {
-        debug_assert!(!self.owner.is_invalid(), "窓の無い port でクリップボードを開こうとした");
+        debug_assert!(!self.owner.is_invalid(), "ウィンドウの無い port でクリップボードを開こうとした");
         ClipboardGuard::open(self.owner)
     }
 
@@ -1315,7 +1315,7 @@ mod tests {
         set_clipboard(&port, &[text("除外したい窓のコピー")]).unwrap();
         worker.send(Changed { foreground: window.hwnd });
         assert_eq!(outcomes.recv_timeout(Duration::from_secs(5)).unwrap(), Outcome::Ignored);
-        assert!(entries.try_recv().is_err(), "除外した窓のコピーを取り込んだ");
+        assert!(entries.try_recv().is_err(), "除外したウィンドウのコピーを取り込んだ");
 
         // まとめた通知のどれかが当たれば、まとめた1回を取り込まない
         worker.send(Changed { foreground: 0 });
@@ -1406,7 +1406,7 @@ mod tests {
         crate::ui_thread::join_answering_sent_messages(worker, Duration::from_millis(100), || {});
         let _ = done_tx.send(());
         assert!(watchdog.join().unwrap(), "ワーカーの終わりを待つ側が WM_GETTEXT に応じず、互いに待った");
-        assert!(GETTEXT.load(Ordering::SeqCst) >= 1, "前提: ワーカーが待つ側の窓のタイトルを読んでいない");
+        assert!(GETTEXT.load(Ordering::SeqCst) >= 1, "前提: ワーカーが待つ側のウィンドウのタイトルを読んでいない");
         unsafe {
             let _ = DestroyWindow(hwnd);
         }
@@ -1633,7 +1633,7 @@ mod tests {
                     }
                     thread::sleep(Duration::from_millis(20));
                 }
-                assert!(opened, "持ち主の窓でクリップボードを開けない");
+                assert!(opened, "所有者のウィンドウでクリップボードを開けない");
                 EmptyClipboard().unwrap();
                 // 中身は描くときに置く（遅延描画）。データを渡さないときは成功しても NULL が返り、windows crate は
                 // それを Err にするので、戻り値は見ない（置けたかは、下の読み取りで分かる）
@@ -1674,7 +1674,7 @@ mod tests {
         };
         clear_clipboard(&port).unwrap();
         drop(owner);
-        assert!(DELAYED_RESET_OK.load(Ordering::SeqCst), "前提: 持ち主がテキストを設定し直せなかった");
+        assert!(DELAYED_RESET_OK.load(Ordering::SeqCst), "前提: 所有者がテキストを設定し直せなかった");
         let texts: Vec<String> = entry
             .formats
             .iter()
@@ -1851,7 +1851,7 @@ mod tests {
     fn written_content_survives_watcher_drop() {
         let Fixture { watcher, _gui, _clipboard } = fixture();
         set_clipboard_suppressed(&watcher.port(), &[text("終了後も残る")], true).unwrap();
-        assert_eq!(unsafe { GetClipboardOwner() }.ok(), Some(watcher.hwnd), "持ち主が監視の窓ではない");
+        assert_eq!(unsafe { GetClipboardOwner() }.ok(), Some(watcher.hwnd), "所有者が監視のウィンドウではない");
         drop(watcher);
         let reader = super::test_support::test_watcher();
         assert_eq!(current_text(&reader.port()), "終了後も残る");
@@ -2112,7 +2112,7 @@ mod tests {
             set_clipboard(&port, &[text("パスワード"), marked]).unwrap();
             let copied = seq();
             assert_eq!(o.next_outcome(), Outcome::Marked { seq: copied }, "{name}");
-            assert!(o.entries.try_recv().is_err(), "印 {name} の付いたコピーを取り込んだ");
+            assert!(o.entries.try_recv().is_err(), "フラグ {name} の付いたコピーを取り込んだ");
         }
     }
 

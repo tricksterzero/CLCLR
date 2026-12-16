@@ -387,7 +387,7 @@ mod tests {
     fn matches_window_compares_with_recorded_window() {
         let fi = FocusInfo { active_wnd: 0x1234, focus_wnd: 0x5678, caret_pos: None };
         assert!(fi.matches_window(0x1234));
-        assert!(!fi.matches_window(0x5678), "フォーカスの窓と比べた");
+        assert!(!fi.matches_window(0x5678), "フォーカスのウィンドウと比べた");
         assert!(!fi.matches_window(0));
     }
 

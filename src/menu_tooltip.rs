@@ -1088,7 +1088,7 @@ mod tests {
     #[test]
     fn break_long_words_breaks_only_overlong_words_and_keeps_pairs_intact() {
         let _guard = crate::tray::lock_gui_resource_tests();
-        let mut window = TooltipWindow::create().expect("ツールチップ窓を作れる");
+        let mut window = TooltipWindow::create().expect("ツールチップのウィンドウを作れる");
         let hwnd = window.hwnd;
         let font = window.state().unwrap().font;
         let long_ascii = "A".repeat(200);
@@ -1113,7 +1113,7 @@ mod tests {
     #[test]
     fn break_long_words_leaves_text_that_fits_untouched() {
         let _guard = crate::tray::lock_gui_resource_tests();
-        let mut window = TooltipWindow::create().expect("ツールチップ窓を作れる");
+        let mut window = TooltipWindow::create().expect("ツールチップのウィンドウを作れる");
         let hwnd = window.hwnd;
         let font = window.state().unwrap().font;
         let units: Vec<u16> = "a b\tc\nd  e\r\nf".encode_utf16().collect();
@@ -1134,7 +1134,7 @@ mod tests {
     #[test]
     fn unbreakable_long_text_stays_within_max_width() {
         let _guard = crate::tray::lock_gui_resource_tests();
-        let mut window = TooltipWindow::create().expect("ツールチップ窓を作れる");
+        let mut window = TooltipWindow::create().expect("ツールチップのウィンドウを作れる");
         let hwnd = window.hwnd;
         let st = window.state().unwrap();
         st.text = "A".repeat(1024).encode_utf16().collect();

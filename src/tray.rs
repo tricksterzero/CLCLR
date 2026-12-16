@@ -1148,8 +1148,8 @@ mod tests {
         while tray.icon_shown() && Instant::now() < deadline {
             std::thread::sleep(Duration::from_millis(20));
         }
-        assert!(!tray.icon_shown(), "窓が壊れたのにアイコンがあることになっている");
-        assert!(!is_added(), "窓が壊れたのにアイコンが残っている");
+        assert!(!tray.icon_shown(), "ウィンドウが壊れたのにアイコンがあることになっている");
+        assert!(!is_added(), "ウィンドウが壊れたのにアイコンが残っている");
         drop(tray);
     }
 

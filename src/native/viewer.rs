@@ -3060,8 +3060,8 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
             // 安全を保つのは破棄の経路のほう
             WM_DESTROY => {
                 if let Some(ctx) = ctx_ref(hwnd) {
-                    debug_assert!(!ctx.menu_open.get(), "ビューア窓をメニューの表示中に破棄した");
-                    debug_assert!(ctx.dialog.get() == 0, "ビューア窓を確認ダイアログの表示中に破棄した");
+                    debug_assert!(!ctx.menu_open.get(), "ビューアのウィンドウをメニューの表示中に破棄した");
+                    debug_assert!(ctx.dialog.get() == 0, "ビューアのウィンドウを確認ダイアログの表示中に破棄した");
                 }
                 DefWindowProcW(hwnd, msg, wparam, lparam)
             }
@@ -3756,7 +3756,7 @@ mod tests {
             }
         };
         let (fit_w, fit_h) = crate::native::images::fit_size(4000, 3000, area_w, area_h);
-        assert!(fit_w > 40 && fit_h > 30, "前提: テストの窓の欄が小さすぎる（{area_w}×{area_h}）");
+        assert!(fit_w > 40 && fit_h > 30, "前提: テストのウィンドウの欄が小さすぎる（{area_w}×{area_h}）");
 
         deliver(40, 30, first.preview_ticket);
         let again = req_rx.try_recv().expect("読み直しを頼んでいない");
@@ -3953,7 +3953,7 @@ mod tests {
         let expected = |dpi: u32| [SM_CXSMICON, SM_CXICON].map(|metric| unsafe { GetSystemMetricsForDpi(metric, dpi) });
         let base = unsafe { GetDpiForWindow(hwnd) };
         let before = icons();
-        assert!(before.iter().all(|i| !i.is_invalid()), "窓にアイコンが付いていない");
+        assert!(before.iter().all(|i| !i.is_invalid()), "ウィンドウにアイコンが付いていない");
         assert_eq!(before.map(icon_width), expected(base));
 
         let dpi = base * 3 / 2;
@@ -4507,7 +4507,7 @@ mod tests {
 
         let last = unsafe { GetMenu(hwnd) };
         drop(window);
-        assert!(!unsafe { IsMenu(last) }.as_bool(), "窓の破棄でメニューバーを破棄していない");
+        assert!(!unsafe { IsMenu(last) }.as_bool(), "ウィンドウの破棄でメニューバーを破棄していない");
     }
 
     /// 右クリックメニュー・確認ダイアログの表示中に DPI が変わっても、メニューバーは付け替えない（表示中の
@@ -4686,7 +4686,7 @@ mod tests {
 
         show(hwnd);
         let rc = window_rect(hwnd);
-        assert_eq!((rc.left, rc.top), inside, "収まっている窓を動かした");
+        assert_eq!((rc.left, rc.top), inside, "収まっているウィンドウを動かした");
         hide(hwnd);
 
         // 作業領域の左端から大きくはみ出させる（左にタスクバーがあってその下へ動かした場合と同じ形）
@@ -6433,7 +6433,7 @@ mod tests {
         assert_eq!(
             under,
             press_on,
-            "押す位置 {from:?} の下が押すはずの窓ではない（窓 {rect:?}、拡張スタイル {ex:#x}、表示 {}）",
+            "押す位置 {from:?} の下が押すはずのウィンドウではない（ウィンドウ {rect:?}、拡張スタイル {ex:#x}、表示 {}）",
             is_visible(hwnd)
         );
         let mut saved = POINT::default();
@@ -6491,7 +6491,7 @@ mod tests {
         let _gui = crate::tray::lock_gui_resource_tests();
         let (window, recorder, [folder, item, _]) = window_with_folder_row();
         let during = real_mouse_drag(&window, list(&window), list_row_point(&window, 1, 0.5), list_row_point(&window, 0, 0.5), false);
-        assert_eq!(during, Some((true, Some(DropMark::Into(folder)))), "ドラッグが始まらない・目印が違う");
+        assert_eq!(during, Some((true, Some(DropMark::Into(folder)))), "ドラッグが始まらない・マークが違う");
         assert_ne!(unsafe { GetCapture() }, window.hwnd());
         assert_eq!(recorder.commands.borrow().as_slice(), [(item, RowCommand::Place { to: Some(folder), before: None })]);
     }
@@ -6508,7 +6508,7 @@ mod tests {
         let hwnd = window.hwnd();
         let ctx = unsafe { ctx_ref(hwnd) }.unwrap();
         let during = real_mouse_drag(&window, tree, tree_item_point(&window, tree, f_item), tree_item_point(&window, tree, h_item), false);
-        assert_eq!(during, Some((true, Some(DropMark::Tree(Some(h))))), "ドラッグが始まらない・目印が違う");
+        assert_eq!(during, Some((true, Some(DropMark::Tree(Some(h))))), "ドラッグが始まらない・マークが違う");
         assert_eq!(unsafe { selected_tree_source(ctx, tree) }, Some(Source::Pinned(None)), "押してツリーの選択が変わった");
         let during = real_mouse_drag(&window, tree, tree_item_point(&window, tree, f_item), list_row_point(&window, 2, 0.9), false);
         assert_eq!(during, Some((true, Some(DropMark::Before(None)))), "一覧の上に落とせない");
@@ -6530,7 +6530,7 @@ mod tests {
         let _gui = crate::tray::lock_gui_resource_tests();
         let (window, recorder, [folder, ..]) = window_with_folder_row();
         let during = real_mouse_drag(&window, list(&window), list_row_point(&window, 1, 0.5), list_row_point(&window, 0, 0.5), true);
-        assert_eq!(during, Some((true, Some(DropMark::Into(folder)))), "ドラッグが始まらない・目印が違う");
+        assert_eq!(during, Some((true, Some(DropMark::Into(folder)))), "ドラッグが始まらない・マークが違う");
         let ctx = unsafe { ctx_ref(window.hwnd()) }.unwrap();
         assert!(ctx.row_drag.get().is_none() && !ctx.row_drag_right_up.get());
         assert_ne!(unsafe { GetCapture() }, window.hwnd(), "マウスを放していない");
@@ -6901,7 +6901,7 @@ mod tests {
         assert_eq!(recorder.closes.get(), 0, "後片付け中に閉じる処理を呼んだ");
         assert_eq!(recorder.end_sessions.get(), 0, "後片付け中にセッションの終了の処理を呼んだ");
         assert_eq!(recorder.wakes.get(), 0, "後片付け中に起床の処理を呼んだ");
-        assert!(unsafe { IsWindow(Some(hwnd)) }.as_bool(), "WM_CLOSE で窓が壊れた");
+        assert!(unsafe { IsWindow(Some(hwnd)) }.as_bool(), "WM_CLOSE でウィンドウが壊れた");
         let handler_refs = Rc::strong_count(&recorder);
         drop(window);
         assert!(!unsafe { IsWindow(Some(hwnd)) }.as_bool());
@@ -7013,7 +7013,7 @@ mod tests {
         }
         assert!(!plain, "Ctrl なしの F を変換した");
         assert!(ctrl, "Ctrl+F を変換しなかった");
-        assert!(!foreign, "ほかの窓宛てのキー操作を変換した");
+        assert!(!foreign, "ほかのウィンドウ宛てのキー操作を変換した");
     }
 
     // --- 境目 ---
