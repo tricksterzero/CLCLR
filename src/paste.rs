@@ -15,9 +15,9 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
     VIRTUAL_KEY, VK_CONTROL, VK_MENU, VK_SHIFT, VK_V,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    GUITHREADINFO, GetCaretPos, GetForegroundWindow, GetGUIThreadInfo, GetSystemMetrics, GetWindowThreadProcessId,
-    SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, SMTO_ABORTIFHUNG,
-    SPI_GETFOREGROUNDLOCKTIMEOUT, SPI_SETFOREGROUNDLOCKTIMEOUT, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS,
+    GUITHREADINFO, GetCaretPos, GetCursorPos, GetForegroundWindow, GetGUIThreadInfo, GetSystemMetrics,
+    GetWindowThreadProcessId, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN,
+    SMTO_ABORTIFHUNG, SPI_GETFOREGROUNDLOCKTIMEOUT, SPI_SETFOREGROUNDLOCKTIMEOUT, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS,
     SendMessageTimeoutW, SetForegroundWindow, SystemParametersInfoW, WM_NCACTIVATE,
 };
 
@@ -91,10 +91,12 @@ fn caret_screen_pos(target_thread: u32, focus_wnd: HWND) -> Option<(i32, i32)> {
         }
 
         let mut pt = POINT::default();
-        if GetCaretPos(&mut pt).is_ok() && caret_client_pos_is_plausible(pt) {
-            if ClientToScreen(focus_wnd, &mut pt).as_bool() && is_point_on_virtual_screen(pt) {
-                return Some((pt.x, pt.y));
-            }
+        if GetCaretPos(&mut pt).is_ok()
+            && caret_client_pos_is_plausible(pt)
+            && ClientToScreen(focus_wnd, &mut pt).as_bool()
+            && is_point_on_virtual_screen(pt)
+        {
+            return Some((pt.x, pt.y));
         }
 
         None
@@ -265,29 +267,31 @@ fn keys_left_down(sent: u32) -> &'static [VIRTUAL_KEY] {
 pub fn cursor_pos() -> (i32, i32) {
     let mut pt = POINT::default();
     unsafe {
-        let _ = windows::Win32::UI::WindowsAndMessaging::GetCursorPos(&mut pt);
+        let _ = GetCursorPos(&mut pt);
     }
     (pt.x, pt.y)
 }
 
 /// Shiftキーが押されているか（C版準拠: メニュー選択時にShift押下なら自動ペーストを抑制）。
 pub fn shift_held() -> bool {
-    unsafe { GetAsyncKeyState(VK_SHIFT.0 as i32) as u16 & 0x8000 != 0 }
+    key_down(VK_SHIFT)
 }
 
 /// Ctrlキーが押されているか（メニュー選択時にCtrl押下ならテキストだけで送る。Ctrl を押したままの Enter・クリックでは
 /// 選べるが、Ctrl を押したままのアクセスキー（数字）では、自前描画のメニューは項目を選ばない）。
 pub fn ctrl_held() -> bool {
-    unsafe { GetAsyncKeyState(VK_CONTROL.0 as i32) as u16 & 0x8000 != 0 }
+    key_down(VK_CONTROL)
+}
+
+/// `vk` のキーが今押されているか（`GetAsyncKeyState` の最上位ビット）。
+fn key_down(vk: VIRTUAL_KEY) -> bool {
+    unsafe { GetAsyncKeyState(i32::from(vk.0)) as u16 & 0x8000 != 0 }
 }
 
 /// Ctrl/Shift/Alt が全て離されるまで待つ（最大2秒でタイムアウト）。離されたら true、時間切れなら false。
 fn wait_modifiers_released() -> bool {
     for _ in 0..100 {
-        let held = [VK_MENU, VK_CONTROL, VK_SHIFT]
-            .iter()
-            .any(|vk| unsafe { GetAsyncKeyState(vk.0 as i32) } as u16 & 0x8000 != 0);
-        if !held {
+        if ![VK_MENU, VK_CONTROL, VK_SHIFT].into_iter().any(key_down) {
             return true;
         }
         std::thread::sleep(Duration::from_millis(20));
@@ -361,7 +365,7 @@ mod tests {
 
     /// キャレットを持たないスレッドに対しては`None`を返すこと。テスト実行スレッド
     /// 自身はGUIメッセージループもキャレットも持たないため、実在しないケースの
-    /// 代用として使える（`hwndCaret`が無効→`GetCaretPos`側にフォールック→
+    /// 代用として使える（`hwndCaret`が無効→`GetCaretPos`側にフォールバック→
     /// クライアント座標が原点相当→`caret_client_pos_is_plausible`で除外、という
     /// 経路をまとめて確認する）。
     #[test]
