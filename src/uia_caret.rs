@@ -75,16 +75,16 @@ fn caret_point_of(range: &IUIAutomationTextRange) -> Option<(i32, i32)> {
             return Some((r[0] as i32, r[1] as i32));
         }
         let next = range.Clone().ok()?;
-        if next.ExpandToEnclosingUnit(TextUnit_Character).is_ok() {
-            if let Some(r) = first_rect(&next) {
-                return Some((r[0] as i32, r[1] as i32));
-            }
+        if next.ExpandToEnclosingUnit(TextUnit_Character).is_ok()
+            && let Some(r) = first_rect(&next)
+        {
+            return Some((r[0] as i32, r[1] as i32));
         }
         let prev = range.Clone().ok()?;
-        if prev.MoveEndpointByUnit(TextPatternRangeEndpoint_Start, TextUnit_Character, -1).is_ok() {
-            if let Some(r) = first_rect(&prev) {
-                return Some(((r[0] + r[2]) as i32, r[1] as i32));
-            }
+        if prev.MoveEndpointByUnit(TextPatternRangeEndpoint_Start, TextUnit_Character, -1).is_ok()
+            && let Some(r) = first_rect(&prev)
+        {
+            return Some(((r[0] + r[2]) as i32, r[1] as i32));
         }
         None
     }
@@ -100,30 +100,34 @@ fn caret_in_bounds(point: (i32, i32), bounds: RECT) -> bool {
         && (bounds.top..=bounds.bottom).contains(&point.1)
 }
 
-/// フォーカスのある要素のキャレットの位置（スクリーン座標）。`TextPattern2::GetCaretRange` を先に試し、
-/// 無ければ `TextPattern` の選択範囲の先頭を使う。
+/// 要素のキャレットの位置（スクリーン座標）。`TextPattern2::GetCaretRange` を先に試し、無ければ `TextPattern` の
+/// 選択範囲の先頭を使う。
+fn caret_point_in(element: &IUIAutomationElement) -> Option<(i32, i32)> {
+    unsafe {
+        if let Ok(tp2) = element.GetCurrentPatternAs::<IUIAutomationTextPattern2>(UIA_TextPattern2Id) {
+            let mut active = BOOL(0);
+            if let Ok(range) = tp2.GetCaretRange(&mut active)
+                && active.as_bool()
+                && let Some(p) = caret_point_of(&range)
+            {
+                return Some(p);
+            }
+        }
+        let tp: IUIAutomationTextPattern =
+            element.GetCurrentPatternAs::<IUIAutomationTextPattern>(UIA_TextPatternId).ok()?;
+        let selection = tp.GetSelection().ok()?;
+        if selection.Length().ok()? < 1 {
+            return None;
+        }
+        caret_point_of(&selection.GetElement(0).ok()?)
+    }
+}
+
+/// フォーカスのある要素のキャレットの位置（スクリーン座標）。要素の矩形の中に無い位置は使わない（`caret_in_bounds`）。
 fn caret_point(uia: &IUIAutomation) -> Option<(i32, i32)> {
     unsafe {
         let element: IUIAutomationElement = uia.GetFocusedElement().ok()?;
-        let point = (|| {
-            if let Ok(tp2) = element.GetCurrentPatternAs::<IUIAutomationTextPattern2>(UIA_TextPattern2Id) {
-                let mut active = BOOL(0);
-                if let Ok(range) = tp2.GetCaretRange(&mut active) {
-                    if active.as_bool() {
-                        if let Some(p) = caret_point_of(&range) {
-                            return Some(p);
-                        }
-                    }
-                }
-            }
-            let tp: IUIAutomationTextPattern =
-                element.GetCurrentPatternAs::<IUIAutomationTextPattern>(UIA_TextPatternId).ok()?;
-            let selection = tp.GetSelection().ok()?;
-            if selection.Length().ok()? < 1 {
-                return None;
-            }
-            caret_point_of(&selection.GetElement(0).ok()?)
-        })()?;
+        let point = caret_point_in(&element)?;
         let bounds = element.CurrentBoundingRectangle().ok()?;
         caret_in_bounds(point, bounds).then_some(point)
     }
