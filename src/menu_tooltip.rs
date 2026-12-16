@@ -14,6 +14,7 @@
 //! 画像は一覧と共通のサムネイル、CF_HDROPはファイル名一覧、それ以外の
 //! CF_UNICODETEXTは全文（上限まで）。画像とテキストを両方持つエントリは両方出す。
 
+use std::borrow::Cow;
 use std::cell::RefCell;
 use std::ffi::c_void;
 use std::sync::Arc;
@@ -148,23 +149,35 @@ pub fn truncate_tooltip_text(text: &str, max_chars: usize, max_lines: usize) -> 
     out
 }
 
-/// ファイルパス一覧を1行1件のテキストにする（`MAX_FILES`件まで、超過は件数を添える）。
-fn file_list_text(paths: &[String], max_chars: usize, max_lines: usize) -> String {
-    let mut lines: Vec<String> = paths.iter().take(MAX_FILES).cloned().collect();
-    if paths.len() > MAX_FILES {
-        lines.push(format!("…ほか{}件", paths.len() - MAX_FILES));
+/// ファイルパス一覧を1行1件のテキストにする（`MAX_FILES`件まで、残りは件数を添える）。`truncated` は一覧を最後まで
+/// 読んでいないか（`HDROP_READ_CAP`）で、そのときは最後のパスが途中で切れているかもしれないので出さずに数え、
+/// 残りの件数を「以上」と書く。
+fn file_list_text(paths: &[String], truncated: bool, max_chars: usize, max_lines: usize) -> String {
+    let (paths, unread) = match paths.split_last() {
+        Some((_, complete)) if truncated => (complete, 1),
+        _ => (paths, 0),
+    };
+    let shown = paths.len().min(MAX_FILES);
+    let mut text = paths[..shown].join("\n");
+    let rest = paths.len() - shown + unread;
+    if rest > 0 {
+        if !text.is_empty() {
+            text.push('\n');
+        }
+        let at_least = if truncated { "以上" } else { "" };
+        text.push_str(&format!("…ほか{rest}件{at_least}"));
     }
-    truncate_tooltip_text(&lines.join("\n"), max_chars, max_lines)
+    truncate_tooltip_text(&text, max_chars, max_lines)
 }
 
 /// RGBAを背景色の上に合成して不透明にする（`CreateBitmap`+`BitBlt`はアルファを
 /// 使わないため、透過部分が黒くならないよう先に合成しておく）。
 fn flatten_on_background(rgba: &[u8], bg: (u8, u8, u8)) -> Vec<u8> {
     let mut out = Vec::with_capacity(rgba.len());
-    for px in rgba.chunks_exact(4) {
-        let a = u32::from(px[3]);
+    for &[r, g, b, a] in rgba.as_chunks::<4>().0 {
+        let a = u32::from(a);
         let blend = |fg: u8, bg: u8| ((u32::from(fg) * a + u32::from(bg) * (255 - a) + 127) / 255) as u8;
-        out.extend_from_slice(&[blend(px[0], bg.0), blend(px[1], bg.1), blend(px[2], bg.2), 255]);
+        out.extend_from_slice(&[blend(r, bg.0), blend(g, bg.1), blend(b, bg.2), 255]);
     }
     out
 }
@@ -173,7 +186,8 @@ fn flatten_on_background(rgba: &[u8], bg: (u8, u8, u8)) -> Vec<u8> {
 /// 展開してよい元データサイズの上限（約360x360px相当の32bpp）。これを超える画像は
 /// 出さない（巨大画像の全量読込・復号を避ける）。
 const MAX_FALLBACK_DIB_BYTES: usize = 512 * 1024;
-/// ファイル一覧（CF_HDROP）で読む先頭バイト数。100件×パス長を十分に含む。
+/// ファイル一覧（CF_HDROP）で読む先頭バイト数。100件×パス長を十分に含む。最後まで読めたかを見分けるため、
+/// 1バイト多く読む（`file_list_text`）。
 const HDROP_READ_CAP: usize = 256 * 1024;
 
 /// サービスのロック中に取り出す読み込み元の軽量スナップショット。blobの読込や
@@ -222,7 +236,7 @@ impl Snapshot {
         };
         Snapshot {
             resident_text: head(CF_UNICODETEXT_NAME, text_read_cap(cfg)),
-            resident_hdrop: head(CF_HDROP_NAME, HDROP_READ_CAP),
+            resident_hdrop: head(CF_HDROP_NAME, HDROP_READ_CAP + 1),
             resident_dib: resident
                 .iter()
                 .find(|f| f.format_name == CF_DIB_NAME && f.data.len() <= MAX_FALLBACK_DIB_BYTES)
@@ -231,26 +245,33 @@ impl Snapshot {
             storage: source.storage,
         }
     }
+
+    /// 形式 `name` の先頭 `cap` バイト。`resident`（この `Snapshot` の resident の先頭）があればそれを借り、無ければ
+    /// persisted の blob から読む（resident は save=false の形式で、meta には無い）。
+    fn head<'a>(&'a self, resident: &'a Option<Vec<u8>>, name: &str, cap: usize) -> Option<Cow<'a, [u8]>> {
+        match resident {
+            Some(data) => Some(Cow::Borrowed(data.as_slice())),
+            None => {
+                let format = self.meta.formats.iter().find(|f| f.format_name == name)?;
+                self.storage.load_blob_prefix(&format.blob, cap).ok().map(Cow::Owned)
+            }
+        }
+    }
 }
 
 /// ツールチップ内容を読み込む（ロックの外で呼ぶ）。
 fn build_content(snap: &Snapshot, cfg: &MenuTooltipConfig) -> Option<TooltipContent> {
     let max_chars = cfg.max_chars as usize;
     let max_lines = cfg.max_lines as usize;
-    let format = |name: &str| snap.meta.formats.iter().find(|f| f.format_name == name);
-    // persisted形式の先頭だけを読む（residentが先。residentはsave=falseの形式でmetaには無い）
-    let head = |resident: &Option<Vec<u8>>, name: &str, cap: usize| {
-        resident.clone().or_else(|| snap.storage.load_blob_prefix(&format(name)?.blob, cap).ok())
-    };
-
     let image = load_image(snap);
     // CF_HDROPが壊れていて一覧が作れない場合は、テキストがあればそちらへフォールバックする
-    let files = head(&snap.resident_hdrop, CF_HDROP_NAME, HDROP_READ_CAP)
-        .map(|data| crate::hdrop::parse_hdrop(&data))
-        .filter(|paths| !paths.is_empty())
-        .map(|paths| file_list_text(&paths, max_chars, max_lines));
+    let files = snap.head(&snap.resident_hdrop, CF_HDROP_NAME, HDROP_READ_CAP + 1).and_then(|data| {
+        let truncated = data.len() > HDROP_READ_CAP;
+        let paths = crate::hdrop::parse_hdrop(&data[..data.len().min(HDROP_READ_CAP)]);
+        (!paths.is_empty()).then(|| file_list_text(&paths, truncated, max_chars, max_lines))
+    });
     let text = files.or_else(|| {
-        head(&snap.resident_text, CF_UNICODETEXT_NAME, text_read_cap(cfg))
+        snap.head(&snap.resident_text, CF_UNICODETEXT_NAME, text_read_cap(cfg))
             .map(|data| truncate_tooltip_text(&crate::data::utf16_text(&data), max_chars, max_lines))
             .filter(|t| !t.trim().is_empty())
     });
@@ -847,7 +868,7 @@ mod tests {
         v.extend(0u32.to_le_bytes());
         v.extend((w * h * 4).to_le_bytes());
         v.extend([0u8; 16]);
-        v.extend(std::iter::repeat([10u8, 20, 30, 255]).take((w * h) as usize).flatten());
+        v.extend(std::iter::repeat_n([10u8, 20, 30, 255], (w * h) as usize).flatten());
         v
     }
 
@@ -1117,11 +1138,30 @@ mod tests {
     #[test]
     fn file_list_caps_at_max_files_with_remainder_count() {
         let paths: Vec<String> = (0..MAX_FILES + 3).map(|i| format!("f{i}")).collect();
-        let text = file_list_text(&paths, usize::MAX, usize::MAX);
+        let text = file_list_text(&paths, false, usize::MAX, usize::MAX);
         let lines: Vec<&str> = text.lines().collect();
         assert_eq!(lines.len(), MAX_FILES + 1);
         assert_eq!(lines[MAX_FILES - 1], format!("f{}", MAX_FILES - 1));
         assert_eq!(lines[MAX_FILES], "…ほか3件");
+    }
+
+    /// 最後まで読んでいない一覧は、最後のパス（途中で切れているかもしれない）も残りに数え、「以上」と書く。
+    #[test]
+    fn file_list_of_truncated_data_counts_last_path_as_rest_at_least() {
+        let paths: Vec<String> = (0..MAX_FILES + 3).map(|i| format!("f{i}")).collect();
+        let text = file_list_text(&paths, true, usize::MAX, usize::MAX);
+        let lines: Vec<&str> = text.lines().collect();
+        assert_eq!(lines.len(), MAX_FILES + 1);
+        assert_eq!(lines[MAX_FILES - 1], format!("f{}", MAX_FILES - 1));
+        assert_eq!(lines[MAX_FILES], "…ほか3件以上");
+    }
+
+    /// 最後まで読んでいない一覧が `MAX_FILES` 件に満たなくても、最後のパスは出さずに「以上」で数える。
+    #[test]
+    fn file_list_of_truncated_short_data_hides_last_path() {
+        let paths: Vec<String> = ["a", "b", "c"].map(String::from).to_vec();
+        assert_eq!(file_list_text(&paths, true, usize::MAX, usize::MAX), "a\nb\n…ほか1件以上");
+        assert_eq!(file_list_text(&paths, false, usize::MAX, usize::MAX), "a\nb\nc");
     }
 
     #[test]
