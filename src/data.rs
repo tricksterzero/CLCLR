@@ -88,7 +88,7 @@ pub enum EntryKind {
 }
 
 impl EntryKind {
-    pub fn from_formats(has_dib: bool, has_file: bool, has_text: bool) -> Self {
+    fn from_formats(has_dib: bool, has_file: bool, has_text: bool) -> Self {
         if has_dib {
             Self::Image
         } else if has_file {
