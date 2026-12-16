@@ -73,6 +73,19 @@ pub struct ImageRequest {
     pub preview_ticket: u64,
 }
 
+impl ImageRequest {
+    /// この依頼の結果（世代・ID・用途・番号は依頼のまま）。
+    fn loaded(&self, content: ImageContent) -> LoadedImage {
+        LoadedImage {
+            generation: self.generation,
+            id: self.id,
+            purpose: self.purpose,
+            preview_ticket: self.preview_ticket,
+            content,
+        }
+    }
+}
+
 /// 読み込みの結果。
 #[derive(Debug)]
 pub struct LoadedImage {
@@ -121,7 +134,7 @@ pub fn spawn(
         .spawn(move || {
             while let Ok(request) = requests.recv() {
                 let unwanted = match request.purpose {
-                    Purpose::ListThumb => !wanted.lock().map(|w| w.contains(&request.id)).unwrap_or(true),
+                    Purpose::ListThumb => wanted.lock().is_ok_and(|w| !w.contains(&request.id)),
                     Purpose::Preview => request.preview_ticket != wanted_preview.load(Ordering::SeqCst),
                 };
                 if unwanted {
@@ -132,13 +145,7 @@ pub fn spawn(
                 // プレビューなら読めなかったことを返す（UI 側は「（プレビューなし）」を出す）
                 let cache = matches!(request.source, ImageSource::Thumb(_)) && use_cache();
                 let image = load(&storage, &request, cache).or_else(|| {
-                    (request.purpose == Purpose::Preview).then(|| LoadedImage {
-                        generation: request.generation,
-                        id: request.id,
-                        purpose: request.purpose,
-                        preview_ticket: request.preview_ticket,
-                        content: ImageContent::Unreadable,
-                    })
+                    (request.purpose == Purpose::Preview).then_some(request.loaded(ImageContent::Unreadable))
                 });
                 if let Some(image) = image {
                     if results.send(image).is_err() {
@@ -191,13 +198,7 @@ fn load_limited(storage: &Storage, request: &ImageRequest, limit: u64, use_cache
             fitted_dib(&formats.iter().find(|f| f.format_name == CF_DIB_NAME)?.data, request, limit)?
         }
     };
-    Some(LoadedImage {
-        generation: request.generation,
-        id: request.id,
-        purpose: request.purpose,
-        preview_ticket: request.preview_ticket,
-        content,
-    })
+    Some(request.loaded(content))
 }
 
 /// 元の大きさ（RGBA 換算）が上限を超えるか。
@@ -212,13 +213,19 @@ fn loaded_webp(loaded: LoadedWebp, request: &ImageRequest, limit: u64) -> Option
     }
 }
 
-fn fitted_webp(webp: &[u8], request: &ImageRequest, limit: u64) -> Option<ImageContent> {
-    let (w, h) = crate::dib::webp_dimensions(webp).ok()?;
+/// 元の大きさ (`w`, `h`) の画像を、上限を超えなければ `decode`（縮める先の大きさを受け取り、縮めた RGBA を返す）で
+/// 依頼の枠に収めて読む。
+fn fitted<E>(
+    (w, h): (u32, u32),
+    request: &ImageRequest,
+    limit: u64,
+    decode: impl FnOnce(u32, u32) -> Result<(u32, u32, Vec<u8>), E>,
+) -> Option<ImageContent> {
     if exceeds(w, h, limit) {
         return Some(ImageContent::TooLarge { width: w, height: h });
     }
     let (tw, th) = fit_size(w, h, request.max_width, request.max_height);
-    let (width, height, rgba) = crate::dib::webp_to_rgba_downscaled(webp, tw, th).ok()?;
+    let (width, height, rgba) = decode(tw, th).ok()?;
     Some(ImageContent::Pixels {
         width,
         height,
@@ -228,19 +235,15 @@ fn fitted_webp(webp: &[u8], request: &ImageRequest, limit: u64) -> Option<ImageC
     })
 }
 
+fn fitted_webp(webp: &[u8], request: &ImageRequest, limit: u64) -> Option<ImageContent> {
+    fitted(crate::dib::webp_dimensions(webp).ok()?, request, limit, |tw, th| {
+        crate::dib::webp_to_rgba_downscaled(webp, tw, th)
+    })
+}
+
 fn fitted_dib(dib: &[u8], request: &ImageRequest, limit: u64) -> Option<ImageContent> {
-    let (w, h) = crate::dib::dib_header_dimensions(dib).ok()?;
-    if exceeds(w, h, limit) {
-        return Some(ImageContent::TooLarge { width: w, height: h });
-    }
-    let (tw, th) = fit_size(w, h, request.max_width, request.max_height);
-    let (width, height, rgba) = crate::dib::dib_to_rgba_downscaled(dib, tw, th).ok()?;
-    Some(ImageContent::Pixels {
-        width,
-        height,
-        bgra: crate::dib::premultiplied_bgra(&rgba),
-        source_width: w,
-        source_height: h,
+    fitted(crate::dib::dib_header_dimensions(dib).ok()?, request, limit, |tw, th| {
+        crate::dib::dib_to_rgba_downscaled(dib, tw, th)
     })
 }
 
@@ -278,7 +281,7 @@ mod tests {
         v.extend(0u32.to_le_bytes());
         v.extend((w * h * 4).to_le_bytes());
         v.extend([0u8; 16]);
-        v.extend(std::iter::repeat([10u8, 20, 30, 255]).take((w * h) as usize).flatten());
+        v.extend(std::iter::repeat_n([10u8, 20, 30, 255], (w * h) as usize).flatten());
         v
     }
 
@@ -400,7 +403,7 @@ mod tests {
             for _ in 0..h {
                 let mut row: Vec<u8> = (0..stride).map(|_| next()).collect();
                 if bpp == 32 && !alpha {
-                    row.chunks_exact_mut(4).for_each(|px| px[3] = 0);
+                    row.as_chunks_mut::<4>().0.iter_mut().for_each(|px| px[3] = 0);
                 }
                 v.extend(row);
             }
