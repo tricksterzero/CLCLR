@@ -5,6 +5,7 @@ use std::cell::Cell;
 
 /// フラグを立て、スコープを抜けるとき（早期の return・パニックの巻き戻しでも）に必ず下ろす。下ろすのは false に
 /// するだけで、立てる前の値には戻さない（同じフラグを入れ子で使うと、内側が抜けた時点で外側の間も下りる）。
+#[must_use = "変数に入れておかないと、その場で破棄されてフラグが下りる"]
 pub(crate) struct BusyGuard<'a>(&'a Cell<bool>);
 
 impl<'a> BusyGuard<'a> {
@@ -43,15 +44,15 @@ mod tests {
     /// 早期の return とパニックの巻き戻しでも下りる。
     #[test]
     fn lowers_on_early_return_and_panic() {
-        fn early(flag: &Cell<bool>, stop: bool) -> bool {
+        fn early(flag: &Cell<bool>, stop: bool) -> u32 {
             let _busy = BusyGuard::enter(flag);
             if stop {
-                return true;
+                return 1;
             }
-            false
+            2
         }
         let flag = Cell::new(false);
-        assert!(early(&flag, true));
+        assert_eq!(early(&flag, true), 1);
         assert!(!flag.get());
 
         let flag = Cell::new(false);
