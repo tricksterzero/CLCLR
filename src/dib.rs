@@ -133,13 +133,9 @@ pub const THUMB_LONG_EDGE: u32 = 128;
 /// 元画像が既にそれ以下のサイズなら `None`（フル画像のWebPで足りるため作らない）。
 pub fn dib_to_thumbnail_webp(dib: &[u8]) -> Result<Option<Vec<u8>>> {
     let parsed = parse_dib(dib)?;
-    let long_edge = parsed.width.max(parsed.height);
-    if long_edge <= THUMB_LONG_EDGE {
+    let Some((tw, th)) = shrunk_size(parsed.width, parsed.height, THUMB_LONG_EDGE) else {
         return Ok(None);
-    }
-    let scale = f64::from(THUMB_LONG_EDGE) / f64::from(long_edge);
-    let tw = ((f64::from(parsed.width) * scale).round() as u32).max(1);
-    let th = ((f64::from(parsed.height) * scale).round() as u32).max(1);
+    };
 
     let (data, channels, color) = match &parsed.pixels {
         Pixels::Rgb(d) => (d, 3, ColorType::Rgb8),
@@ -195,8 +191,8 @@ pub fn dib_to_rgba(dib: &[u8]) -> Result<(u32, u32, Vec<u8>)> {
 /// 出力に含めない。
 fn rgb_to_rgba(rgb: &[u8]) -> Vec<u8> {
     let mut rgba = Vec::with_capacity(rgb.len() / 3 * 4);
-    for px in rgb.chunks_exact(3) {
-        rgba.extend_from_slice(&[px[0], px[1], px[2], 255]);
+    for &[r, g, b] in rgb.as_chunks::<3>().0 {
+        rgba.extend_from_slice(&[r, g, b, 255]);
     }
     rgba
 }
@@ -211,14 +207,20 @@ pub fn dib_to_rgba_scaled(dib: &[u8], max_edge: u32) -> Result<(u32, u32, Vec<u8
 /// RGBA8を長辺 `max_edge` px 以下へ縮小する（それ以下ならそのまま返す）。
 /// ビューアの画像の読み込み（native/images.rs）でも、復号済みの画像を縮小するのに使う。
 pub(crate) fn scale_rgba(w: u32, h: u32, rgba: Vec<u8>, max_edge: u32) -> (u32, u32, Vec<u8>) {
+    let Some((tw, th)) = shrunk_size(w, h, max_edge) else {
+        return (w, h, rgba);
+    };
+    (tw, th, downscale_box(&rgba, w, h, 4, tw, th))
+}
+
+/// 長辺を `max_edge` px に縮めた大きさ（縦横比を保ち、各辺は最小 1px）。長辺がすでに `max_edge` 以下なら `None`。
+fn shrunk_size(w: u32, h: u32, max_edge: u32) -> Option<(u32, u32)> {
     let long_edge = w.max(h);
     if long_edge <= max_edge {
-        return (w, h, rgba);
+        return None;
     }
     let scale = f64::from(max_edge) / f64::from(long_edge);
-    let tw = ((f64::from(w) * scale).round() as u32).max(1);
-    let th = ((f64::from(h) * scale).round() as u32).max(1);
-    (tw, th, downscale_box(&rgba, w, h, 4, tw, th))
+    Some((((f64::from(w) * scale).round() as u32).max(1), ((f64::from(h) * scale).round() as u32).max(1)))
 }
 
 /// RGBA（アルファを掛けていない）を、`AlphaBlend`（`AC_SRC_ALPHA`）が求めるアルファを掛けた BGRA にする（色は
@@ -226,7 +228,7 @@ pub(crate) fn scale_rgba(w: u32, h: u32, rgba: Vec<u8>, max_edge: u32) -> (u32, 
 /// ビューアの画像（native/images.rs）で共用する。
 pub fn premultiplied_bgra(rgba: &[u8]) -> Vec<u8> {
     let mul = |c: u8, a: u8| ((u16::from(c) * u16::from(a) + 127) / 255) as u8;
-    rgba.chunks_exact(4).flat_map(|p| [mul(p[2], p[3]), mul(p[1], p[3]), mul(p[0], p[3]), p[3]]).collect()
+    rgba.as_chunks::<4>().0.iter().flat_map(|&[r, g, b, a]| [mul(b, a), mul(g, a), mul(r, a), a]).collect()
 }
 
 /// `webp_to_rgba_scaled` が展開してよい原寸の大きさ（RGBA に換算したバイト数。2048 × 2048 相当）。
@@ -461,7 +463,7 @@ impl DibLayout {
         self.bpp == 32
             && (0..self.height as usize).any(|y| {
                 let base = self.row_start(y);
-                dib[base..base + w * 4].chunks_exact(4).any(|px| px[3] != 0)
+                dib[base..base + w * 4].as_chunks::<4>().0.iter().any(|px| px[3] != 0)
             })
     }
 }
@@ -478,8 +480,8 @@ fn parse_pixels(dib: &[u8], layout: &DibLayout) -> ParsedDib {
         let mut data = Vec::with_capacity(w * h * 4);
         for y in 0..h {
             let base = layout.row_start(y);
-            for px in dib[base..base + w * 4].chunks_exact(4) {
-                data.extend_from_slice(&[px[2], px[1], px[0], px[3]]);
+            for &[b, g, r, a] in dib[base..base + w * 4].as_chunks::<4>().0 {
+                data.extend_from_slice(&[r, g, b, a]);
             }
         }
         Pixels::Rgba(data)
