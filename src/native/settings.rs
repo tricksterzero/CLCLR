@@ -45,7 +45,7 @@ use crate::native::model::readable_bytes;
 include!(concat!(env!("OUT_DIR"), "/resource_ids.rs"));
 
 /// 設定を反映するときに、その場で行うこと（`effects`）。ここに無い設定（ツールチップ・メニューの件数・
-/// 音・フィルタ・追加の間隔・操作の失敗の知らせ方など）は、使う時点で共有の設定を読むので、反映の処理は
+/// 音・フィルタ・追加の間隔・操作の失敗の通知の仕方など）は、使う時点で共有の設定を読むので、反映の処理は
 /// 要らない。`start_hidden`・`check_folder_permissions` は起動時だけ、保存の有無（完全メモリモードとの切り替え）は
 /// 次の起動から効く。
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -2757,7 +2757,7 @@ mod tests {
         assert!(press(true));
         assert!(press(true));
         assert_eq!(current(), PAGES.len() as isize - 1, "Ctrl+Shift+Tab で先頭から最後へ回らない");
-        // Ctrl を押していなければ、ふつうの Tab（前処理しない）
+        // Ctrl を押していなければ、普通の Tab（前処理しない）
         let msg = MSG { hwnd: pages[0], message: WM_KEYDOWN, wParam: WPARAM(VK_TAB.0 as usize), ..Default::default() };
         assert!(!pre_translate(&msg));
     }

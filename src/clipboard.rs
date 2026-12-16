@@ -295,7 +295,7 @@ fn should_capture_size(size: usize, limit: u64) -> bool {
 enum Capture {
     /// 変更番号（開いた直後に読んだもの）が抑止する番号と同じ。中身は読んでいない
     Suppressed(u32),
-    /// 「履歴に残さないで」の印が付いていた（`is_marked_no_history`）。中身は読んでいない
+    /// 「履歴に残さないで」のフラグが付いていた（`is_marked_no_history`）。中身は読んでいない
     Marked(u32),
     /// 読んだ（形式が無ければ `None`）
     Read(u32, Option<Entry>),
@@ -320,7 +320,7 @@ pub enum WatchProblem {
 }
 
 /// 監視の取り込み: 開いてから変更番号を読み、抑止する番号と同じなら中身を読まない。「履歴に残さないで」の
-/// 印が付いていても中身を読まない（形式のフィルタより前に見る。既定の形式のフィルタは印の形式を通さないので）。
+/// フラグが付いていても中身を読まない（形式のフィルタより前に見る。既定の形式のフィルタはフラグの形式を通さないので）。
 /// 開いている間はほかのプロセスが書けない（監視のウィンドウを渡して開くため）ので、読んだ番号と中身は同じ
 /// 状態のもの。
 fn capture_clipboard(config: &Config, port: &ClipboardPort) -> Result<Capture> {
@@ -414,10 +414,10 @@ fn clipboard_data_size(id: u32) -> Option<usize> {
 
 // --- Marks against clipboard history ---
 
-/// 形式があるだけで、そのコピーを記録しない印（データは読まない）。パスワード管理ソフトなどが付ける。
+/// 形式があるだけで、そのコピーを記録しないフラグ（データは読まない）。パスワード管理ソフトなどが付ける。
 const SKIP_MARKS: [&str; 2] = ["ExcludeClipboardContentFromMonitorProcessing", "Clipboard Viewer Ignore"];
 
-/// 値（DWORD）が 1 のときだけ、そのコピーを記録してよい印。
+/// 値（DWORD）が 1 のときだけ、そのコピーを記録してよいフラグ。
 const HISTORY_MARK: &str = "CanIncludeInClipboardHistory";
 
 /// コピーに付いた `CanIncludeInClipboardHistory` の形式の状態。
@@ -441,14 +441,14 @@ impl HistoryMark {
     }
 }
 
-/// 印から、そのコピーを記録しないかを決める。`skip` は `SKIP_MARKS` の形式があったか。
+/// フラグから、そのコピーを記録しないかを決める。`skip` は `SKIP_MARKS` の形式があったか。
 /// `CanIncludeInClipboardHistory` は 1 のときだけ記録してよい（0 は記録しない。仕様に無い値・読めない値も記録しない）。
-/// `CanUploadToCloudClipboard` はクラウドへの同期だけを決める印なので見ない。
+/// `CanUploadToCloudClipboard` はクラウドへの同期だけを決めるフラグなので見ない。
 fn excluded_by_marks(skip: bool, history: HistoryMark) -> bool {
     skip || !matches!(history, HistoryMark::Absent | HistoryMark::Value(1))
 }
 
-/// 開いているクリップボード（`guard`）のコピーに「履歴に残さないで」の印が付いているか。`SKIP_MARKS` は形式が
+/// 開いているクリップボード（`guard`）のコピーに「履歴に残さないで」のフラグが付いているか。`SKIP_MARKS` は形式が
 /// あるかだけを見て、データを取らない（遅延描画のアプリに描かせない）。`CanIncludeInClipboardHistory` は、
 /// `SKIP_MARKS` が無いときだけ値を読む。
 ///
@@ -693,7 +693,7 @@ pub(crate) enum Outcome {
     Ignored,
     /// 抑止する番号と同じだった（中身は読んでいない）
     Suppressed { seq: u32 },
-    /// 「履歴に残さないで」の印が付いていた（中身は読んでいない）
+    /// 「履歴に残さないで」のフラグが付いていた（中身は読んでいない）
     Marked { seq: u32 },
     /// 取り込んだ（`on_entry` を呼んだ後）
     Captured { seq: u32 },
@@ -1363,7 +1363,7 @@ mod tests {
 
     /// 監視のワーカーの終わりを待つ側（`ClipboardWatcher` の `Drop`）は、ワーカーが待つ側のスレッドのウィンドウ（ビューアの
     /// 代わり）のタイトルを読む間も、送られてくる `WM_GETTEXT` に応じながら待つ（ただ join すると互いに待って止まる）。
-    /// 止まったときは、見張りのスレッドが知らせる（テストは戻らない）。
+    /// 止まったときは、監視のスレッドが知らせる（テストは戻らない）。
     #[test]
     fn waiting_for_worker_answers_its_window_text_request() {
         use std::sync::atomic::AtomicUsize;
@@ -2094,7 +2094,7 @@ mod tests {
         Format { format_name: name.to_string(), format_id: 0, data }
     }
 
-    /// 「履歴に残さないで」の印が付いたコピーは、中身を読まずに飛ばす。形式があるだけで決まる2つ（大文字小文字の
+    /// 「履歴に残さないで」のフラグが付いたコピーは、中身を読まずに飛ばす。形式があるだけで決まる2つ（大文字小文字の
     /// 違う表記で書いたものも同じ形式）と、`CanIncludeInClipboardHistory` の 0・仕様に無い値。
     #[test]
     fn copies_marked_no_history_are_not_captured() {

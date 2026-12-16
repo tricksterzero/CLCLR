@@ -1616,7 +1616,7 @@ unsafe fn begin_edit(hwnd: HWND, ctx: &WindowCtx, target: EditTarget) {
             // 始まらなかった（TVN_BEGINLABELEDIT が来なかった、または来て断った。断ったときは
             // TVN_ENDLABELEDIT が来ない。実機で確かめた）
             EditState::Starting(_) if edit == 0 => finish_edit(hwnd, ctx, None),
-            // 防御の分岐（今の規則では、フラグが立っていれば TVN_BEGINLABELEDIT で断るので、ふつうは起きない）
+            // 防御の分岐（今の規則では、フラグが立っていれば TVN_BEGINLABELEDIT で断るので、通常は起きない）
             EditState::Editing(_) if ctx.edit_cancel.get() => {
                 SendMessageW(tree, TVM_ENDEDITLABELNOW, Some(WPARAM(1)), None);
             }
@@ -2538,7 +2538,7 @@ unsafe fn on_notify(hwnd: HWND, lparam: LPARAM) -> Option<LRESULT> {
                 }
                 Some(LRESULT(0))
             }
-            // 一覧が Enter を自分で受け取った場合（ふつうは IsDialogMessageW が IDOK にする）
+            // 一覧が Enter を自分で受け取った場合（通常は IsDialogMessageW が IDOK にする）
             (ID_LIST, NM_RETURN) => {
                 if let Some(target) = selected_row(hwnd, ctx) {
                     activate_row(hwnd, ctx, target);

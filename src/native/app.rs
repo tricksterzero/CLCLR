@@ -145,7 +145,7 @@ pub struct App {
     failures: RefCell<Option<FailureSink>>,
     /// 知らせる前の操作の失敗と、表示中か
     notifier: RefCell<Notifier>,
-    /// 失敗の知らせ方（メッセージボックス。テストでは差し替える）
+    /// 失敗の通知の仕方（メッセージボックス。テストでは差し替える）
     show_failures: RefCell<Rc<dyn Fn(HWND, &str)>>,
     /// データのチェックの結果の出し方（確認ダイアログ。「削除」なら true。テストでは差し替える）
     show_check: RefCell<Rc<dyn Fn(HWND, &DataReport) -> bool>>,
@@ -613,7 +613,7 @@ impl App {
         self.config_path = path;
     }
 
-    /// テスト用: 失敗の知らせ方を差し替える。
+    /// テスト用: 失敗の通知の仕方を差し替える。
     #[cfg(test)]
     fn set_failure_display(&self, show: impl Fn(HWND, &str) + 'static) {
         *self.show_failures.borrow_mut() = Rc::new(show);
