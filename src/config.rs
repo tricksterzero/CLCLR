@@ -217,9 +217,10 @@ pub enum MenuPosition {
     Mouse,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum DoublePressAction {
+    #[default]
     None,
     Menu,
     /// ピン留めだけのメニュー（ルートの中身を直に並べる）
@@ -231,14 +232,8 @@ pub enum DoublePressAction {
     Viewer,
 }
 
-impl Default for DoublePressAction {
-    fn default() -> Self {
-        Self::None
-    }
-}
-
 /// 1つのホットキー割当。
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Hotkey {
     pub enabled: bool,
@@ -246,12 +241,6 @@ pub struct Hotkey {
     pub modifiers: Vec<String>,
     /// キー（英数字1文字。例: "C"）
     pub key: String,
-}
-
-impl Default for Hotkey {
-    fn default() -> Self {
-        Self { enabled: false, modifiers: Vec::new(), key: String::new() }
-    }
 }
 
 impl Default for HotkeyConfig {
@@ -548,31 +537,21 @@ impl Config {
         crate::storage::base_dir().join("config.toml")
     }
 
+    /// 形式名が完全一致する最初のフィルタ（同じ名前の行が複数あれば、最初の行だけが使われる）。
+    fn format_filter(&self, format_name: &str) -> Option<&FormatFilter> {
+        self.format_filters.iter().find(|f| f.format_name == format_name)
+    }
+
     pub fn should_capture(&self, format_name: &str) -> FilterAction {
-        for filter in &self.format_filters {
-            if filter.format_name == format_name {
-                return filter.action;
-            }
-        }
-        self.format_filter_default
+        self.format_filter(format_name).map_or(self.format_filter_default, |f| f.action)
     }
 
     pub fn should_save(&self, format_name: &str) -> bool {
-        for filter in &self.format_filters {
-            if filter.format_name == format_name {
-                return filter.save;
-            }
-        }
-        false
+        self.format_filter(format_name).is_some_and(|f| f.save)
     }
 
     pub fn size_limit(&self, format_name: &str) -> u64 {
-        for filter in &self.format_filters {
-            if filter.format_name == format_name {
-                return filter.limit_size;
-            }
-        }
-        0
+        self.format_filter(format_name).map_or(0, |f| f.limit_size)
     }
 
     /// 設定画面で入力された設定を、保存の前に確かめる。無効な機能の
