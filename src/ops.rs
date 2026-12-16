@@ -20,7 +20,7 @@
 use std::collections::HashSet;
 use std::fmt;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, RwLock};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use uuid::Uuid;
 
@@ -122,8 +122,12 @@ struct Inner {
     ops: Mutex<OpState>,
     /// テストだけで差し込む仕掛け（操作の途中で止める・パニックさせる）
     #[cfg(test)]
-    hook: Mutex<Option<Arc<dyn Fn(&'static str) + Send + Sync>>>,
+    hook: Mutex<Option<Hook>>,
 }
+
+/// テストで操作の途中に差し込む仕掛け（`Core::set_hook`）。
+#[cfg(test)]
+type Hook = Arc<dyn Fn(&'static str) + Send + Sync>;
 
 struct Admission {
     closing: bool,
@@ -197,11 +201,7 @@ impl Core {
         if !evicted.is_empty() {
             // まだ他のスレッドはないので、ロックが poison していることはない
             let mut ops = core.inner.ops.lock().expect("起動時は他のスレッドがない");
-            let retire = if core.inner.persist {
-                Retire::Full(core.inner.service.lock().expect("起動時は他のスレッドがない").history_metas())
-            } else {
-                Retire::Targeted
-            };
+            let retire = core.retire_kind().expect("起動時は他のスレッドがない");
             // 書けなければ消し直す対象に残る（知らせる先はまだ無い。ログは `retire_items` が書く）
             let _ = retire_items(&core.inner, &mut ops, evicted, retire);
         }
@@ -311,11 +311,11 @@ impl Core {
             let retire = snapshot.map_or(Retire::Targeted, Retire::Full);
             // 書けなかった項目は消し直す対象に残る（ログは `retire_items` が書く）
             retire_items(&self.inner, &mut scope.ops, evicted, retire).map_err(OpError::CapturedIndexNotSaved)?;
-        } else if let Some(metas) = snapshot {
-            if let Err(e) = self.inner.storage.save_history_index(&metas) {
-                eprintln!("履歴インデックスの保存に失敗: {e}");
-                return Err(OpError::CapturedIndexNotSaved(e));
-            }
+        } else if let Some(metas) = snapshot
+            && let Err(e) = self.inner.storage.save_history_index(&metas)
+        {
+            eprintln!("履歴インデックスの保存に失敗: {e}");
+            return Err(OpError::CapturedIndexNotSaved(e));
         }
         Ok(())
     }
@@ -447,10 +447,10 @@ impl Core {
                 return Err(OpError::DuplicateName);
             }
             for node in siblings.iter_mut() {
-                if let PinnedNode::Folder(folder) = node {
-                    if folder.id == id {
-                        folder.title = name.to_string();
-                    }
+                if let PinnedNode::Folder(folder) = node
+                    && folder.id == id
+                {
+                    folder.title = name.to_string();
                 }
             }
             Ok(Some(()))
@@ -750,7 +750,7 @@ impl Core {
         self.check_closing()?;
         let pinned = item_metas(&pinned);
         let disk_pinned = item_metas(&disk_pinned);
-        let scan_refs = DataScan {
+        let mut scan = DataScan {
             report: DataReport::default(),
             consistent: false,
             history,
@@ -759,8 +759,7 @@ impl Core {
             disk_history,
             disk_pinned,
         };
-        let referenced = scan_refs.references();
-        let mut scan = scan_refs;
+        let referenced = scan.references();
 
         let mut report = DataReport::default();
         for file in storage.blob_files()? {
@@ -815,24 +814,25 @@ impl Core {
     /// 受け付けを閉じ、受け付け済みの操作が終わるのを待ってから、最後の保存をする。
     /// `timeout` が Some なら（セッション終了。4秒）、その期限までに終わらなければ
     /// 保存せずに `TimedOut` を返す（処理中の操作と同じファイルへ書くと順序が壊れるため）。
-    /// 期限は始めに1回だけ決め、起きるたびに残り時間を計算し直す。時間切れでも受け付けは閉じた
+    /// 期限は呼び出した時点から測る（途中で起きても延びない）。時間切れでも受け付けは閉じた
     /// まま（処理中の操作は止めない）。2回目以降の呼び出しも、同じく待って保存する。
     pub fn shutdown(&self, timeout: Option<Duration>) -> Result<(), OpError> {
-        let deadline = timeout.map(|t| Instant::now() + t);
         {
             let mut admission = self.inner.admission.lock().unwrap_or_else(|p| p.into_inner());
             admission.closing = true;
-            while admission.inflight > 0 {
-                admission = match deadline {
-                    None => self.inner.drained.wait(admission).unwrap_or_else(|p| p.into_inner()),
-                    Some(deadline) => {
-                        let now = Instant::now();
-                        if now >= deadline {
-                            return Err(OpError::TimedOut);
-                        }
-                        self.inner.drained.wait_timeout(admission, deadline - now).unwrap_or_else(|p| p.into_inner()).0
+            let busy = |a: &mut Admission| a.inflight > 0;
+            match timeout {
+                None => drop(self.inner.drained.wait_while(admission, busy).unwrap_or_else(|p| p.into_inner())),
+                Some(timeout) => {
+                    let (_admission, waited) = self
+                        .inner
+                        .drained
+                        .wait_timeout_while(admission, timeout, busy)
+                        .unwrap_or_else(|p| p.into_inner());
+                    if waited.timed_out() {
+                        return Err(OpError::TimedOut);
                     }
-                };
+                }
             }
         }
         // 受け付け済みの操作は終わったので、操作用のロックは待たない
@@ -1005,6 +1005,7 @@ fn persist_enabled(config: &Config) -> bool {
 pub(crate) mod tests {
     use super::*;
     use crate::data::Format;
+    use std::time::Instant;
 
     /// CF_UNICODETEXT だけの項目（UTF-16LE + NUL 終端。実際の CF_UNICODETEXT と同じ形）。
     pub(crate) fn text_entry(text: &str) -> Entry {
@@ -1470,11 +1471,11 @@ pub(crate) mod tests {
         let (release_tx, release_rx) = mpsc::channel::<()>();
         let (entered_tx, release_rx) = (Mutex::new(Some(entered_tx)), Mutex::new(release_rx));
         core.set_hook(move |p| {
-            if p == point {
-                if let Some(tx) = entered_tx.lock().unwrap().take() {
-                    let _ = tx.send(());
-                    let _ = release_rx.lock().unwrap().recv_timeout(Duration::from_secs(10));
-                }
+            if p == point
+                && let Some(tx) = entered_tx.lock().unwrap().take()
+            {
+                let _ = tx.send(());
+                let _ = release_rx.lock().unwrap().recv_timeout(Duration::from_secs(10));
             }
         });
         let worker = {
