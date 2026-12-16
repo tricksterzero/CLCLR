@@ -33,10 +33,10 @@ use windows::Win32::UI::WindowsAndMessaging::{
     MENU_ITEM_FLAGS, MF_GRAYED, MSG, PM_NOREMOVE, PeekMessageW, PostMessageW, PostQuitMessage, PostThreadMessageW,
     RegisterClassW, SetTimer, SetWindowLongPtrW, SetWindowsHookExW, TPM_LEFTALIGN, TPM_RETURNCMD, TPM_TOPALIGN,
     TrackPopupMenu, UnhookWindowsHookEx, WH_KEYBOARD_LL, WM_CLOSE, WM_DESTROY, WM_DRAWITEM, WM_HOTKEY, WM_KEYUP,
-    WM_MEASUREITEM, WM_MENUCHAR, WM_MENUSELECT, WM_NCCREATE, WM_QUIT, WM_SYSKEYUP, WM_TIMER, WM_USER, WNDCLASSW,
-    WS_OVERLAPPED,
+    WM_MEASUREITEM, WM_MENUCHAR, WM_MENUSELECT, WM_NCCREATE, WM_NULL, WM_QUIT, WM_SYSKEYUP, WM_TIMER, WM_USER,
+    WNDCLASSW, WS_OVERLAPPED,
 };
-use windows::core::{BOOL, Error as WinError, PCWSTR, Result as WinResult, w};
+use windows::core::{BOOL, PCWSTR, Result as WinResult, w};
 
 use crate::busy::BusyGuard;
 use crate::clipboard::ClipboardPort;
@@ -76,25 +76,28 @@ const DOUBLE_PRESS_TIMER_ID: usize = 1;
 
 const CLASS_NAME: PCWSTR = w!("CLCLR_Hotkey");
 
-pub type Result<T> = std::result::Result<T, WinError>;
-
 // --- Hotkey parsing ---
 
 /// ホットキーのキー欄として妥当か（英数字1文字のみ）。`to_win32`の変換と
 /// 設定の保存前の確かめ（`Config::validate`。不正な値だと知らせずに登録されない問題の修正）で共有する。
 pub fn is_valid_hotkey_key(key: &str) -> bool {
+    hotkey_key_char(key).is_some()
+}
+
+/// ホットキーのキー欄の文字（英数字1文字のときだけ）。
+fn hotkey_key_char(key: &str) -> Option<char> {
     let mut chars = key.chars();
-    let (Some(c), None) = (chars.next(), chars.next()) else {
-        return false;
-    };
-    c.is_ascii_alphanumeric()
+    match (chars.next(), chars.next()) {
+        (Some(c), None) if c.is_ascii_alphanumeric() => Some(c),
+        _ => None,
+    }
 }
 
 /// 設定のHotkeyをRegisterHotKey引数へ変換する。無効なら `Ok(None)`（ほかの値は見ない）。有効なのに
 /// 登録できない値（"alt"・"ctrl"・"shift"・"win" 以外の修飾キー、英数字1文字でないキー）は、どの値かを
 /// 書いた理由の `Err`（手で書いた設定ファイルの値を、何も知らせずに登録しないままにしない）。修飾キーは
 /// 先に確かめ、最初に見つけた誤りだけを返す。
-fn to_win32(hotkey: &Hotkey) -> std::result::Result<Option<(HOT_KEY_MODIFIERS, u32)>, String> {
+fn to_win32(hotkey: &Hotkey) -> Result<Option<(HOT_KEY_MODIFIERS, u32)>, String> {
     if !hotkey.enabled {
         return Ok(None);
     }
@@ -111,12 +114,10 @@ fn to_win32(hotkey: &Hotkey) -> std::result::Result<Option<(HOT_KEY_MODIFIERS, u
     if hotkey.key.is_empty() {
         return Err("キーが空です".to_string());
     }
-    if !is_valid_hotkey_key(&hotkey.key) {
+    let Some(c) = hotkey_key_char(&hotkey.key) else {
         return Err(format!("キー「{}」は使えません。半角英数字1文字にしてください", hotkey.key));
-    }
-    // 英数字1文字であることは上で確かめた
-    let c = hotkey.key.chars().next().unwrap_or_default().to_ascii_uppercase();
-    Ok(Some((modifiers, c as u32)))
+    };
+    Ok(Some((modifiers, c.to_ascii_uppercase() as u32)))
 }
 
 // --- Hotkey thread ---
@@ -177,8 +178,8 @@ struct HookThread {
 
 impl HookThread {
     /// スレッドを起こしてフックを張る。張れなければその説明（スレッドは終わっている）。
-    fn spawn() -> std::result::Result<Self, String> {
-        let (tx, rx) = std::sync::mpsc::channel::<std::result::Result<u32, String>>();
+    fn spawn() -> Result<Self, String> {
+        let (tx, rx) = std::sync::mpsc::channel::<Result<u32, String>>();
         let handle = thread::Builder::new()
             .name("clclr-kbhook".to_string())
             .spawn(move || unsafe {
@@ -389,12 +390,14 @@ fn on_double_press_timer(hwnd: HWND, ctx: &HotkeyContext) {
     let Some(vk) = fired else {
         return;
     };
-    let hk = crate::config::read(&ctx.config).hotkey.clone();
-    let action = match vk {
-        v if v == VK_CONTROL.0 as u32 => hk.double_press_ctrl,
-        v if v == VK_SHIFT.0 as u32 => hk.double_press_shift,
-        v if v == VK_MENU.0 as u32 => hk.double_press_alt,
-        _ => DoublePressAction::None,
+    let action = {
+        let config = crate::config::read(&ctx.config);
+        match vk {
+            v if v == VK_CONTROL.0 as u32 => config.hotkey.double_press_ctrl,
+            v if v == VK_SHIFT.0 as u32 => config.hotkey.double_press_shift,
+            v if v == VK_MENU.0 as u32 => config.hotkey.double_press_alt,
+            _ => DoublePressAction::None,
+        }
     };
     let content = match action {
         DoublePressAction::None => return,
@@ -442,14 +445,14 @@ fn accel_prefix(ordinal: usize) -> String {
 
 /// メニュー行の表示ラベル（1行・50文字まで）。
 fn menu_label(meta: &EntryMeta) -> String {
-    let base = meta.title.clone().or_else(|| meta.preview.clone()).unwrap_or_else(|| {
+    let base = meta.title.as_deref().or(meta.preview.as_deref()).unwrap_or_else(|| {
         let has = |name: &str| meta.formats.iter().any(|f| f.format_name == name);
         if has(CF_DIB_NAME) {
-            "（画像）".to_string()
+            "（画像）"
         } else if has(CF_HDROP_NAME) {
-            "（ファイル）".to_string()
+            "（ファイル）"
         } else {
-            "（データ）".to_string()
+            "（データ）"
         }
     });
     base.lines().next().unwrap_or("").chars().take(50).collect()
@@ -619,8 +622,8 @@ fn append_history_rows(popup: &mut PopupMenu, layout: &MenuLayout) {
         popup.append_command(menu, 0, "（履歴なし）", MF_GRAYED, None);
     }
     // 直下の履歴
-    for i in 0..layout.visible {
-        append_menu_row(popup, menu, i, i + 1, &layout.rows[i]);
+    for (i, row) in layout.rows[..layout.visible].iter().enumerate() {
+        append_menu_row(popup, menu, i, i + 1, row);
     }
     // 階層表示の導出フォルダ（サブメニュー。親の破棄で一緒に破棄される）
     for group in &layout.groups {
@@ -754,7 +757,7 @@ fn show_popup_menu(hwnd: HWND, ctx: &HotkeyContext, use_caret: bool, content: Me
         // 修飾キーは選んだ直後に読む（`PickKeys`）
         let keys = PickKeys::read();
         menu_tooltip::end_session();
-        let _ = PostMessageW(Some(hwnd), 0, WPARAM(0), LPARAM(0)); // WM_NULL
+        let _ = PostMessageW(Some(hwnd), WM_NULL, WPARAM(0), LPARAM(0));
         // メニュー（子メニューごと）を破棄してから、項目の描画の材料（サムネイル・フォント）を解放する
         drop(popup);
 
@@ -879,7 +882,7 @@ fn entry_for_send(
 
 /// 登録できなかったときは、その説明を返す（設定の値が登録できないものだったときも）。無効なら何もしない。
 fn register_from_config(hwnd: HWND, config: &Arc<RwLock<Config>>) -> Option<String> {
-    let hotkey = crate::config::read(&config).hotkey.popup_menu.clone();
+    let hotkey = crate::config::read(config).hotkey.popup_menu.clone();
     let (modifiers, vk) = match to_win32(&hotkey) {
         Ok(Some(registration)) => registration,
         Ok(None) => return None,
@@ -967,19 +970,20 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
                 DefWindowProcW(hwnd, msg, wparam, lparam)
             }
             WM_HOTKEY => {
-                if let Some(ctx) = ctx_ref(hwnd) {
-                    if wparam.0 as i32 == HOTKEY_ID_POPUP && !ctx.menu_open.get() {
-                        show_popup_menu(hwnd, ctx, true, MenuContent::All);
-                    }
+                if let Some(ctx) = ctx_ref(hwnd)
+                    && wparam.0 as i32 == HOTKEY_ID_POPUP
+                    && !ctx.menu_open.get()
+                {
+                    show_popup_menu(hwnd, ctx, true, MenuContent::All);
                 }
                 run_deferred(hwnd);
                 LRESULT(0)
             }
             WM_APP_SHOW_POPUP_AT_MOUSE => {
-                if let Some(ctx) = ctx_ref(hwnd) {
-                    if !ctx.menu_open.get() {
-                        show_popup_menu(hwnd, ctx, false, MenuContent::All);
-                    }
+                if let Some(ctx) = ctx_ref(hwnd)
+                    && !ctx.menu_open.get()
+                {
+                    show_popup_menu(hwnd, ctx, false, MenuContent::All);
                 }
                 run_deferred(hwnd);
                 LRESULT(0)
@@ -1081,7 +1085,7 @@ impl Hotkeys {
         clipboard: Arc<ClipboardPort>,
         events: Sender<HotkeyEvent>,
         repaint: impl Fn() + Send + 'static,
-    ) -> Result<Self> {
+    ) -> WinResult<Self> {
         let (hwnd, startup_problems, thread) = crate::ui_thread::spawn_window_thread(move || {
             let create = || -> WinResult<(HWND, Vec<String>)> {
                 unsafe {
