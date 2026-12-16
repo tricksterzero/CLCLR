@@ -1363,7 +1363,7 @@ mod tests {
 
     /// 監視のワーカーの終わりを待つ側（`ClipboardWatcher` の `Drop`）は、ワーカーが待つ側のスレッドのウィンドウ（ビューアの
     /// 代わり）のタイトルを読む間も、送られてくる `WM_GETTEXT` に応じながら待つ（ただ join すると互いに待って止まる）。
-    /// 止まったときは、監視のスレッドが知らせる（テストは戻らない）。
+    /// 止まったときは、止まったことを検出する別のスレッドが知らせる（テストは戻らない）。
     #[test]
     fn waiting_for_worker_answers_its_window_text_request() {
         use std::sync::atomic::AtomicUsize;
