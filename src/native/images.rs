@@ -22,7 +22,7 @@ use std::thread::{self, JoinHandle};
 
 use uuid::Uuid;
 
-use crate::data::Format;
+use crate::data::{CF_DIB_NAME, Format};
 use crate::storage::{LoadedWebp, Storage};
 
 /// 展開・縮小してよい画像の大きさの上限（RGBA に換算したバイト数。約 6,700 万画素）。超える画像は展開せず、
@@ -188,7 +188,7 @@ fn load_limited(storage: &Storage, request: &ImageRequest, limit: u64, use_cache
             }
         }
         ImageSource::Resident(formats) => {
-            fitted_dib(&formats.iter().find(|f| f.format_name == "CF_DIB")?.data, request, limit)?
+            fitted_dib(&formats.iter().find(|f| f.format_name == CF_DIB_NAME)?.data, request, limit)?
         }
     };
     Some(LoadedImage {

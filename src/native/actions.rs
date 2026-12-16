@@ -38,7 +38,7 @@ use windows::core::PCWSTR;
 
 use crate::clipboard::{ClipboardPort, TooLarge};
 use crate::config::Config;
-use crate::data::{Format, utf16_bytes, utf16_text};
+use crate::data::{CF_UNICODETEXT_NAME, Format, utf16_bytes, utf16_text};
 use crate::datacheck::{CleanResult, DataReport};
 use crate::folder_security::FolderReport;
 use crate::ops::{Core, OpError};
@@ -737,13 +737,13 @@ impl<E: Effects> Worker<E> {
     fn transform(&self, id: Uuid, pinned: bool, transform: TextTransform) -> Result<(), Stop> {
         let ticket = self.core.admit()?;
         let entry = self.core.load_for_send_admitted(&ticket, id, pinned)?;
-        let Some(text) = entry.formats.iter().find(|f| f.format_name == "CF_UNICODETEXT") else {
+        let Some(text) = entry.formats.iter().find(|f| f.format_name == CF_UNICODETEXT_NAME) else {
             return Ok(());
         };
         let cfg = crate::config::read(&self.config).tools.text.clone();
         let converted = transform.apply(&utf16_text(&text.data), &cfg);
         let formats =
-            [Format { format_name: "CF_UNICODETEXT".to_string(), format_id: 13, data: utf16_bytes(&converted) }];
+            [Format { format_name: CF_UNICODETEXT_NAME.to_string(), format_id: 13, data: utf16_bytes(&converted) }];
         self.effects.write_text(&self.port, &formats).map_err(Stop::Failed)?;
         drop(ticket);
         Ok(())

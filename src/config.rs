@@ -11,6 +11,8 @@ use std::sync::{PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard};
 
 use serde::{Deserialize, Serialize};
 
+use crate::data::{CF_DIB_NAME, CF_HDROP_NAME, CF_UNICODETEXT_NAME};
+
 // --- 共有の設定のロック ---
 
 /// 共有の設定を読む。ロックが poison していても（書いている途中で panic した）中身を使って続ける（`write` の
@@ -414,19 +416,19 @@ impl Default for Config {
             // 新しく作る設定だけの既定（設定ファイルにある値は変えない）
             format_filters: vec![
                 FormatFilter {
-                    format_name: "CF_UNICODETEXT".to_string(),
+                    format_name: CF_UNICODETEXT_NAME.to_string(),
                     action: FilterAction::Add,
                     save: true,
                     limit_size: DEFAULT_TEXT_LIMIT,
                 },
                 FormatFilter {
-                    format_name: "CF_DIB".to_string(),
+                    format_name: CF_DIB_NAME.to_string(),
                     action: FilterAction::Add,
                     save: true,
                     limit_size: DEFAULT_IMAGE_LIMIT,
                 },
                 FormatFilter {
-                    format_name: "CF_HDROP".to_string(),
+                    format_name: CF_HDROP_NAME.to_string(),
                     action: FilterAction::Add,
                     save: true,
                     limit_size: DEFAULT_FILE_LIST_LIMIT,

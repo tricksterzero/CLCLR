@@ -17,7 +17,7 @@ use std::thread::{self, JoinHandle};
 
 use uuid::Uuid;
 
-use crate::data::{utf16_chars, utf16_text};
+use crate::data::{CF_UNICODETEXT_NAME, utf16_chars, utf16_text};
 use crate::native::model;
 use crate::ops::Core;
 use crate::storage::Storage;
@@ -191,7 +191,7 @@ impl Worker {
         };
         resident
             .iter()
-            .find(|f| f.format_name == "CF_UNICODETEXT")
+            .find(|f| f.format_name == CF_UNICODETEXT_NAME)
             .is_some_and(|f| model::folded_chars_contain(utf16_chars(&f.data), needle))
     }
 }

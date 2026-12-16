@@ -14,7 +14,7 @@ use std::sync::Arc;
 use uuid::Uuid;
 
 use crate::config::{Config, HistoryConfig};
-use crate::data::{Entry, Format};
+use crate::data::{CF_DIB_NAME, Entry, Format};
 use crate::storage::{EntryMeta, Storage, StorageError};
 use crate::store::{self, History, HistoryItem, PinnedNode};
 
@@ -152,18 +152,18 @@ impl EntrySource {
             .meta
             .formats
             .iter()
-            .find(|f| f.format_name == "CF_DIB" && f.blob.ends_with(".webp"))
+            .find(|f| f.format_name == CF_DIB_NAME && f.blob.ends_with(".webp"))
             .map(|f| f.blob.clone());
         if let Some(name) = webp {
             // 欠けている・壊れているときは、厳密な読み込みと同じエラーにする
-            let missing = || StorageError::MissingFormat { format_name: "CF_DIB".to_string() };
+            let missing = || StorageError::MissingFormat { format_name: CF_DIB_NAME.to_string() };
             // CLCLR が書く形で、長さが寸法に見合うものだけ（`Storage::load_webp`。書き出すだけなので大きさの上限は無い）
             let data = self.storage.load_webp(&name, u64::MAX).and_then(|w| w.into_data()).ok_or_else(missing)?;
             return Ok(Some(ImageData::Webp(data)));
         }
         Ok(self
             .load_strict()?
-            .and_then(|entry| entry.formats.into_iter().find(|f| f.format_name == "CF_DIB"))
+            .and_then(|entry| entry.formats.into_iter().find(|f| f.format_name == CF_DIB_NAME))
             .map(|f| ImageData::Dib(f.data)))
     }
 }

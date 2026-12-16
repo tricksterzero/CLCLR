@@ -8,6 +8,12 @@
 use std::time::SystemTime;
 use uuid::Uuid;
 
+// クリップボード形式の名前（`Format::format_name` の値）。history.toml・pinned.toml・config.toml に
+// 書く文字列なので、値を変えると保存済みのデータと合わなくなる。
+pub const CF_UNICODETEXT_NAME: &str = "CF_UNICODETEXT";
+pub const CF_DIB_NAME: &str = "CF_DIB";
+pub const CF_HDROP_NAME: &str = "CF_HDROP";
+
 /// クリップボードの1形式分のデータ。
 /// バイト列は取得時に正規化済み（GDIハンドル等は変換済み）。
 #[derive(Clone)]
@@ -69,10 +75,10 @@ impl Entry {
     /// CF_UNICODETEXT だけを残す（「テキストだけで送る」。ビューアの右クリックとホットキーのメニューで共用）。
     /// テキストが無ければ何も変えず false（呼び出し側が、送らないか全形式で送るかを決める）。
     pub fn retain_text_only(&mut self) -> bool {
-        if !self.formats.iter().any(|f| f.format_name == "CF_UNICODETEXT") {
+        if !self.formats.iter().any(|f| f.format_name == CF_UNICODETEXT_NAME) {
             return false;
         }
-        self.formats.retain(|f| f.format_name == "CF_UNICODETEXT");
+        self.formats.retain(|f| f.format_name == CF_UNICODETEXT_NAME);
         true
     }
 }
@@ -105,9 +111,9 @@ impl EntryKind {
         let (mut dib, mut file, mut text) = (false, false, false);
         for name in names {
             match name {
-                "CF_DIB" => dib = true,
-                "CF_HDROP" => file = true,
-                "CF_UNICODETEXT" => text = true,
+                CF_DIB_NAME => dib = true,
+                CF_HDROP_NAME => file = true,
+                CF_UNICODETEXT_NAME => text = true,
                 _ => {}
             }
         }

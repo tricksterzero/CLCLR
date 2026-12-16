@@ -8,6 +8,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use uuid::Uuid;
 
 use crate::config::HistoryGroupingConfig;
+use crate::data::{CF_DIB_NAME, CF_HDROP_NAME, CF_UNICODETEXT_NAME};
 use crate::menu_draw::TreeGuide;
 use crate::service::HistoryService;
 use crate::storage::EntryMeta;
@@ -110,11 +111,11 @@ impl RowMenu {
         let mut has_other = false;
         for name in names {
             match name {
-                "CF_DIB" => {
+                CF_DIB_NAME => {
                     menu.has_image = true;
                     has_other = true;
                 }
-                "CF_UNICODETEXT" => menu.has_text = true,
+                CF_UNICODETEXT_NAME => menu.has_text = true,
                 _ => has_other = true,
             }
         }
@@ -236,9 +237,9 @@ impl Row {
 /// テキストのプレビューがないエントリの表示名（画像・ファイル等）。
 pub fn format_fallback_label(meta: &EntryMeta) -> String {
     let has = |name: &str| meta.formats.iter().any(|f| f.format_name == name);
-    if has("CF_DIB") {
+    if has(CF_DIB_NAME) {
         "（画像）".to_string()
-    } else if has("CF_HDROP") {
+    } else if has(CF_HDROP_NAME) {
         "（ファイル）".to_string()
     } else {
         "（データ）".to_string()

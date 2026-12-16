@@ -30,7 +30,7 @@ use windows::core::HSTRING;
 use crate::busy::BusyGuard;
 use crate::clipboard::ClipboardWatcher;
 use crate::config::{Config, ConfigIssue, merge_edit};
-use crate::data::{Format, utf16_text};
+use crate::data::{CF_DIB_NAME, CF_HDROP_NAME, CF_UNICODETEXT_NAME, Format, utf16_text};
 use crate::datacheck::{CleanResult, DataReport};
 use crate::folder_security::FolderReport;
 use crate::hotkey::{HotkeyEvent, Hotkeys};
@@ -991,9 +991,9 @@ fn search_candidates(service: &HistoryService, source: Source) -> (Vec<search::C
     let candidates = rows
         .iter()
         .map(|r| {
-            let text = match r.meta.formats.iter().find(|f| f.format_name == "CF_UNICODETEXT") {
+            let text = match r.meta.formats.iter().find(|f| f.format_name == CF_UNICODETEXT_NAME) {
                 Some(f) => TextSource::Blob(f.blob.clone()),
-                None if r.extra_formats.iter().any(|name| name == "CF_UNICODETEXT") => TextSource::Resident,
+                None if r.extra_formats.iter().any(|name| name == CF_UNICODETEXT_NAME) => TextSource::Resident,
                 None => TextSource::None,
             };
             search::Candidate { id: r.meta.id, title: r.meta.title.clone(), text }
@@ -1027,11 +1027,11 @@ fn preview_source(service: &HistoryService, id: Uuid) -> Option<PreviewSource> {
 /// ファイル一覧。テキストとファイル一覧は先頭だけを読み、省略したことを書き添える。画像は
 /// 読み込み元だけを返す（読み込みスレッドが読む）。
 fn build_preview(s: PreviewSource) -> PreviewContent {
-    let resident_text = resident_head(&s.resident, "CF_UNICODETEXT", PREVIEW_TEXT_BYTES);
-    let resident_hdrop = resident_head(&s.resident, "CF_HDROP", PREVIEW_HDROP_BYTES);
+    let resident_text = resident_head(&s.resident, CF_UNICODETEXT_NAME, PREVIEW_TEXT_BYTES);
+    let resident_hdrop = resident_head(&s.resident, CF_HDROP_NAME, PREVIEW_HDROP_BYTES);
     // メモリだけに持つ画像はコピーせず、resident の `Arc` のまま読み込みスレッドへ渡す（大きさの判定と
     // 縮小は読み込みスレッドが行う）
-    let resident_dib = s.resident.iter().any(|f| f.format_name == "CF_DIB");
+    let resident_dib = s.resident.iter().any(|f| f.format_name == CF_DIB_NAME);
     let format = |name: &str| s.meta.formats.iter().find(|f| f.format_name == name);
     // 先頭のコピーと、全体の大きさ（ディスクに書かない形式ならコピーする前の大きさ、ディスクにある形式なら
     // メタデータの大きさ）
@@ -1045,7 +1045,7 @@ fn build_preview(s: PreviewSource) -> PreviewContent {
             }
         }
     };
-    if let Some((data, total_bytes)) = head(resident_text, "CF_UNICODETEXT", PREVIEW_TEXT_BYTES) {
+    if let Some((data, total_bytes)) = head(resident_text, CF_UNICODETEXT_NAME, PREVIEW_TEXT_BYTES) {
         // 全体の文字数は末尾の NUL を除く
         let total_units = (total_bytes as usize / 2).saturating_sub(1);
         let truncated = total_bytes as usize > PREVIEW_TEXT_BYTES;
@@ -1054,10 +1054,10 @@ fn build_preview(s: PreviewSource) -> PreviewContent {
     if resident_dib {
         return PreviewContent::Image(ImageSource::Resident(Arc::clone(&s.resident)));
     }
-    if let Some(f) = format("CF_DIB") {
+    if let Some(f) = format(CF_DIB_NAME) {
         return PreviewContent::Image(ImageSource::Blob(f.blob.clone()));
     }
-    if let Some((data, total_bytes)) = head(resident_hdrop, "CF_HDROP", PREVIEW_HDROP_BYTES) {
+    if let Some((data, total_bytes)) = head(resident_hdrop, CF_HDROP_NAME, PREVIEW_HDROP_BYTES) {
         let truncated = total_bytes as usize > PREVIEW_HDROP_BYTES;
         let mut paths = crate::hdrop::parse_hdrop(&data);
         if truncated {

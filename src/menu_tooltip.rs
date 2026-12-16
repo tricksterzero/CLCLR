@@ -41,6 +41,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 use windows::core::{PCWSTR, w};
 
 use crate::config::MenuTooltipConfig;
+use crate::data::{CF_DIB_NAME, CF_HDROP_NAME, CF_UNICODETEXT_NAME};
 use crate::ops::Core;
 use crate::service::HistoryService;
 use crate::store;
@@ -220,11 +221,11 @@ impl Snapshot {
             resident.iter().find(|f| f.format_name == name).map(|f| f.data[..f.data.len().min(cap)].to_vec())
         };
         Snapshot {
-            resident_text: head("CF_UNICODETEXT", text_read_cap(cfg)),
-            resident_hdrop: head("CF_HDROP", HDROP_READ_CAP),
+            resident_text: head(CF_UNICODETEXT_NAME, text_read_cap(cfg)),
+            resident_hdrop: head(CF_HDROP_NAME, HDROP_READ_CAP),
             resident_dib: resident
                 .iter()
-                .find(|f| f.format_name == "CF_DIB" && f.data.len() <= MAX_FALLBACK_DIB_BYTES)
+                .find(|f| f.format_name == CF_DIB_NAME && f.data.len() <= MAX_FALLBACK_DIB_BYTES)
                 .map(|f| f.data.clone()),
             meta: source.meta,
             storage: source.storage,
@@ -244,12 +245,12 @@ fn build_content(snap: &Snapshot, cfg: &MenuTooltipConfig) -> Option<TooltipCont
 
     let image = load_image(snap);
     // CF_HDROPが壊れていて一覧が作れない場合は、テキストがあればそちらへフォールバックする
-    let files = head(&snap.resident_hdrop, "CF_HDROP", HDROP_READ_CAP)
+    let files = head(&snap.resident_hdrop, CF_HDROP_NAME, HDROP_READ_CAP)
         .map(|data| crate::hdrop::parse_hdrop(&data))
         .filter(|paths| !paths.is_empty())
         .map(|paths| file_list_text(&paths, max_chars, max_lines));
     let text = files.or_else(|| {
-        head(&snap.resident_text, "CF_UNICODETEXT", text_read_cap(cfg))
+        head(&snap.resident_text, CF_UNICODETEXT_NAME, text_read_cap(cfg))
             .map(|data| truncate_tooltip_text(&crate::data::utf16_text(&data), max_chars, max_lines))
             .filter(|t| !t.trim().is_empty())
     });
@@ -276,7 +277,7 @@ fn load_image(snap: &Snapshot) -> Option<TooltipImage> {
     } else if let Some(dib) = &snap.resident_dib {
         crate::dib::dib_to_rgba_scaled(dib, edge)
     } else {
-        let fm = snap.meta.formats.iter().find(|f| f.format_name == "CF_DIB")?;
+        let fm = snap.meta.formats.iter().find(|f| f.format_name == CF_DIB_NAME)?;
         if fm.size > MAX_FALLBACK_DIB_BYTES as u64 {
             return None;
         }

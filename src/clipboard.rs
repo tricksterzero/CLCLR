@@ -29,7 +29,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 use windows::core::{Error as WinError, PCWSTR, Result as WinResult, w};
 
 use crate::config::{Config, FilterAction};
-use crate::data::{Entry, Format};
+use crate::data::{CF_DIB_NAME, CF_HDROP_NAME, CF_UNICODETEXT_NAME, Entry, Format};
 
 // --- Error ---
 
@@ -92,14 +92,14 @@ fn standard_format_name(id: u32) -> Option<&'static str> {
         5 => "CF_DIF",
         6 => "CF_TIFF",
         7 => "CF_OEMTEXT",
-        8 => "CF_DIB",
+        8 => CF_DIB_NAME,
         9 => "CF_PALETTE",
         10 => "CF_PENDATA",
         11 => "CF_RIFF",
         12 => "CF_WAVE",
-        13 => "CF_UNICODETEXT",
+        13 => CF_UNICODETEXT_NAME,
         14 => "CF_ENHMETAFILE",
-        15 => "CF_HDROP",
+        15 => CF_HDROP_NAME,
         16 => "CF_LOCALE",
         17 => "CF_DIBV5",
         _ => return None,

@@ -17,7 +17,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::data::{Entry, Format};
+use crate::data::{CF_DIB_NAME, CF_UNICODETEXT_NAME, Entry, Format};
 use crate::dib;
 use crate::store::{PinnedFolder, PinnedNode};
 use crate::thumb_cache::{ScaledThumb, ThumbCache};
@@ -438,7 +438,7 @@ impl Storage {
     fn save_format_blobs(&self, id: Uuid, i: usize, fmt: &Format, written: &mut Vec<String>) -> Result<FormatMeta> {
         // CF_DIBはWebPロスレスに変換して保存し、読み込み時は拡張子で
         // 復元経路を判別する。対応外・破損DIBは生バイナリにフォールバック
-        let (blob_name, stored, has_webp) = if fmt.format_name == "CF_DIB" {
+        let (blob_name, stored, has_webp) = if fmt.format_name == CF_DIB_NAME {
             match dib::dib_to_webp(&fmt.data) {
                 Ok(webp) => (format!("{id}_{i}.webp"), Cow::Owned(webp), true),
                 Err(_) => (format!("{id}_{i}.bin"), Cow::Borrowed(fmt.data.as_slice()), false),
@@ -605,7 +605,7 @@ impl Storage {
     /// blob の先頭だけを読む）。テキストの形式が無い・読めなければ None。pinned.toml は preview を持たないので、
     /// ピン留めの自動の名前を作り直すときに使う。
     pub(crate) fn load_text_preview(&self, meta: &EntryMeta) -> Option<String> {
-        let text = meta.formats.iter().find(|f| f.format_name == "CF_UNICODETEXT")?;
+        let text = meta.formats.iter().find(|f| f.format_name == CF_UNICODETEXT_NAME)?;
         // 1文字は UTF-16 で最大 2 単位（4 バイト）
         let data = self.load_blob_prefix(&text.blob, PREVIEW_MAX_CHARS * 4).ok()?;
         let format = Format { format_name: text.format_name.clone(), format_id: text.format_id, data };
@@ -872,7 +872,7 @@ mod hash_hex {
 const PREVIEW_MAX_CHARS: usize = 200;
 
 fn text_preview<'a>(formats: impl IntoIterator<Item = &'a Format>) -> Option<String> {
-    let fmt = formats.into_iter().find(|f| f.format_name == "CF_UNICODETEXT")?;
+    let fmt = formats.into_iter().find(|f| f.format_name == CF_UNICODETEXT_NAME)?;
     // 先頭だけを読む（全文をコピーしない。大きなテキストの取り込みのたびに全文の分を余計に使わないため）。
     // 1文字は UTF-16 で最大 2 単位なので、2倍の単位を読めば `PREVIEW_MAX_CHARS` 文字に足りる
     let units: Vec<u16> = fmt

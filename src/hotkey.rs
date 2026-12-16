@@ -41,7 +41,7 @@ use windows::core::{BOOL, Error as WinError, PCWSTR, Result as WinResult, w};
 use crate::busy::BusyGuard;
 use crate::clipboard::ClipboardPort;
 use crate::config::{Config, DoublePressAction, Hotkey, MenuPosition};
-use crate::data::EntryKind;
+use crate::data::{CF_DIB_NAME, CF_HDROP_NAME, EntryKind};
 use crate::icons;
 use crate::menu_draw::{self, MenuImage, PopupMenu, escape_menu_text};
 use crate::menu_tooltip;
@@ -444,9 +444,9 @@ fn accel_prefix(ordinal: usize) -> String {
 fn menu_label(meta: &EntryMeta) -> String {
     let base = meta.title.clone().or_else(|| meta.preview.clone()).unwrap_or_else(|| {
         let has = |name: &str| meta.formats.iter().any(|f| f.format_name == name);
-        if has("CF_DIB") {
+        if has(CF_DIB_NAME) {
             "（画像）".to_string()
-        } else if has("CF_HDROP") {
+        } else if has(CF_HDROP_NAME) {
             "（ファイル）".to_string()
         } else {
             "（データ）".to_string()
