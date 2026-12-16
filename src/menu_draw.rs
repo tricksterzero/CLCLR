@@ -215,6 +215,10 @@ fn icon_bitmap(rgba: &[u8], size: i32) -> Option<Thumbnail> {
 
 /// 項目のデータと描画の材料（`PopupMenu`・`MenuBar` が持つ）。
 struct ItemStore {
+    #[expect(
+        clippy::vec_box,
+        reason = "項目のアドレスをメニューの itemData に渡すので、Vec が伸びても中身を動かさない"
+    )]
     items: Vec<Box<ItemData>>,
     resources: Rc<MenuResources>,
     /// 作ったアイコン（素材の先頭のアドレス → ビットマップ）。行ごとに作らず共有する（履歴の階層表示では
@@ -238,8 +242,8 @@ impl ItemStore {
         Some(icon)
     }
 
-    /// 項目のデータを作り、そのアドレスを返す（`Box` の中身は動かない）。
-    fn push(&mut self, kind: ItemKind, text: &str, image: Option<MenuImage<'_>>) -> PCWSTR {
+    /// 項目のデータを作り、そのアドレスを返す（`Box` の中身は動かない）。`guide` は文字の手前に描くツリーの線。
+    fn push(&mut self, kind: ItemKind, text: &str, image: Option<MenuImage<'_>>, guide: &[TreeGuide]) -> PCWSTR {
         let (thumbnail, icon) = match image {
             Some(MenuImage::Thumbnail { width, height, bgra }) => (Thumbnail::from_bgra(width, height, bgra), None),
             Some(MenuImage::Icon(rgba)) => (None, self.icon(rgba)),
@@ -250,7 +254,7 @@ impl ItemStore {
             text: text.encode_utf16().collect(),
             thumbnail,
             icon,
-            guide: Vec::new(),
+            guide: guide.to_vec(),
             resources: Rc::clone(&self.resources),
         });
         let ptr = PCWSTR(&*data as *const ItemData as *const u16);
@@ -258,6 +262,7 @@ impl ItemStore {
         ptr
     }
 
+    /// コマンドを足す。`guide` は文字の手前に描くツリーの線（左の段から。無ければ空）。
     fn append_command(
         &mut self,
         target: HMENU,
@@ -265,29 +270,14 @@ impl ItemStore {
         text: &str,
         flags: MENU_ITEM_FLAGS,
         image: Option<MenuImage<'_>>,
-    ) -> WinResult<()> {
-        let data = self.push(ItemKind::Command, text, image);
-        unsafe { AppendMenuW(target, flags | MF_OWNERDRAW, id, data) }
-    }
-
-    /// 文字の手前にツリーの線（`guide`）を描くコマンドを足す。
-    fn append_guided_command(
-        &mut self,
-        target: HMENU,
-        id: usize,
-        text: &str,
-        flags: MENU_ITEM_FLAGS,
         guide: &[TreeGuide],
     ) -> WinResult<()> {
-        let data = self.push(ItemKind::Command, text, None);
-        if let Some(item) = self.items.last_mut() {
-            item.guide = guide.to_vec();
-        }
+        let data = self.push(ItemKind::Command, text, image, guide);
         unsafe { AppendMenuW(target, flags | MF_OWNERDRAW, id, data) }
     }
 
     fn append_separator(&mut self, target: HMENU) -> WinResult<()> {
-        let data = self.push(ItemKind::Separator, "", None);
+        let data = self.push(ItemKind::Separator, "", None, &[]);
         unsafe { AppendMenuW(target, MF_OWNERDRAW | MF_SEPARATOR, 0, data) }
     }
 }
@@ -333,7 +323,7 @@ impl PopupMenu {
         image: Option<MenuImage<'_>>,
     ) {
         // 足せなかった行はメニューに出ないだけ（ポップアップは出すたびに作り直す）
-        let _ = self.store.append_command(target, id, text, flags, image);
+        let _ = self.store.append_command(target, id, text, flags, image, &[]);
     }
 
     /// `append_command` と同じく、文字の手前にツリーの線（`guide`、左の段から）を描くコマンドを足す。
@@ -345,7 +335,7 @@ impl PopupMenu {
         flags: MENU_ITEM_FLAGS,
         guide: &[TreeGuide],
     ) {
-        let _ = self.store.append_guided_command(target, id, text, flags, guide);
+        let _ = self.store.append_command(target, id, text, flags, None, guide);
     }
 
     pub(crate) fn append_separator(&mut self, target: HMENU) {
@@ -362,7 +352,7 @@ impl PopupMenu {
     /// `add_submenu` と同じ。
     pub(crate) fn add_submenu_to(&mut self, parent: HMENU, text: &str, icon: Option<&'static [u8]>) -> Option<HMENU> {
         let sub = unsafe { CreatePopupMenu() }.ok()?;
-        let data = self.store.push(ItemKind::Submenu, text, icon.map(MenuImage::Icon));
+        let data = self.store.push(ItemKind::Submenu, text, icon.map(MenuImage::Icon), &[]);
         unsafe {
             if AppendMenuW(parent, MF_OWNERDRAW | MF_POPUP, sub.0 as usize, data).is_err() {
                 let _ = DestroyMenu(sub);
@@ -434,7 +424,7 @@ impl MenuBar {
         text: &str,
         flags: MENU_ITEM_FLAGS,
     ) -> WinResult<()> {
-        self.store.append_command(target, id, text, flags, None)
+        self.store.append_command(target, id, text, flags, None, &[])
     }
 
     pub(crate) fn append_separator(&mut self, target: HMENU) -> WinResult<()> {
@@ -689,13 +679,9 @@ unsafe fn paint(data: &ItemData, hdc: HDC, rc: RECT, state: u32) {
             draw_thumbnail(hdc, icon, x, y, size, size);
         } else if state & ODS_CHECKED.0 != 0 {
             let size = scale(CHECK_COLUMN, dpi).min(rc.bottom - rc.top);
-            let check = RECT {
-                left: column.left + (res.left_column - size) / 2,
-                top: rc.top + (rc.bottom - rc.top - size) / 2,
-                right: column.left + (res.left_column - size) / 2 + size,
-                bottom: rc.top + (rc.bottom - rc.top - size) / 2 + size,
-            };
-            draw_check(hdc, check, text_color);
+            let left = column.left + (res.left_column - size) / 2;
+            let top = rc.top + (rc.bottom - rc.top - size) / 2;
+            draw_check(hdc, RECT { left, top, right: left + size, bottom: top + size }, text_color);
         }
         SetBkMode(hdc, TRANSPARENT);
         SetTextColor(hdc, text_color);
@@ -854,11 +840,11 @@ fn resolve_menu_char(keys: &[Option<char>], hilite: Option<usize>, ch: char) -> 
         return MenuCharAnswer::None;
     }
     let start = hilite.map_or(0, |h| h + 1);
-    let hits: Vec<usize> = (0..n).map(|k| (start + k) % n).filter(|&i| keys[i] == Some(ch)).collect();
-    match hits.as_slice() {
-        [] => MenuCharAnswer::None,
-        [only] => MenuCharAnswer::Execute(*only),
-        [first, ..] => MenuCharAnswer::Select(*first),
+    let mut hits = (0..n).map(|k| (start + k) % n).filter(|&i| keys[i] == Some(ch));
+    match (hits.next(), hits.next()) {
+        (None, _) => MenuCharAnswer::None,
+        (Some(only), None) => MenuCharAnswer::Execute(only),
+        (Some(first), Some(_)) => MenuCharAnswer::Select(first),
     }
 }
 
@@ -869,9 +855,7 @@ fn resolve_menu_char(keys: &[Option<char>], hilite: Option<usize>, ch: char) -> 
 /// # Safety
 /// 自前描画の項目の `itemData` は、このモジュールの `PopupMenu` が作った `ItemData` であること。
 pub(crate) unsafe fn on_menu_char(wparam: WPARAM, lparam: LPARAM) -> Option<LRESULT> {
-    let Some(ch) = char::from_u32((wparam.0 & 0xFFFF) as u32) else {
-        return None;
-    };
+    let ch = char::from_u32((wparam.0 & 0xFFFF) as u32)?;
     let menu = HMENU(lparam.0 as *mut _);
     let count = unsafe { GetMenuItemCount(Some(menu)) };
     if count <= 0 {
@@ -1193,8 +1177,9 @@ mod tests {
         menu.append_command(root, 2, "&2 two", MF_GRAYED, None);
         menu.append_command(root, 3, "&3 three", MENU_ITEM_FLAGS(0), None);
         let ask = |c: char| unsafe { on_menu_char(WPARAM(c as usize | (0x10 << 16)), LPARAM(root.0 as isize)) };
-        assert_eq!(ask('1'), Some(LRESULT(((MNC_EXECUTE << 16) | 0) as isize)));
-        assert_eq!(ask('3'), Some(LRESULT(((MNC_EXECUTE << 16) | 3) as isize)));
+        let execute = |pos: u32| Some(LRESULT(((MNC_EXECUTE << 16) | pos) as isize));
+        assert_eq!(ask('1'), execute(0));
+        assert_eq!(ask('3'), execute(3));
         assert_eq!(ask('2'), Some(LRESULT(0)), "灰色の項目を候補にした");
 
         let standard = unsafe { CreatePopupMenu() }.unwrap();
