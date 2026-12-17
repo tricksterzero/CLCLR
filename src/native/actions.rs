@@ -22,9 +22,9 @@
 use std::fmt;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::Receiver;
-use std::sync::{Arc, Mutex, RwLock};
+use std::sync::{Arc, Mutex, MutexGuard, RwLock};
 use std::thread::{self, JoinHandle};
 
 use uuid::Uuid;
@@ -267,13 +267,18 @@ impl FailureSink {
         Self { state: Arc::new(Mutex::new(SinkState { open: true, queue: Vec::new() })), notify: Arc::new(notify) }
     }
 
+    /// 状態のロックを取る（ほかのスレッドのパニックで poison していても取る）。
+    fn state(&self) -> MutexGuard<'_, SinkState> {
+        self.state.lock().unwrap_or_else(|p| p.into_inner())
+    }
+
     pub fn report(&self, failure: ActionFailure) {
         self.post(Notice::Failure(failure));
     }
 
     /// 通知を積んでビューアを起こす（閉じた後はログに書くだけ）。
     pub fn post(&self, notice: Notice) {
-        let mut state = self.state.lock().unwrap_or_else(|p| p.into_inner());
+        let mut state = self.state();
         if state.open {
             state.queue.push(notice);
             (self.notify)();
@@ -284,13 +289,13 @@ impl FailureSink {
 
     /// 積まれた通知を届いた順に取り出す（メインスレッドの起床で呼ぶ）。
     pub fn drain(&self) -> Vec<Notice> {
-        std::mem::take(&mut self.state.lock().unwrap_or_else(|p| p.into_inner()).queue)
+        std::mem::take(&mut self.state().queue)
     }
 
     /// ビューアを起こすだけ（ピン留め・削除が成功したとき、一覧を作り直させる）。閉じた後は
     /// 何もしない（破棄したウィンドウへ起床を投稿しない。`report` と同じロックの中で判定する）。
     pub fn wake(&self) {
-        let state = self.state.lock().unwrap_or_else(|p| p.into_inner());
+        let state = self.state();
         if state.open {
             (self.notify)();
         }
@@ -298,7 +303,7 @@ impl FailureSink {
 
     /// 閉じる。まだ取り出されていない通知を返す（呼び出し側がログに書く）。
     pub fn close(&self) -> Vec<Notice> {
-        let mut state = self.state.lock().unwrap_or_else(|p| p.into_inner());
+        let mut state = self.state();
         state.open = false;
         std::mem::take(&mut state.queue)
     }
@@ -390,7 +395,7 @@ fn capture_panic_message(stopped: &windows::core::Result<()>, log: &Path) -> Str
 /// 同時に起動中の「関連付けで開く」の数。
 #[derive(Default)]
 struct ShellSlots {
-    in_use: Mutex<usize>,
+    in_use: AtomicUsize,
 }
 
 /// 起動の枠1つ。破棄で返す（Shell スレッドの終わり・生成の失敗・パニックでも）。
@@ -401,18 +406,16 @@ pub struct ShellSlot {
 impl ShellSlots {
     /// 空きがあれば枠を取る。空きを待たない。
     fn try_acquire(self: &Arc<Self>) -> Option<ShellSlot> {
-        let mut in_use = self.in_use.lock().unwrap_or_else(|p| p.into_inner());
-        if *in_use >= MAX_SHELL_LAUNCHES {
-            return None;
-        }
-        *in_use += 1;
+        self.in_use
+            .try_update(Ordering::SeqCst, Ordering::SeqCst, |n| (n < MAX_SHELL_LAUNCHES).then_some(n + 1))
+            .ok()?;
         Some(ShellSlot { slots: Arc::clone(self) })
     }
 }
 
 impl Drop for ShellSlot {
     fn drop(&mut self) {
-        *self.slots.in_use.lock().unwrap_or_else(|p| p.into_inner()) -= 1;
+        self.slots.in_use.fetch_sub(1, Ordering::SeqCst);
     }
 }
 
@@ -476,8 +479,8 @@ impl Effects for SystemEffects {
     }
 
     fn launch(&self, path: PathBuf, action: ShellAction, slot: ShellSlot, sink: FailureSink) -> Result<(), String> {
-        let open = match action {
-            ShellAction::Open => open_with_association as fn(&Path) -> Result<(), String>,
+        let open: fn(&Path) -> Result<(), String> = match action {
+            ShellAction::Open => open_with_association,
             ShellAction::Reveal => reveal_in_folder,
         };
         thread::Builder::new()
@@ -539,10 +542,15 @@ fn shell_execute_info(file: &[u16]) -> SHELLEXECUTEINFOW {
     }
 }
 
-fn open_with_association(path: &Path) -> Result<(), String> {
+/// パスを NUL で終わる UTF-16 にする（Win32 の API に渡すため）。
+fn wide_path(path: &Path) -> Vec<u16> {
     use std::os::windows::ffi::OsStrExt;
+    path.as_os_str().encode_wide().chain([0]).collect()
+}
+
+fn open_with_association(path: &Path) -> Result<(), String> {
     let _com = ComApartment::init()?;
-    let wide: Vec<u16> = path.as_os_str().encode_wide().chain([0]).collect();
+    let wide = wide_path(path);
     let mut info = shell_execute_info(&wide);
     // OS のメッセージだけで理由が分かる（「関連付けられたアプリがありません」など。見出しと重ねない）
     unsafe { ShellExecuteExW(&mut info) }.map_err(|e| e.to_string())
@@ -552,9 +560,8 @@ fn open_with_association(path: &Path) -> Result<(), String> {
 /// SHOpenFolderAndSelectItems: 呼ぶ前に COM の初期化が要る。`cidl` が 0 なら、`pidlFolder` の項目の親の
 /// フォルダを開いてその項目を選ぶ）。
 fn reveal_in_folder(path: &Path) -> Result<(), String> {
-    use std::os::windows::ffi::OsStrExt;
     let _com = ComApartment::init()?;
-    let wide: Vec<u16> = path.as_os_str().encode_wide().chain([0]).collect();
+    let wide = wide_path(path);
     let pidl = unsafe { ILCreateFromPathW(PCWSTR(wide.as_ptr())) };
     if pidl.is_null() {
         return Err("ファイルの場所を取得できません".to_string());
@@ -1414,10 +1421,10 @@ mod tests {
         let written = std::fs::read_dir(&h.temp).map(|d| d.count()).unwrap_or(0);
         assert_eq!(written, 0, "空きが無いのに一時ファイルを書いた");
         drop(held);
-        assert_eq!(*worker.slots.in_use.lock().unwrap(), 0);
+        assert_eq!(worker.slots.in_use.load(Ordering::SeqCst), 0);
         worker.handle(Action::OpenImage { id, pinned: false });
         assert_eq!(h.fake.calls().len(), 1);
-        assert_eq!(*worker.slots.in_use.lock().unwrap(), 0);
+        assert_eq!(worker.slots.in_use.load(Ordering::SeqCst), 0);
     }
 
     #[test]
@@ -1427,7 +1434,7 @@ mod tests {
         let worker = h.worker();
         worker.handle(Action::OpenImage { id: front_id(&h.core), pinned: false });
         assert_eq!(h.failures().len(), 1);
-        assert_eq!(*worker.slots.in_use.lock().unwrap(), 0);
+        assert_eq!(worker.slots.in_use.load(Ordering::SeqCst), 0);
     }
 
     /// Shell スレッドの中の失敗（COM の初期化・起動）は通知され、枠は返る。
@@ -1440,7 +1447,7 @@ mod tests {
             Err("COM を初期化できません（テスト）".to_string())
         });
         assert_eq!(sink.drain().len(), 1);
-        assert_eq!(*slots.in_use.lock().unwrap(), 0);
+        assert_eq!(slots.in_use.load(Ordering::SeqCst), 0);
         // 書き出してフォルダで表示の失敗は、その種類で知らせる
         let slot = slots.try_acquire().unwrap();
         shell_thread_body(Path::new("x.webp"), ShellAction::Reveal.failure_kind(), slot, &sink, |_| {
@@ -1450,7 +1457,7 @@ mod tests {
             failures_of(sink.drain()).iter().map(|f| f.kind).collect::<Vec<_>>(),
             [ActionKind::OpenImageLocation]
         );
-        assert_eq!(*slots.in_use.lock().unwrap(), 0);
+        assert_eq!(slots.in_use.load(Ordering::SeqCst), 0);
     }
 
     #[test]
