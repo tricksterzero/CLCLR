@@ -1,6 +1,8 @@
 //! 履歴に項目を足したときの追加音（C版 CLCL の tool_utl「音を鳴らす」の統合）。鳴らすかは呼び出し側が決める
 //! （`Core::capture` が、設定の `history.sound_on_add` を見て、項目を足した直後に呼ぶ）。
 
+use std::os::windows::ffi::OsStrExt;
+use std::path::{Component, Path, PathBuf};
 use std::sync::Mutex;
 
 /// 追加音を鳴らす（監視のワーカーのスレッドから呼ばれる）。ファイル未指定・再生失敗時はシステム音にフォールバック
@@ -20,7 +22,6 @@ pub fn play_add_sound(sound_file: &str) {
     let played = match sound_file_path(sound_file) {
         None => false,
         Some(path) => {
-            use std::os::windows::ffi::OsStrExt;
             let mut buf = SOUND_BUF.lock().unwrap_or_else(|p| p.into_inner());
             *buf = path.as_os_str().encode_wide().chain([0]).collect();
             unsafe { PlaySoundW(PCWSTR(buf.as_ptr()), None, SND_FILENAME | SND_ASYNC | SND_NODEFAULT) }.as_bool()
@@ -35,8 +36,7 @@ pub fn play_add_sound(sound_file: &str) {
 /// からのパスにする（PlaySound は相対の名前を、作業フォルダのほか Windows のフォルダ・PATH・ネットワークに割り当てた
 /// フォルダからも探すので、絶対パスにしてから鳴らす）。ルートからの相対（`\a.wav`）・ドライブの中の相対（`C:a.wav`）は、
 /// 作業フォルダから絶対パスにする。空・絶対パスにできないときは None。
-fn sound_file_path(sound_file: &str) -> Option<std::path::PathBuf> {
-    use std::path::{Component, Path};
+fn sound_file_path(sound_file: &str) -> Option<PathBuf> {
     if sound_file.is_empty() {
         return None;
     }
