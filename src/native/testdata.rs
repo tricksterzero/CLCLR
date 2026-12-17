@@ -11,8 +11,11 @@
 //! 出力先には `config.toml`（1,000件を保持する設定。監視・起動時同期・ホットキーは切る）も書く。
 //! 出力先が空でない場合は何もしない（既存データへの追記や上書きを避ける）。
 
+use std::path::PathBuf;
 use std::sync::{Arc, RwLock};
 use std::time::{Duration, SystemTime};
+
+use uuid::Uuid;
 
 use crate::config::Config;
 use crate::data::{Entry, Format, utf16_bytes};
@@ -138,7 +141,7 @@ fn formats_for(i: usize, rng: &mut Lcg) -> Vec<Format> {
         _ if i % 16 == 3 => {
             let sizes = [(16, 16), (64, 48), (200, 150), (800, 600), (1920, 1080)];
             let (w, h) = sizes[(i / 16) % sizes.len()];
-            vec![dib(w, h, i as u32, (i / 16) % 3 == 0)]
+            vec![dib(w, h, i as u32, (i / 16).is_multiple_of(3))]
         }
         // 50件ごとにファイル一覧
         _ if i % 50 == 11 => {
@@ -169,7 +172,7 @@ fn formats_for(i: usize, rng: &mut Lcg) -> Vec<Format> {
 #[test]
 #[ignore = "検証用データを生成するときだけ手動で実行する（CLCLR_GEN_DIR が必要）"]
 fn generate_test_data() {
-    let dir = std::path::PathBuf::from(std::env::var_os("CLCLR_GEN_DIR").expect("CLCLR_GEN_DIR に出力先を指定する"));
+    let dir = PathBuf::from(std::env::var_os("CLCLR_GEN_DIR").expect("CLCLR_GEN_DIR に出力先を指定する"));
     if dir.exists() && std::fs::read_dir(&dir).unwrap().next().is_some() {
         panic!("出力先 {} が空でない（既存データを守るため中止）", dir.display());
     }
@@ -195,25 +198,14 @@ fn generate_test_data() {
     for id in &ids {
         core.pin(*id, None).unwrap();
     }
+    let folder = |title: &str, children: Vec<PinnedNode>| {
+        PinnedNode::Folder(PinnedFolder { id: Uuid::new_v4(), title: title.to_string(), children })
+    };
     let mut items: Vec<PinnedNode> = core.read(|s| s.pinned().to_vec()).unwrap();
     let nested: Vec<PinnedNode> = items.drain(..3).collect();
-    let work: Vec<PinnedNode> = items.drain(..4).collect();
-    let mut work_children = work;
-    work_children.push(PinnedNode::Folder(PinnedFolder {
-        id: uuid::Uuid::new_v4(),
-        title: "テンプレート".to_string(),
-        children: nested,
-    }));
-    let mut root = vec![PinnedNode::Folder(PinnedFolder {
-        id: uuid::Uuid::new_v4(),
-        title: "仕事".to_string(),
-        children: work_children,
-    })];
-    root.push(PinnedNode::Folder(PinnedFolder {
-        id: uuid::Uuid::new_v4(),
-        title: "空のフォルダ".to_string(),
-        children: Vec::new(),
-    }));
+    let mut work: Vec<PinnedNode> = items.drain(..4).collect();
+    work.push(folder("テンプレート", nested));
+    let mut root = vec![folder("仕事", work), folder("空のフォルダ", Vec::new())];
     root.extend(items); // 残り5件はルート直下
     // `Core::create_folder` は作ったフォルダの ID を返さず、入れ子の振り分けを組みにくいので、pinned.toml へ
     // 直接書く（最後の保存は履歴のインデックスだけを書くので、この pinned.toml はそのまま残る）
