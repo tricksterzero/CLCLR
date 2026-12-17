@@ -22,6 +22,7 @@ pub enum TempPlace {
     DataDir,
 }
 
+/// 書き込みの途中で残った一時ファイル。
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TempFile {
     pub place: TempPlace,
