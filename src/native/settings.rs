@@ -27,10 +27,10 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{EnableWindow, GetKeyState, Set
 use windows::Win32::UI::WindowsAndMessaging::{
     BM_GETCHECK, BM_SETCHECK, BN_CLICKED, CB_ADDSTRING, CB_GETCURSEL, CB_SETCURSEL, CBN_SELCHANGE, CreateDialogParamW,
     DestroyWindow, EN_CHANGE, GetClientRect, GetDlgItem, GetParent, GetWindowLongPtrW, GetWindowRect,
-    GetWindowTextLengthW, GetWindowTextW, IsChild, IsDialogMessageW, IsWindow, MSG, PostMessageW, SW_HIDE, SW_SHOW,
-    SWP_NOACTIVATE, SendMessageW, SetForegroundWindow, SetWindowLongPtrW, SetWindowPos, SetWindowTextW, ShowWindow,
-    WINDOW_LONG_PTR_INDEX, WM_APP, WM_CLOSE, WM_COMMAND, WM_DPICHANGED, WM_INITDIALOG, WM_KEYDOWN, WM_NCDESTROY,
-    WM_NOTIFY,
+    GetWindowTextLengthW, GetWindowTextW, IDCANCEL, IDOK, IsChild, IsDialogMessageW, IsWindow, MSG, PostMessageW,
+    SW_HIDE, SW_SHOW, SWP_NOACTIVATE, SendMessageW, SetForegroundWindow, SetWindowLongPtrW, SetWindowPos,
+    SetWindowTextW, ShowWindow, WINDOW_LONG_PTR_INDEX, WM_APP, WM_CLOSE, WM_COMMAND, WM_DPICHANGED, WM_INITDIALOG,
+    WM_KEYDOWN, WM_NCDESTROY, WM_NOTIFY,
 };
 use windows::core::{PCWSTR, PWSTR};
 
@@ -838,7 +838,7 @@ impl Drop for SettingsWindow {
 /// 今の設定画面のウィンドウ（無ければ None）。
 pub fn active_dialog() -> Option<HWND> {
     let raw = ACTIVE.with(Cell::get);
-    (raw != 0).then(|| HWND(raw as *mut _))
+    (raw != 0).then_some(HWND(raw as *mut _))
 }
 
 /// `msg` が設定画面かその子孫宛てなら、その設定画面。
@@ -895,19 +895,21 @@ fn set_text(page: HWND, id: i32, text: &str) {
     }
 }
 
-fn get_text(page: HWND, id: i32) -> String {
-    let Some(ctl) = item(page, id) else {
-        return String::new();
-    };
-    let len = unsafe { GetWindowTextLengthW(ctl) } as usize;
+/// ウィンドウの文字を読む。
+fn window_text(hwnd: HWND) -> String {
+    let len = unsafe { GetWindowTextLengthW(hwnd) } as usize;
     let mut buf = vec![0u16; len + 1];
-    let n = unsafe { GetWindowTextW(ctl, &mut buf) } as usize;
+    let n = unsafe { GetWindowTextW(hwnd, &mut buf) } as usize;
     String::from_utf16_lossy(&buf[..n])
+}
+
+fn get_text(page: HWND, id: i32) -> String {
+    item(page, id).map(window_text).unwrap_or_default()
 }
 
 /// 入力欄を入力できる・できないにする。すぐ前の見出し（アクセスキーを持つ静的文字。`settings.rc` では見出しを
 /// 入力欄のすぐ前に置く）も合わせる: 灰色の欄を指すアクセスキーを押すと、ダイアログはその先の入力できる項目を探し、
-/// 親の OK まで進んで押してしまう（ユーザーの実機の報告とテストで確認）。灰色の見出しはアクセスキーで選ばれない。
+/// 親の OK まで進んで押してしまう（テストで確かめている）。灰色の見出しはアクセスキーで選ばれない。
 fn enable_field(page: HWND, id: i32, on: bool) {
     use windows::Win32::UI::WindowsAndMessaging::{GW_HWNDPREV, GetClassNameW, GetWindow};
     let Some(ctl) = item(page, id) else {
@@ -921,12 +923,7 @@ fn enable_field(page: HWND, id: i32, on: bool) {
     };
     let mut class = [0u16; 16];
     let n = unsafe { GetClassNameW(prev, &mut class) } as usize;
-    let len = unsafe { GetWindowTextLengthW(prev) } as usize;
-    let mut buf = vec![0u16; len + 1];
-    let m = unsafe { GetWindowTextW(prev, &mut buf) } as usize;
-    if String::from_utf16_lossy(&class[..n]).eq_ignore_ascii_case("Static")
-        && String::from_utf16_lossy(&buf[..m]).contains("(&")
-    {
+    if String::from_utf16_lossy(&class[..n]).eq_ignore_ascii_case("Static") && window_text(prev).contains("(&") {
         unsafe {
             let _ = EnableWindow(prev, on);
         }
@@ -1470,10 +1467,10 @@ fn show_issues(dialog: HWND, pages: &[HWND], issues: &[ConfigIssue]) {
         return;
     };
     select_page(dialog, place.page);
-    if let (Some(row), Some(rl), Some(ctx)) = (first.row, row_list(place.page), unsafe { ctx_ref(dialog) }) {
-        if row < ctx.row_count(rl.page) {
-            select_issue_row(ctx, rl, row);
-        }
+    if let (Some(row), Some(rl), Some(ctx)) = (first.row, row_list(place.page), unsafe { ctx_ref(dialog) })
+        && row < ctx.row_count(rl.page)
+    {
+        select_issue_row(ctx, rl, row);
     }
     let page = pages[place.page];
     let target = match place.enabler {
@@ -1641,11 +1638,12 @@ unsafe extern "system" fn settings_proc(dialog: HWND, msg: u32, wparam: WPARAM, 
             }
             WM_NOTIFY => {
                 let hdr = &*(lparam.0 as *const NMHDR);
-                if hdr.idFrom as i32 == IDC_SET_TAB && hdr.code == TCN_SELCHANGE {
-                    if let Some(tab) = item(dialog, IDC_SET_TAB) {
-                        let index = SendMessageW(tab, TCM_GETCURSEL, None, None).0.max(0) as usize;
-                        select_page(dialog, index);
-                    }
+                if hdr.idFrom as i32 == IDC_SET_TAB
+                    && hdr.code == TCN_SELCHANGE
+                    && let Some(tab) = item(dialog, IDC_SET_TAB)
+                {
+                    let index = SendMessageW(tab, TCM_GETCURSEL, None, None).0.max(0) as usize;
+                    select_page(dialog, index);
                 }
                 0
             }
@@ -1653,11 +1651,11 @@ unsafe extern "system" fn settings_proc(dialog: HWND, msg: u32, wparam: WPARAM, 
                 let id = (wparam.0 & 0xFFFF) as i32;
                 let code = ((wparam.0 >> 16) & 0xFFFF) as u32;
                 if code == BN_CLICKED || code == 0 {
-                    if id == windows::Win32::UI::WindowsAndMessaging::IDOK.0 {
+                    if id == IDOK.0 {
                         press_ok(dialog);
                         return 1;
                     }
-                    if id == windows::Win32::UI::WindowsAndMessaging::IDCANCEL.0 {
+                    if id == IDCANCEL.0 {
                         request_close(dialog);
                         return 1;
                     }
@@ -1746,15 +1744,16 @@ unsafe extern "system" fn page_proc(page: HWND, msg: u32, wparam: WPARAM, lparam
             }
             WM_NOTIFY => {
                 let hdr = &*(lparam.0 as *const NMHDR);
-                if let (Some(rl), Some(ctx)) = (row_list(index()), ctx()) {
-                    if hdr.idFrom as i32 == rl.list && hdr.code == LVN_ITEMCHANGED {
-                        let nm = &*(lparam.0 as *const NMLISTVIEW);
-                        let selection_changed = (nm.uChanged.0 & LVIF_STATE.0) != 0
-                            && ((nm.uNewState ^ nm.uOldState) & LVIS_SELECTED.0) != 0;
-                        // 行番号は通知のものを使わず、確定した選択を読む（fill_editor）
-                        if selection_changed && !ctx.suppress.get() {
-                            fill_editor(ctx, rl);
-                        }
+                if let (Some(rl), Some(ctx)) = (row_list(index()), ctx())
+                    && hdr.idFrom as i32 == rl.list
+                    && hdr.code == LVN_ITEMCHANGED
+                {
+                    let nm = &*(lparam.0 as *const NMLISTVIEW);
+                    let selection_changed =
+                        (nm.uChanged.0 & LVIF_STATE.0) != 0 && ((nm.uNewState ^ nm.uOldState) & LVIS_SELECTED.0) != 0;
+                    // 行番号は通知のものを使わず、確定した選択を読む（fill_editor）
+                    if selection_changed && !ctx.suppress.get() {
+                        fill_editor(ctx, rl);
                     }
                 }
                 0
@@ -2321,7 +2320,9 @@ mod tests {
     #[test]
     fn ok_errors_are_shown_and_window_stays_open() {
         let _gui = crate::tray::lock_gui_resource_tests();
-        let cases: [(fn() -> Result<(), ApplyError>, &str); 3] = [
+        /// 反映の結果を返す関数（テストのケース）。
+        type ApplyResult = fn() -> Result<(), ApplyError>;
+        let cases: [(ApplyResult, &str); 3] = [
             (|| Err(ApplyError::Save("ふさがっている".into())), "設定を保存できませんでした: ふさがっている"),
             (|| Err(ApplyError::Busy), "今は反映できません"),
             (
@@ -2969,8 +2970,7 @@ mod tests {
     fn capture_total_limit_field_shows_size_and_is_read_on_ok() {
         use windows::Win32::UI::Input::KeyboardAndMouse::GetFocus;
         let _gui = crate::tray::lock_gui_resource_tests();
-        let mut base = Config::default();
-        base.capture_total_limit = 1024 * 1024;
+        let base = Config { capture_total_limit: 1024 * 1024, ..Config::default() };
         let h = Harness::open(base, || Ok(()));
         unsafe {
             let _ = SetForegroundWindow(h.dialog);
@@ -3048,8 +3048,8 @@ mod tests {
         assert_eq!(h.closed.get(), 1);
     }
 
-    /// 灰色の欄を指す見出しのアクセスキーを押しても、OK にならず（ウィンドウが閉じない）、チェックも変わらない（ユーザーの
-    /// 実機の報告: 行を選んでいないときの Alt+N で設定画面が閉じた）。全ページで、次の欄が灰色の見出しをすべて試す。
+    /// 灰色の欄を指す見出しのアクセスキーを押しても、OK にならず（ウィンドウが閉じない）、チェックも変わらない（例: 行を
+    /// 選んでいないときの Alt+N で設定画面が閉じていた）。全ページで、次の欄が灰色の見出しをすべて試す。
     #[test]
     fn access_key_of_label_before_disabled_field_does_nothing() {
         use windows::Win32::UI::Input::KeyboardAndMouse::IsWindowEnabled;
