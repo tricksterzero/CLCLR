@@ -360,7 +360,7 @@ pub(super) unsafe fn render_drag_image(hwnd: HWND, ctx: &WindowCtx, look: &DragL
     let m = ctx.metrics.borrow();
     let (icon, pad) = (m.icon_size, m.pad);
     unsafe {
-        let max_label = crate::menu_tooltip::scale_for_dpi(DRAG_LABEL_MAX, GetDpiForWindow(hwnd));
+        let max_label = menu_tooltip::scale_for_dpi(DRAG_LABEL_MAX, GetDpiForWindow(hwnd));
         let screen = GetDC(Some(hwnd));
         let mem = CreateCompatibleDC(Some(screen));
         let old_font = SelectObject(mem, m.bold_font.into());
@@ -407,7 +407,7 @@ pub(super) unsafe fn render_drag_image(hwnd: HWND, ctx: &WindowCtx, look: &DragL
 /// カーソルから行の高さの半分（と線の太さ）までの所に出るので、絵がその線に重ならないようにする。
 pub(super) fn drag_image_origin(hwnd: HWND, ctx: &WindowCtx, cursor: POINT) -> (i32, i32) {
     let m = ctx.metrics.borrow();
-    let dx = crate::menu_tooltip::scale_for_dpi(DRAG_IMAGE_OFFSET_X, unsafe { GetDpiForWindow(hwnd) });
+    let dx = menu_tooltip::scale_for_dpi(DRAG_IMAGE_OFFSET_X, unsafe { GetDpiForWindow(hwnd) });
     (cursor.x + dx, cursor.y + m.row_height / 2 + m.pad)
 }
 

@@ -170,7 +170,7 @@ pub(super) unsafe fn show_row_menu(hwnd: HWND, ctx: &WindowCtx, list: HWND, lpar
             return;
         };
         // メニュー全体を、出す位置のモニターの DPI で描く（ウィンドウの DPI とは違うことがある）
-        let Ok(menu) = build_row_menu(&spec, crate::menu_tooltip::dpi_at_point(point.x, point.y)) else {
+        let Ok(menu) = build_row_menu(&spec, menu_tooltip::dpi_at_point(point.x, point.y)) else {
             return;
         };
         let command = {
@@ -280,7 +280,7 @@ pub(super) unsafe fn show_tree_menu(hwnd: HWND, ctx: &WindowCtx, tree: HWND, lpa
         let Some(spec) = handler.tree_menu(source) else {
             return;
         };
-        let Ok(menu) = build_tree_menu(&spec, crate::menu_tooltip::dpi_at_point(point.x, point.y)) else {
+        let Ok(menu) = build_tree_menu(&spec, menu_tooltip::dpi_at_point(point.x, point.y)) else {
             return;
         };
         if by_mouse {
