@@ -252,8 +252,7 @@ pub(super) unsafe fn show_tree_menu(hwnd: HWND, ctx: &WindowCtx, tree: HWND, lpa
         let x = (lparam.0 & 0xFFFF) as u16 as i16 as i32;
         let y = ((lparam.0 >> 16) & 0xFFFF) as u16 as i16 as i32;
         let (item, point, by_mouse) = if x == -1 && y == -1 {
-            let item =
-                HTREEITEM(SendMessageW(tree, TVM_GETNEXTITEM, Some(WPARAM(TVGN_CARET as usize)), Some(LPARAM(0))).0);
+            let item = tree_next_item(tree, TVGN_CARET, HTREEITEM(0));
             if item.0 == 0 {
                 return;
             }

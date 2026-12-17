@@ -99,9 +99,7 @@ pub(super) unsafe fn tree_drop_mark(ctx: &WindowCtx, tree: HWND, point: POINT, d
 
 /// ツリーの項目の親の項目（無ければ 0）。
 pub(super) unsafe fn tree_parent_item(tree: HWND, item: HTREEITEM) -> HTREEITEM {
-    HTREEITEM(unsafe {
-        SendMessageW(tree, TVM_GETNEXTITEM, Some(WPARAM(TVGN_PARENT as usize)), Some(LPARAM(item.0))).0
-    })
+    unsafe { tree_next_item(tree, TVGN_PARENT, item) }
 }
 
 /// ツリーの項目が、ピン留めのフォルダ `folder` 自身かその中か（項目から根へ辿って探す）。
@@ -134,34 +132,28 @@ pub(super) unsafe fn point_in_child(hwnd: HWND, child: HWND, point: POINT) -> Op
 /// （`list_still_droppable`）。
 pub(super) unsafe fn drop_mark_at(hwnd: HWND, ctx: &WindowCtx, drag: &RowDrag, point: POINT) -> Option<DropMark> {
     unsafe {
-        if let Ok(list) = GetDlgItem(Some(hwnd), ID_LIST) {
-            if let Some(p) = point_in_child(hwnd, list, point) {
-                if !list_still_droppable(hwnd, ctx, drag) {
-                    return None;
+        if let Ok(list) = GetDlgItem(Some(hwnd), ID_LIST)
+            && let Some(p) = point_in_child(hwnd, list, point)
+        {
+            if !list_still_droppable(hwnd, ctx, drag) {
+                return None;
+            }
+            let mut hit = LVHITTESTINFO { pt: p, ..Default::default() };
+            let index = SendMessageW(list, LVM_HITTEST, Some(WPARAM(0)), Some(LPARAM(&mut hit as *mut _ as isize))).0;
+            let hit = match usize::try_from(index) {
+                Ok(index) => {
+                    let mut rc = RECT { left: LVIR_BOUNDS as i32, ..Default::default() };
+                    SendMessageW(list, LVM_GETITEMRECT, Some(WPARAM(index)), Some(LPARAM(&mut rc as *mut _ as isize)));
+                    Some((index, p.y - rc.top, (rc.bottom - rc.top).max(1)))
                 }
-                let mut hit = LVHITTESTINFO { pt: p, ..Default::default() };
-                let index =
-                    SendMessageW(list, LVM_HITTEST, Some(WPARAM(0)), Some(LPARAM(&mut hit as *mut _ as isize))).0;
-                let hit = match usize::try_from(index) {
-                    Ok(index) => {
-                        let mut rc = RECT { left: LVIR_BOUNDS as i32, ..Default::default() };
-                        SendMessageW(
-                            list,
-                            LVM_GETITEMRECT,
-                            Some(WPARAM(index)),
-                            Some(LPARAM(&mut rc as *mut _ as isize)),
-                        );
-                        Some((index, p.y - rc.top, (rc.bottom - rc.top).max(1)))
-                    }
-                    Err(_) => None,
-                };
-                return list_drop_mark(&ctx.view.borrow().rows, drag.target.id, hit);
-            }
+                Err(_) => None,
+            };
+            return list_drop_mark(&ctx.view.borrow().rows, drag.target.id, hit);
         }
-        if let Ok(tree) = GetDlgItem(Some(hwnd), ID_TREE) {
-            if let Some(p) = point_in_child(hwnd, tree, point) {
-                return tree_drop_mark(ctx, tree, p, drag);
-            }
+        if let Ok(tree) = GetDlgItem(Some(hwnd), ID_TREE)
+            && let Some(p) = point_in_child(hwnd, tree, point)
+        {
+            return tree_drop_mark(ctx, tree, p, drag);
         }
     }
     None
@@ -200,9 +192,7 @@ pub(super) unsafe fn refresh_drop_mark(hwnd: HWND, ctx: &WindowCtx, mark: Option
                 let index = {
                     let view = ctx.view.borrow();
                     match mark {
-                        DropMark::Before(Some(id)) | DropMark::Into(id) => {
-                            crate::native::model::index_of(&view.rows, id)
-                        }
+                        DropMark::Before(Some(id)) | DropMark::Into(id) => index_of(&view.rows, id),
                         _ => view.rows.len().checked_sub(1),
                     }
                 };
@@ -291,7 +281,7 @@ pub(super) fn begin_tree_drag(hwnd: HWND, ctx: &WindowCtx, item: HTREEITEM) {
     };
     let target = RowTarget { id, pinned: true, folder: true };
     let handler = Rc::clone(&ctx.handler);
-    let selected = HTREEITEM(unsafe { SendMessageW(tree, TVM_GETNEXTITEM, Some(WPARAM(TVGN_CARET as usize)), None).0 });
+    let selected = unsafe { tree_next_item(tree, TVGN_CARET, HTREEITEM(0)) };
     let list_folder = match unsafe { tree_item_source(ctx, tree, selected) } {
         Some(Source::Pinned(folder))
             if handler.can_drag_row(target) && !unsafe { tree_item_within(ctx, tree, selected, id) } =>
@@ -300,7 +290,7 @@ pub(super) fn begin_tree_drag(hwnd: HWND, ctx: &WindowCtx, item: HTREEITEM) {
         }
         _ => None,
     };
-    let look = DragLook { icon: ctx.icons[4], thumb: None, label: unsafe { tree_item_text(tree, item) } };
+    let look = DragLook { icon: ctx.folder_icon(), thumb: None, label: unsafe { tree_item_text(tree, item) } };
     start_drag(hwnd, ctx, RowDrag { target, parent, list_folder, mark: None }, &look);
 }
 
@@ -393,7 +383,7 @@ pub(super) unsafe fn render_drag_image(hwnd: HWND, ctx: &WindowCtx, look: &DragL
             }
         }
         SetBkMode(mem, TRANSPARENT);
-        SetTextColor(mem, windows::Win32::Foundation::COLORREF(GetSysColor(COLOR_HIGHLIGHTTEXT)));
+        SetTextColor(mem, COLORREF(GetSysColor(COLOR_HIGHLIGHTTEXT)));
         let mut rc = RECT { left: pad * 2 + icon, top: 0, right: width - pad, bottom: height };
         draw_text(mem, &look.label, &mut rc, DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX | DT_VCENTER);
         SelectObject(mem, old_bitmap);
@@ -418,7 +408,7 @@ pub(super) fn show_drag_image(hwnd: HWND, ctx: &WindowCtx, look: &DragLook, curs
         return;
     };
     let (x, y) = drag_image_origin(hwnd, ctx, cursor);
-    if let Some(image) = crate::native::drag_image::show(hwnd, bitmap, width, height, x, y) {
+    if let Some(image) = drag_image::show(hwnd, bitmap, width, height, x, y) {
         ctx.drag_image.set(image.0 as isize);
     }
 }
@@ -434,14 +424,14 @@ pub(super) fn move_drag_image(hwnd: HWND, ctx: &WindowCtx, x: i32, y: i32) {
         let _ = ClientToScreen(hwnd, &mut cursor);
     }
     let (x, y) = drag_image_origin(hwnd, ctx, cursor);
-    crate::native::drag_image::move_to(HWND(image as *mut _), x, y);
+    drag_image::move_to(HWND(image as *mut _), x, y);
 }
 
 /// 行の絵を消す。出していなければ何もしない（ドラッグの終わり方が重なっても、破棄は1回だけ）。
 pub(super) fn hide_drag_image(ctx: &WindowCtx) {
     let image = ctx.drag_image.replace(0);
     if image != 0 {
-        crate::native::drag_image::destroy(HWND(image as *mut _));
+        drag_image::destroy(HWND(image as *mut _));
     }
 }
 

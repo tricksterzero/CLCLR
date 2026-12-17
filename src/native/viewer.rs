@@ -89,12 +89,13 @@ use crate::folder_security::{Concern, FolderReport, Unverified};
 use crate::icons;
 use crate::menu_draw::{self, MenuBar, PopupMenu};
 use crate::menu_tooltip;
+use crate::native::drag_image;
 use crate::native::images::{
     ImageContent, ImageRequest, ImageSource, LoadedImage, Purpose, WantedPreview, WantedThumbs,
 };
 use crate::native::model::{
     EntryKind, HISTORY_LABEL, Row, RowCommand, RowMenu, RowTarget, Source, ToolCommand, TreeCommand, TreeMenu,
-    TreeNode, delete_folder_message, readable_bytes,
+    TreeNode, delete_folder_message, index_of, readable_bytes,
 };
 use crate::store::Direction;
 use crate::tools::text::TextTransform;
@@ -658,9 +659,14 @@ impl WindowCtx {
         }]
     }
 
+    /// ピン留めのフォルダの行・項目のアイコン（`icons` の最後）。
+    fn folder_icon(&self) -> HICON {
+        self.icons[4]
+    }
+
     /// 一覧の行のアイコン（フォルダの行はフォルダ、ほかは種別）。
     fn row_icon(&self, row: &Row) -> HICON {
-        if row.folder.is_some() { self.icons[4] } else { self.icon(row.kind) }
+        if row.folder.is_some() { self.folder_icon() } else { self.icon(row.kind) }
     }
 
     /// 画像の読み込みを頼む（読み込みスレッドがまだ無ければ何もしない）。プレビューの依頼は新しい番号を
@@ -1137,7 +1143,7 @@ pub fn set_rows(hwnd: HWND, rows: Vec<Row>, select_first_if_missing: bool) -> Op
     let list = unsafe { GetDlgItem(Some(hwnd), ID_LIST) }.ok()?;
     let previous_index = selected_index(list);
     let previous = previous_index.and_then(|i| ctx.view.borrow().rows.get(i).map(|r| r.id));
-    let new_index = match previous.and_then(|id| crate::native::model::index_of(&rows, id)) {
+    let new_index = match previous.and_then(|id| index_of(&rows, id)) {
         Some(i) => Some(i),
         None if rows.is_empty() => None,
         None if select_first_if_missing => Some(0),
@@ -1479,31 +1485,33 @@ fn rebuild_tree_now(ctx: &WindowCtx, tree: HWND, nodes: &[TreeNode], selected: S
     ctx.history_item.set(insert.history_item.map_or(0, |item| item.0));
 }
 
+/// ツリーの `from` から `flag`（`TVGN_*`）で辿った項目（無ければ 0）。`TVGN_ROOT`・`TVGN_CARET` では `from` を使わない。
+unsafe fn tree_next_item(tree: HWND, flag: u32, from: HTREEITEM) -> HTREEITEM {
+    HTREEITEM(unsafe { SendMessageW(tree, TVM_GETNEXTITEM, Some(WPARAM(flag as usize)), Some(LPARAM(from.0))).0 })
+}
+
 /// ツリーの `source` の項目（今のツリーを深さ優先で探す）。
 unsafe fn find_tree_item(ctx: &WindowCtx, tree: HWND, source: Source) -> Option<HTREEITEM> {
     unsafe fn walk(ctx: &WindowCtx, tree: HWND, first: HTREEITEM, source: Source) -> Option<HTREEITEM> {
-        let next = |flag: u32, from: HTREEITEM| unsafe {
-            HTREEITEM(SendMessageW(tree, TVM_GETNEXTITEM, Some(WPARAM(flag as usize)), Some(LPARAM(from.0))).0)
-        };
         let mut item = first;
         while item.0 != 0 {
             if unsafe { tree_item_source(ctx, tree, item) } == Some(source) {
                 return Some(item);
             }
-            if let Some(found) = unsafe { walk(ctx, tree, next(TVGN_CHILD, item), source) } {
+            if let Some(found) = unsafe { walk(ctx, tree, tree_next_item(tree, TVGN_CHILD, item), source) } {
                 return Some(found);
             }
-            item = next(TVGN_NEXT, item);
+            item = unsafe { tree_next_item(tree, TVGN_NEXT, item) };
         }
         None
     }
-    let root = HTREEITEM(unsafe { SendMessageW(tree, TVM_GETNEXTITEM, Some(WPARAM(TVGN_ROOT as usize)), None).0 });
+    let root = unsafe { tree_next_item(tree, TVGN_ROOT, HTREEITEM(0)) };
     unsafe { walk(ctx, tree, root, source) }
 }
 
 /// 選んでいる項目の表示元。
 unsafe fn selected_tree_source(ctx: &WindowCtx, tree: HWND) -> Option<Source> {
-    let item = HTREEITEM(unsafe { SendMessageW(tree, TVM_GETNEXTITEM, Some(WPARAM(TVGN_CARET as usize)), None).0 });
+    let item = unsafe { tree_next_item(tree, TVGN_CARET, HTREEITEM(0)) };
     if item.0 == 0 { None } else { unsafe { tree_item_source(ctx, tree, item) } }
 }
 
@@ -2225,7 +2233,7 @@ unsafe fn receive_images(hwnd: HWND, ctx: &WindowCtx) {
             }
             match (image.purpose, image.content) {
                 (Purpose::ListThumb, ImageContent::Pixels { width, height, bgra, .. }) => {
-                    let index = crate::native::model::index_of(&view.rows, image.id);
+                    let index = index_of(&view.rows, image.id);
                     if let (Some(slot @ None), Some(i)) = (view.thumbs.get_mut(&image.id), index) {
                         *slot = Bitmap::from_bgra(width, height, &bgra);
                         redraw.push(i);
