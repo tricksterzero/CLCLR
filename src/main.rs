@@ -29,11 +29,13 @@ mod tray;
 mod ui_thread;
 mod uia_caret;
 
+use std::path::Path;
 use std::rc::Rc;
 use std::sync::mpsc;
 use std::sync::{Arc, RwLock};
+use std::time::{SystemTime, UNIX_EPOCH};
 
-use windows::Win32::Foundation::HANDLE;
+use windows::Win32::Foundation::{HANDLE, HWND};
 use windows::Win32::UI::WindowsAndMessaging::{DispatchMessageW, GetMessageW, IsDialogMessageW, MSG, TranslateMessage};
 use windows::core::{PCWSTR, w};
 
@@ -49,9 +51,8 @@ pub const APP_DISPLAY_NAME: &str = "CLCLR";
 const SINGLE_INSTANCE_MUTEX_NAME: PCWSTR = w!("CLCLR_SingleInstanceMutex");
 
 /// 多重起動防止。既に起動中なら既存のビューアのウィンドウへ表示要求を送ってNoneを返す
-/// （呼び出し元はプロセスを終了する）。起動してよい場合はMutexハンドルを返すので、
-/// `main`のローカル変数として保持し、プロセス終了までスコープを維持すること
-/// （ドロップするとハンドルが閉じられ二重起動防止の意味がなくなる）。
+/// （呼び出し元はプロセスを終了する）。起動してよい場合は Mutex のハンドルを返す。ハンドルは閉じず、
+/// プロセスの終了まで持つ（`HANDLE` は破棄しても閉じないので、終了のときに OS が閉じる）。
 /// 表示要求は、先に起動した側がウィンドウを作るまで待ってから送る（起動の途中の二重起動）。届けられな
 /// ければ、その旨を知らせる。
 fn acquire_single_instance() -> Option<HANDLE> {
@@ -116,8 +117,7 @@ fn install_panic_hook() {
     let default_hook = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
         default_hook(info);
-        let timestamp =
-            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+        let timestamp = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
         let line = format_panic_log_line(timestamp, &panic_location_string(info), &panic_message_string(info));
         use std::io::Write;
         if let Ok(mut f) =
@@ -134,16 +134,14 @@ fn report_error(message: &str) {
     eprintln!("{message}");
     use windows::Win32::UI::WindowsAndMessaging::{MB_ICONERROR, MB_OK, MessageBoxW};
     use windows::core::HSTRING;
-    let text = HSTRING::from(message);
-    let caption = HSTRING::from(APP_DISPLAY_NAME);
     unsafe {
-        MessageBoxW(None, PCWSTR(text.as_ptr()), PCWSTR(caption.as_ptr()), MB_OK | MB_ICONERROR);
+        MessageBoxW(None, &HSTRING::from(message), &HSTRING::from(APP_DISPLAY_NAME), MB_OK | MB_ICONERROR);
     }
 }
 
 /// 設定ファイルを読めないときに起動をやめる通知の文。誤りの位置は書式の誤りのときだけ `e` に入る
 /// （読み取りの誤りでは入らないので、位置を前提にしない）。
-fn config_load_failure_message(path: &std::path::Path, e: &config::ConfigError) -> String {
+fn config_load_failure_message(path: &Path, e: &config::ConfigError) -> String {
     format!(
         "設定ファイルを読み込めないため、起動をやめます。履歴は変えていません。\n\n{}\n{e}\n\n\
          設定ファイルを直すか、名前を変えてから（既定の設定で起動します）、もう一度起動してください。",
@@ -164,7 +162,7 @@ fn hotkey_problems_message(problems: &[String]) -> Option<String> {
 /// 行う（`restore_latest_entry`）。
 fn sync_clipboard_on_start(config: &RwLock<Config>, core: &Core, watcher: &ClipboardWatcher) {
     let (sync_on_start, watch_enabled) = {
-        let c = crate::config::read(&config);
+        let c = crate::config::read(config);
         (c.general.startup_clipboard_sync, c.general.clipboard_watch)
     };
     if !sync_on_start {
@@ -213,7 +211,7 @@ fn restore_latest_entry(core: &Core, port: &ClipboardPort) -> bool {
 /// メインスレッドのメッセージループ。`PostQuitMessage`（トレイの「終了」など）で抜ける。
 /// ビューアのウィンドウのキー操作（Tab での移動、Esc）は `IsDialogMessageW` に任せる。これが処理した
 /// メッセージは `TranslateMessage` に通さない（二重に変換すると IME の入力が壊れるため）。
-fn run_message_loop(viewer: windows::Win32::Foundation::HWND) {
+fn run_message_loop(viewer: HWND) {
     let mut msg = MSG::default();
     unsafe {
         loop {
@@ -228,7 +226,7 @@ fn run_message_loop(viewer: windows::Win32::Foundation::HWND) {
                 continue;
             }
             // Ctrl+F などのキー操作は、Tab・Esc の処理（IsDialogMessageW）より先に変換する
-            if native::viewer::translate_accelerator(viewer, &msg) {
+            if viewer::translate_accelerator(viewer, &msg) {
                 continue;
             }
             if IsDialogMessageW(viewer, &msg).as_bool() {
@@ -245,7 +243,7 @@ fn main() {
     install_panic_hook();
 
     // 多重起動防止。既存インスタンスがあれば表示を依頼してこのプロセスは終了する。
-    // _instance_mutexはプロセス終了までスコープを維持する必要がある（コメント参照）
+    // Mutex のハンドルは閉じず、プロセスの終了まで持つ（`acquire_single_instance` の説明）
     let Some(_instance_mutex) = acquire_single_instance() else {
         return;
     };
@@ -434,10 +432,10 @@ fn main() {
     // 止めるところで止まっても保存は済んでいるように、先に行う）。受け付けが閉じた後の取り込み・
     // 送出は何もせずに戻るので、その後に止める監視スレッドの join とも相互待ちにならない。
     // セッション終了で終了処理をした後は、やり直さない（時間切れの後に無期限の待ちへ戻らない）
-    if !app.session_ended() {
-        if let Err(e) = core.shutdown(None) {
-            report_error(&format!("終了時に履歴を保存できませんでした。\n\n{e}"));
-        }
+    if !app.session_ended()
+        && let Err(e) = core.shutdown(None)
+    {
+        report_error(&format!("終了時に履歴を保存できませんでした。\n\n{e}"));
     }
     // 設定画面を破棄する（終了の要求では隠しただけ。ここならスタックに設定画面の処理は無い。ビューアを破棄すると
     // 持たれたウィンドウも破棄されるので、その前に明示的に破棄する）
@@ -461,10 +459,9 @@ fn main() {
 
 #[cfg(test)]
 mod tests {
-    use super::format_panic_log_line;
+    use super::*;
     use windows::Win32::Foundation::{CloseHandle, ERROR_ALREADY_EXISTS, GetLastError};
     use windows::Win32::System::Threading::CreateMutexW;
-    use windows::core::w;
 
     /// `acquire_single_instance`が依拠するWin32の前提を検証する回帰テスト:
     /// 同名のMutexを2回作成すると、2回目は既存ハンドルを返しつつ
@@ -489,22 +486,22 @@ mod tests {
     fn restore_does_nothing_for_empty_history_or_after_shutdown() {
         use crate::ops::tests::{temp_core, text_entry};
         // クリップボードを開けない port（開こうとするとデバッグビルドで止まる = 触れないことも見る）
-        let port = crate::clipboard::ClipboardPort::unopenable();
-        let (_dir, core) = temp_core(crate::config::Config::default());
-        assert!(!super::restore_latest_entry(&core, &port), "空の履歴で書いた");
+        let port = ClipboardPort::unopenable();
+        let (_dir, core) = temp_core(Config::default());
+        assert!(!restore_latest_entry(&core, &port), "空の履歴で書いた");
         core.capture(text_entry("new")).unwrap();
         core.shutdown(None).unwrap();
-        assert!(!super::restore_latest_entry(&core, &port), "終了処理の後に書いた");
+        assert!(!restore_latest_entry(&core, &port), "終了処理の後に書いた");
         assert_eq!(port.suppressed_seq(), 0);
     }
 
     /// 起動時のホットキーの問題は、1行目に何が起きたか・この後どうなるか、空行の後に詳細。
     #[test]
     fn hotkey_problems_message_leads_with_summary() {
-        assert_eq!(super::hotkey_problems_message(&[]), None);
+        assert_eq!(hotkey_problems_message(&[]), None);
         let problems = ["ホットキー Alt+C を登録できません".to_string(), "キーフックを設定できません".to_string()];
         assert_eq!(
-            super::hotkey_problems_message(&problems).unwrap(),
+            hotkey_problems_message(&problems).unwrap(),
             "一部のホットキーを使えません。ほかの機能はそのまま使えます。\n\n\
              ホットキー Alt+C を登録できません\nキーフックを設定できません"
         );
@@ -518,8 +515,8 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("config.toml");
         std::fs::write(&path, "[general\n").unwrap();
-        let e = crate::config::Config::load(&path).unwrap_err();
-        let message = super::config_load_failure_message(&path, &e);
+        let e = Config::load(&path).unwrap_err();
+        let message = config_load_failure_message(&path, &e);
         assert!(
             message.starts_with("設定ファイルを読み込めないため、起動をやめます。履歴は変えていません。"),
             "{message}"
