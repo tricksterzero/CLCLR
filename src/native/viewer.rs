@@ -97,6 +97,7 @@ use crate::native::model::{
     EntryKind, HISTORY_LABEL, Row, RowCommand, RowMenu, RowTarget, Source, ToolCommand, TreeCommand, TreeMenu,
     TreeNode, delete_folder_message, index_of, readable_bytes,
 };
+use crate::native::win32::{command_id_and_code, mouse_point, wide, window_text};
 use crate::store::Direction;
 use crate::tools::text::TextTransform;
 
@@ -715,7 +716,7 @@ impl ViewerWindow {
             !unsafe { MonitorFromRect(&rc, MONITOR_DEFAULTTONULL) }.is_invalid()
         });
         let (x, y) = position.unwrap_or((CW_USEDEFAULT, CW_USEDEFAULT));
-        let title: Vec<u16> = title.encode_utf16().chain(std::iter::once(0)).collect();
+        let title = wide(title);
         let created = unsafe {
             CreateWindowExW(
                 WINDOW_EX_STYLE::default(),
@@ -1071,7 +1072,7 @@ pub fn set_history_count(hwnd: HWND, count: usize) {
         return;
     }
     let history = TreeNode { label: HISTORY_LABEL.to_string(), source: Source::History, children: Vec::new() };
-    let mut text: Vec<u16> = tree_label(&history, count).encode_utf16().chain(std::iter::once(0)).collect();
+    let mut text = wide(tree_label(&history, count));
     let tv = TVITEMW {
         mask: TVIF_HANDLE | TVIF_TEXT,
         hItem: HTREEITEM(item),
@@ -1201,7 +1202,7 @@ fn set_preview(hwnd: HWND, text: &str, none: bool) {
             link.clear_wanted_preview();
         }
     }
-    let wide: Vec<u16> = text.encode_utf16().chain(std::iter::once(0)).collect();
+    let wide = wide(text);
     unsafe {
         if let Ok(image) = GetDlgItem(Some(hwnd), ID_IMAGE) {
             let _ = ShowWindow(image, SW_HIDE);
@@ -1425,15 +1426,6 @@ pub fn focus_list(hwnd: HWND) {
     }
 }
 
-fn window_text(hwnd: HWND) -> String {
-    unsafe {
-        let len = GetWindowTextLengthW(hwnd);
-        let mut buf = vec![0u16; len as usize + 1];
-        let n = GetWindowTextW(hwnd, &mut buf);
-        String::from_utf16_lossy(&buf[..n as usize])
-    }
-}
-
 /// ツリーを作り直し、`selected` の項目を選ぶ。作り直しの間の選択の変化はハンドラへ伝えない。
 /// 名前の編集中（`EditState::None` 以外）は作り直さず、構成と `selected` を保留する（最後のものだけ。
 /// 編集の後始末 `complete_edit` が作り直す）。
@@ -1554,7 +1546,7 @@ unsafe fn begin_edit(hwnd: HWND, ctx: &WindowCtx, target: EditTarget) {
             EditTarget::Rename { id } => find_tree_item(ctx, tree, Source::Pinned(Some(id))),
             EditTarget::Create { parent } => {
                 find_tree_item(ctx, tree, Source::Pinned(parent)).and_then(|parent_item| {
-                    let mut text: Vec<u16> = NEW_FOLDER_LABEL.encode_utf16().chain(std::iter::once(0)).collect();
+                    let mut text = wide(NEW_FOLDER_LABEL);
                     let image = tree_image(Source::Pinned(Some(Uuid::nil())));
                     let insert = TVINSERTSTRUCTW {
                         hParent: parent_item,
@@ -1754,8 +1746,7 @@ struct TreeInsert {
 /// `collect_tokens` と同じ順（深さ優先）で挿入し、lParam にその順の添字を置く。
 unsafe fn insert_tree_nodes(state: &mut TreeInsert, parent: HTREEITEM, nodes: &[TreeNode]) {
     for node in nodes {
-        let mut text: Vec<u16> =
-            tree_label(node, state.history_count).encode_utf16().chain(std::iter::once(0)).collect();
+        let mut text = wide(tree_label(node, state.history_count));
         let image = tree_image(node.source);
         let insert = TVINSERTSTRUCTW {
             hParent: parent,
@@ -2630,8 +2621,7 @@ unsafe fn on_notify(hwnd: HWND, lparam: LPARAM) -> Option<LRESULT> {
 /// IDOK・IDCANCEL）。処理したものは返す値を、既定の処理（`DefWindowProcW`）へ渡すものは `None` を返す。
 unsafe fn on_command(hwnd: HWND, wparam: WPARAM, lparam: LPARAM) -> Option<LRESULT> {
     unsafe {
-        let id = (wparam.0 & 0xFFFF) as i32;
-        let code = ((wparam.0 >> 16) & 0xFFFF) as u32;
+        let (id, code) = command_id_and_code(wparam);
         // メニューバー（code 0）とアクセラレータ（code 1）。lParam は 0（コントロールからの
         // 通知ではない）。メニューのモーダルループは抜けた後に届く
         if lparam.0 == 0
@@ -3796,11 +3786,6 @@ mod tests {
                 & WS_VISIBLE.0
                 != 0
         };
-        let text = |h: HWND| {
-            let mut buf = [0u16; 256];
-            let n = unsafe { GetWindowTextW(h, &mut buf) } as usize;
-            String::from_utf16_lossy(&buf[..n])
-        };
         let ctx = unsafe { ctx_ref(window.hwnd()).unwrap() };
         let id = Uuid::new_v4();
         show_preview_image(window.hwnd(), id, ImageSource::Blob("x.webp".into()));
@@ -3821,7 +3806,7 @@ mod tests {
         res_tx.send(too_large(id)).unwrap();
         unsafe { SendMessageW(window.hwnd(), WM_APP_IMAGE, None, None) };
         assert!(visible(edit) && !visible(image));
-        assert_eq!(text(edit), crate::native::model::image_too_large_note(20000, 15000));
+        assert_eq!(window_text(edit), crate::native::model::image_too_large_note(20000, 15000));
     }
 
     /// 読めなかったプレビューの画像は、画像の子ウィンドウの代わりに「（プレビューなし）」を薄い文字で出す。
@@ -3843,11 +3828,6 @@ mod tests {
             ) as u32
                 & WS_VISIBLE.0
                 != 0
-        };
-        let text = |h: HWND| {
-            let mut buf = [0u16; 256];
-            let n = unsafe { GetWindowTextW(h, &mut buf) } as usize;
-            String::from_utf16_lossy(&buf[..n])
         };
         // プレビューの EDIT が問い合わせたときに返す文字の色
         let text_color = || unsafe {
@@ -3884,16 +3864,16 @@ mod tests {
         res_tx.send(unreadable(current)).unwrap();
         unsafe { SendMessageW(window.hwnd(), WM_APP_IMAGE, None, None) };
         assert!(visible(edit) && !visible(image));
-        assert_eq!(text(edit), crate::native::model::NO_PREVIEW);
+        assert_eq!(window_text(edit), crate::native::model::NO_PREVIEW);
         assert_eq!(text_color(), gray);
 
         set_preview_text(window.hwnd(), "text");
-        assert_eq!(text(edit), "text");
+        assert_eq!(window_text(edit), "text");
         assert!(!ctx.preview_none.get(), "ほかの文字に替えても薄い文字のまま");
         assert_ne!(text_color(), gray, "前提: 既定の文字の色がシステムの薄い文字の色と同じ");
 
         set_preview_none(window.hwnd());
-        assert_eq!(text(edit), crate::native::model::NO_PREVIEW);
+        assert_eq!(window_text(edit), crate::native::model::NO_PREVIEW);
         assert_eq!(text_color(), gray);
     }
 
@@ -5243,9 +5223,7 @@ mod tests {
         during_dialog(hwnd, move || {
             assert!(modal_is_open(hwnd), "名前の変更の表示中になっていない");
             let edit = name_edit(hwnd);
-            let mut buf = [0u16; 64];
-            let n = unsafe { GetWindowTextW(edit, &mut buf) } as usize;
-            *seen_in.borrow_mut() = String::from_utf16_lossy(&buf[..n]);
+            *seen_in.borrow_mut() = window_text(edit);
             let ctx = unsafe { ctx_ref(hwnd) }.unwrap();
             unsafe {
                 let _ = SetWindowTextW(edit, w!("新名"));
@@ -5365,9 +5343,7 @@ mod tests {
             let ctx = unsafe { ctx_ref(hwnd) }.unwrap();
             assert!(modal_is_open(hwnd), "バージョン情報の表示中になっていない");
             let dialog = HWND(ctx.dialog.get() as *mut _);
-            let mut buf = [0u16; 64];
-            let n = unsafe { GetWindowTextW(dialog, &mut buf) } as usize;
-            *seen.borrow_mut() = String::from_utf16_lossy(&buf[..n]);
+            *seen.borrow_mut() = window_text(dialog);
             unsafe {
                 SendMessageW(dialog, TDM_CLICK_BUTTON.0 as u32, Some(WPARAM(IDCLOSE.0 as usize)), Some(LPARAM(0)));
             }
@@ -5941,7 +5917,7 @@ mod tests {
             move || {
                 let edit = name_edit(hwnd);
                 let ctx = unsafe { ctx_ref(hwnd) }.unwrap();
-                let wide: Vec<u16> = text.encode_utf16().chain(std::iter::once(0)).collect();
+                let wide = wide(text);
                 unsafe {
                     let _ = SetWindowTextW(edit, PCWSTR(wide.as_ptr()));
                     SendMessageW(
@@ -5956,9 +5932,7 @@ mod tests {
         let seen = Rc::new(RefCell::new(String::new()));
         let seen_in = Rc::clone(&seen);
         during_dialog(hwnd, move || {
-            let mut buf = [0u16; 64];
-            let n = unsafe { GetWindowTextW(name_edit(hwnd), &mut buf) } as usize;
-            *seen_in.borrow_mut() = String::from_utf16_lossy(&buf[..n]);
+            *seen_in.borrow_mut() = window_text(name_edit(hwnd));
             answer(" 新しい ")();
         });
         press_f2(&window);

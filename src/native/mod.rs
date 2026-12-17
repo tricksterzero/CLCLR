@@ -8,6 +8,7 @@
 //! - `settings`: 設定画面（モードレスのダイアログとタブ）
 //! - `images`・`search`: 画像の読み込み・検索の専用スレッド
 //! - `model`: 表示用のモデル（Win32 を使わない）
+//! - `win32`: ビューア・設定画面・ダイアログで共用する Win32 の小さな変換（文字列・メッセージの引数）
 
 pub mod actions;
 pub mod app;
@@ -19,3 +20,4 @@ pub mod settings;
 #[cfg(test)]
 mod testdata;
 pub mod viewer;
+mod win32;

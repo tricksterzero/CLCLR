@@ -143,11 +143,6 @@ pub(super) fn drag_to(hwnd: HWND, ctx: &WindowCtx, drag: Drag, x: i32, y: i32) {
     layout(hwnd);
 }
 
-/// マウスのメッセージの lParam のクライアント座標（符号付き。捕まえている間はウィンドウの外で負になりうる）。
-pub(super) fn mouse_point(lparam: LPARAM) -> (i32, i32) {
-    ((lparam.0 & 0xFFFF) as u16 as i16 as i32, ((lparam.0 >> 16) & 0xFFFF) as u16 as i16 as i32)
-}
-
 /// 境目の上のカーソル（左右・上下の矢印）。
 pub(super) fn set_splitter_cursor(splitter: Splitter) {
     let id = match splitter {

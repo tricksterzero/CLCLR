@@ -145,8 +145,7 @@ pub(super) unsafe fn show_row_menu(hwnd: HWND, ctx: &WindowCtx, list: HWND, lpar
         if !can_open_dialog(ctx) {
             return;
         }
-        let x = (lparam.0 & 0xFFFF) as u16 as i16 as i32;
-        let y = ((lparam.0 >> 16) & 0xFFFF) as u16 as i16 as i32;
+        let (x, y) = mouse_point(lparam);
         let (index, point) = if x == -1 && y == -1 {
             let Some(index) = selected_index(list) else {
                 return;
@@ -255,8 +254,7 @@ pub(super) unsafe fn show_tree_menu(hwnd: HWND, ctx: &WindowCtx, tree: HWND, lpa
         if !can_open_dialog(ctx) {
             return;
         }
-        let x = (lparam.0 & 0xFFFF) as u16 as i16 as i32;
-        let y = ((lparam.0 >> 16) & 0xFFFF) as u16 as i16 as i32;
+        let (x, y) = mouse_point(lparam);
         let (item, point, by_mouse) = if x == -1 && y == -1 {
             let item = tree_next_item(tree, TVGN_CARET, HTREEITEM(0));
             if item.0 == 0 {

@@ -41,6 +41,7 @@ use crate::config::Config;
 use crate::data::{CF_UNICODETEXT_NAME, Format, utf16_bytes, utf16_text};
 use crate::datacheck::{CleanResult, DataReport};
 use crate::folder_security::FolderReport;
+use crate::native::win32::wide;
 use crate::ops::{Core, OpError};
 use crate::service::ImageData;
 use crate::store::Direction;
@@ -542,15 +543,9 @@ fn shell_execute_info(file: &[u16]) -> SHELLEXECUTEINFOW {
     }
 }
 
-/// パスを NUL で終わる UTF-16 にする（Win32 の API に渡すため）。
-fn wide_path(path: &Path) -> Vec<u16> {
-    use std::os::windows::ffi::OsStrExt;
-    path.as_os_str().encode_wide().chain([0]).collect()
-}
-
 fn open_with_association(path: &Path) -> Result<(), String> {
     let _com = ComApartment::init()?;
-    let wide = wide_path(path);
+    let wide = wide(path);
     let mut info = shell_execute_info(&wide);
     // OS のメッセージだけで理由が分かる（「関連付けられたアプリがありません」など。見出しと重ねない）
     unsafe { ShellExecuteExW(&mut info) }.map_err(|e| e.to_string())
@@ -561,7 +556,7 @@ fn open_with_association(path: &Path) -> Result<(), String> {
 /// フォルダを開いてその項目を選ぶ）。
 fn reveal_in_folder(path: &Path) -> Result<(), String> {
     let _com = ComApartment::init()?;
-    let wide = wide_path(path);
+    let wide = wide(path);
     let pidl = unsafe { ILCreateFromPathW(PCWSTR(wide.as_ptr())) };
     if pidl.is_null() {
         return Err("ファイルの場所を取得できません".to_string());

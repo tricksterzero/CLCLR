@@ -552,7 +552,7 @@ pub(super) unsafe extern "system" fn name_dialog_proc(dialog: HWND, msg: u32, wp
                 1
             }
             WM_COMMAND => {
-                let id = (wparam.0 & 0xFFFF) as i32;
+                let (id, _) = command_id_and_code(wparam);
                 if id == IDOK.0 {
                     if let (Some(state), Ok(edit)) =
                         (state(), GetDlgItem(Some(dialog), crate::native::settings::IDC_RENAME_NAME))

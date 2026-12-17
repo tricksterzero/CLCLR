@@ -26,11 +26,10 @@ use windows::Win32::UI::Controls::{
 use windows::Win32::UI::Input::KeyboardAndMouse::{EnableWindow, GetKeyState, SetFocus, VK_CONTROL, VK_SHIFT, VK_TAB};
 use windows::Win32::UI::WindowsAndMessaging::{
     BM_GETCHECK, BM_SETCHECK, BN_CLICKED, CB_ADDSTRING, CB_GETCURSEL, CB_SETCURSEL, CBN_SELCHANGE, CreateDialogParamW,
-    DestroyWindow, EN_CHANGE, GetClientRect, GetDlgItem, GetParent, GetWindowLongPtrW, GetWindowRect,
-    GetWindowTextLengthW, GetWindowTextW, IDCANCEL, IDOK, IsChild, IsDialogMessageW, IsWindow, MSG, PostMessageW,
-    SW_HIDE, SW_SHOW, SWP_NOACTIVATE, SendMessageW, SetForegroundWindow, SetWindowLongPtrW, SetWindowPos,
-    SetWindowTextW, ShowWindow, WINDOW_LONG_PTR_INDEX, WM_APP, WM_CLOSE, WM_COMMAND, WM_DPICHANGED, WM_INITDIALOG,
-    WM_KEYDOWN, WM_NCDESTROY, WM_NOTIFY,
+    DestroyWindow, EN_CHANGE, GetClientRect, GetDlgItem, GetParent, GetWindowLongPtrW, GetWindowRect, IDCANCEL, IDOK,
+    IsChild, IsDialogMessageW, IsWindow, MSG, PostMessageW, SW_HIDE, SW_SHOW, SWP_NOACTIVATE, SendMessageW,
+    SetForegroundWindow, SetWindowLongPtrW, SetWindowPos, SetWindowTextW, ShowWindow, WINDOW_LONG_PTR_INDEX, WM_APP,
+    WM_CLOSE, WM_COMMAND, WM_DPICHANGED, WM_INITDIALOG, WM_KEYDOWN, WM_NCDESTROY, WM_NOTIFY,
 };
 use windows::core::{PCWSTR, PWSTR};
 
@@ -41,6 +40,7 @@ use crate::config::{
 };
 use crate::native::app::ApplyError;
 use crate::native::model::readable_bytes;
+use crate::native::win32::{command_id_and_code, wide, window_text};
 
 include!(concat!(env!("OUT_DIR"), "/resource_ids.rs"));
 
@@ -878,10 +878,6 @@ pub fn is_dialog_message(msg: &MSG) -> bool {
     target_dialog(msg).is_some_and(|dialog| unsafe { IsDialogMessageW(dialog, msg) }.as_bool())
 }
 
-fn wide(s: &str) -> Vec<u16> {
-    s.encode_utf16().chain(std::iter::once(0)).collect()
-}
-
 fn item(page: HWND, id: i32) -> Option<HWND> {
     unsafe { GetDlgItem(Some(page), id) }.ok()
 }
@@ -893,14 +889,6 @@ fn set_text(page: HWND, id: i32, text: &str) {
             let _ = SetWindowTextW(ctl, PCWSTR(w.as_ptr()));
         }
     }
-}
-
-/// ウィンドウの文字を読む。
-fn window_text(hwnd: HWND) -> String {
-    let len = unsafe { GetWindowTextLengthW(hwnd) } as usize;
-    let mut buf = vec![0u16; len + 1];
-    let n = unsafe { GetWindowTextW(hwnd, &mut buf) } as usize;
-    String::from_utf16_lossy(&buf[..n])
 }
 
 fn get_text(page: HWND, id: i32) -> String {
@@ -1648,8 +1636,7 @@ unsafe extern "system" fn settings_proc(dialog: HWND, msg: u32, wparam: WPARAM, 
                 0
             }
             WM_COMMAND => {
-                let id = (wparam.0 & 0xFFFF) as i32;
-                let code = ((wparam.0 >> 16) & 0xFFFF) as u32;
+                let (id, code) = command_id_and_code(wparam);
                 if code == BN_CLICKED || code == 0 {
                     if id == IDOK.0 {
                         press_ok(dialog);
@@ -1716,8 +1703,7 @@ unsafe extern "system" fn page_proc(page: HWND, msg: u32, wparam: WPARAM, lparam
                 0
             }
             WM_COMMAND => {
-                let id = (wparam.0 & 0xFFFF) as i32;
-                let code = ((wparam.0 >> 16) & 0xFFFF) as u32;
+                let (id, code) = command_id_and_code(wparam);
                 if let (Some(rl), Some(ctx)) = (row_list(index()), ctx()) {
                     if code == BN_CLICKED && id == rl.add {
                         add_row(ctx, rl);
@@ -2659,12 +2645,7 @@ mod tests {
                 if class != "Static" && class != "Button" {
                     continue;
                 }
-                let text = {
-                    let len = unsafe { GetWindowTextLengthW(c) } as usize;
-                    let mut buf = vec![0u16; len + 1];
-                    let n = unsafe { GetWindowTextW(c, &mut buf) } as usize;
-                    String::from_utf16_lossy(&buf[..n]).replace('&', "")
-                };
+                let text = window_text(c).replace('&', "");
                 if text.is_empty() {
                     continue;
                 }
@@ -3076,12 +3057,7 @@ mod tests {
             select_page(h.dialog, index);
             let kids = children(page);
             for (i, &label) in kids.iter().enumerate() {
-                let text = {
-                    let len = unsafe { GetWindowTextLengthW(label) } as usize;
-                    let mut buf = vec![0u16; len + 1];
-                    let n = unsafe { GetWindowTextW(label, &mut buf) } as usize;
-                    String::from_utf16_lossy(&buf[..n])
-                };
+                let text = window_text(label);
                 let Some(key) = text.split("(&").nth(1).and_then(|s| s.chars().next()) else {
                     continue;
                 };
