@@ -16,127 +16,87 @@
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
+use std::sync::atomic::Ordering;
 use std::sync::mpsc::{Receiver, Sender};
 
+use windows::Win32::Foundation::{
+    COLORREF, ERROR_CLASS_ALREADY_EXISTS, GetLastError, HWND, LPARAM, LRESULT, POINT, RECT, S_OK, WPARAM,
+};
 use windows::Win32::Graphics::Gdi::{
     AC_SRC_ALPHA, AC_SRC_OVER, AlphaBlend, BI_RGB, BITMAPINFO, BITMAPINFOHEADER, BLENDFUNCTION, BeginPaint,
-    CreateCompatibleDC, CreateDIBSection, DIB_RGB_COLORS, DeleteDC, EndPaint, HBITMAP, HDC, PAINTSTRUCT,
-};
-use windows::Win32::UI::Controls::LVM_REDRAWITEMS;
-use windows::Win32::UI::WindowsAndMessaging::{GetParent, WM_ERASEBKGND, WM_PAINT};
-
-use crate::native::images::{
-    ImageContent, ImageRequest, ImageSource, LoadedImage, Purpose, WantedPreview, WantedThumbs,
-};
-
-use crate::datacheck::{CleanResult, DataReport, TempPlace};
-use crate::folder_security::{Concern, FolderReport, Unverified};
-use windows::Win32::Foundation::POINT;
-use windows::Win32::Foundation::S_OK;
-use windows::Win32::Foundation::{ERROR_CLASS_ALREADY_EXISTS, GetLastError, HWND, LPARAM, LRESULT, RECT, WPARAM};
-use windows::Win32::Graphics::Gdi::COLOR_BTNFACE;
-use windows::Win32::Graphics::Gdi::{
-    COLOR_GRAYTEXT, COLOR_HIGHLIGHT, COLOR_HIGHLIGHTTEXT, COLOR_WINDOW, COLOR_WINDOWTEXT, CreateFontIndirectW,
-    DEFAULT_GUI_FONT, DT_END_ELLIPSIS, DT_NOPREFIX, DT_SINGLELINE, DT_VCENTER, DeleteObject, DrawTextW, FW_BOLD,
-    FillRect, GetDC, GetStockObject, GetSysColor, GetSysColorBrush, GetTextMetricsW, HBRUSH, HFONT, InvalidateRect,
-    ReleaseDC, SelectObject, SetBkMode, SetTextColor, TEXTMETRICW, TRANSPARENT,
-};
-use windows::Win32::Graphics::Gdi::{ClientToScreen, ScreenToClient};
-use windows::Win32::Graphics::Gdi::{
-    GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITOR_DEFAULTTONULL, MONITORINFO, MonitorFromRect, MonitorFromWindow,
+    COLOR_BTNFACE, COLOR_GRAYTEXT, COLOR_HIGHLIGHT, COLOR_HIGHLIGHTTEXT, COLOR_WINDOW, COLOR_WINDOWTEXT,
+    ClientToScreen, CreateCompatibleBitmap, CreateCompatibleDC, CreateDIBSection, CreateFontIndirectW,
+    DEFAULT_GUI_FONT, DIB_RGB_COLORS, DRAW_TEXT_FORMAT, DT_CALCRECT, DT_END_ELLIPSIS, DT_NOPREFIX, DT_SINGLELINE,
+    DT_VCENTER, DeleteDC, DeleteObject, DrawTextW, EndPaint, FW_BOLD, FillRect, GetDC, GetMonitorInfoW, GetStockObject,
+    GetSysColor, GetSysColorBrush, GetTextMetricsW, HBITMAP, HBRUSH, HDC, HFONT, InvalidateRect,
+    MONITOR_DEFAULTTONEAREST, MONITOR_DEFAULTTONULL, MONITORINFO, MapWindowPoints, MonitorFromRect, MonitorFromWindow,
+    PAINTSTRUCT, ReleaseDC, ScreenToClient, SelectObject, SetBkMode, SetTextColor, TEXTMETRICW, TRANSPARENT,
+    UpdateWindow,
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
-use windows::Win32::UI::Controls::LoadIconWithScaleDown;
 use windows::Win32::UI::Controls::{
-    DRAWITEMSTRUCT, EM_SETCUEBANNER, HTREEITEM, ICC_LISTVIEW_CLASSES, ICC_TREEVIEW_CLASSES, INITCOMMONCONTROLSEX,
-    InitCommonControlsEx, LVCF_WIDTH, LVCOLUMNW, LVIF_STATE, LVIS_FOCUSED, LVIS_SELECTED, LVITEMW, LVM_ENSUREVISIBLE,
-    LVM_GETNEXTITEM, LVM_INSERTCOLUMNW, LVM_SETCOLUMNWIDTH, LVM_SETITEMCOUNT, LVM_SETITEMSTATE, LVN_ITEMCHANGED,
-    LVN_ODSTATECHANGED, LVNI_SELECTED, LVS_NOCOLUMNHEADER, LVS_OWNERDATA, LVS_OWNERDRAWFIXED, LVS_REPORT,
-    LVS_SHOWSELALWAYS, LVSICF_NOSCROLL, MEASUREITEMSTRUCT, NMHDR, NMLISTVIEW, NMLVODSTATECHANGE, NMTREEVIEWW,
-    ODS_SELECTED, ODT_LISTVIEW, TVE_EXPAND, TVGN_CARET, TVI_LAST, TVI_ROOT, TVIF_PARAM, TVIF_TEXT, TVINSERTSTRUCTW,
-    TVINSERTSTRUCTW_0, TVITEMW, TVM_DELETEITEM, TVM_EXPAND, TVM_INSERTITEMW, TVM_SELECTITEM, TVN_SELCHANGEDW,
-    TVS_HASBUTTONS, TVS_HASLINES, TVS_LINESATROOT, TVS_SHOWSELALWAYS, WC_LISTVIEWW, WC_TREEVIEWW,
+    DRAWITEMSTRUCT, EM_LIMITTEXT, EM_SETCUEBANNER, EM_SETSEL, HIMAGELIST, HTREEITEM, ICC_LISTVIEW_CLASSES,
+    ICC_TREEVIEW_CLASSES, ILC_COLOR32, INITCOMMONCONTROLSEX, ImageList_Create, ImageList_Destroy,
+    ImageList_ReplaceIcon, InitCommonControlsEx, LIST_VIEW_ITEM_STATE_FLAGS, LVCF_WIDTH, LVCOLUMNW, LVHITTESTINFO,
+    LVIF_STATE, LVIR_BOUNDS, LVIS_FOCUSED, LVIS_SELECTED, LVITEMW, LVM_ENSUREVISIBLE, LVM_GETITEMRECT, LVM_GETNEXTITEM,
+    LVM_HITTEST, LVM_INSERTCOLUMNW, LVM_REDRAWITEMS, LVM_SETCOLUMNWIDTH, LVM_SETIMAGELIST, LVM_SETITEMCOUNT,
+    LVM_SETITEMSTATE, LVN_BEGINDRAG, LVN_ITEMCHANGED, LVN_KEYDOWN, LVN_ODSTATECHANGED, LVNI_SELECTED,
+    LVS_NOCOLUMNHEADER, LVS_OWNERDATA, LVS_OWNERDRAWFIXED, LVS_REPORT, LVS_SHOWSELALWAYS, LVSICF_NOSCROLL, LVSIL_SMALL,
+    LoadIconWithScaleDown, MEASUREITEMSTRUCT, NM_DBLCLK, NM_RETURN, NMHDR, NMITEMACTIVATE, NMLISTVIEW, NMLVKEYDOWN,
+    NMLVODSTATECHANGE, NMTREEVIEWW, NMTVDISPINFOW, NMTVKEYDOWN, ODS_SELECTED, ODT_LISTVIEW, TASKDIALOG_BUTTON,
+    TASKDIALOG_NOTIFICATIONS, TASKDIALOGCONFIG, TASKDIALOGCONFIG_0, TD_INFORMATION_ICON, TD_WARNING_ICON,
+    TDCBF_CANCEL_BUTTON, TDCBF_CLOSE_BUTTON, TDF_ALLOW_DIALOG_CANCELLATION, TDF_POSITION_RELATIVE_TO_WINDOW,
+    TDM_CLICK_BUTTON, TDN_CREATED, TDN_DESTROYED, TVC_BYKEYBOARD, TVC_BYMOUSE, TVE_EXPAND, TVGN_CARET, TVGN_CHILD,
+    TVGN_DROPHILITE, TVGN_NEXT, TVGN_PARENT, TVGN_ROOT, TVHITTESTINFO, TVHT_ONITEM, TVI_LAST, TVI_ROOT, TVIF_HANDLE,
+    TVIF_IMAGE, TVIF_PARAM, TVIF_SELECTEDIMAGE, TVIF_TEXT, TVINSERTSTRUCTW, TVINSERTSTRUCTW_0, TVITEMW, TVM_DELETEITEM,
+    TVM_EDITLABELW, TVM_ENDEDITLABELNOW, TVM_ENSUREVISIBLE, TVM_EXPAND, TVM_GETITEMRECT, TVM_GETITEMW, TVM_GETNEXTITEM,
+    TVM_HITTEST, TVM_INSERTITEMW, TVM_SELECTITEM, TVM_SETIMAGELIST, TVM_SETITEMW, TVN_BEGINDRAGW, TVN_BEGINLABELEDITW,
+    TVN_ENDLABELEDITW, TVN_KEYDOWN, TVN_SELCHANGEDW, TVS_EDITLABELS, TVS_HASBUTTONS, TVS_HASLINES, TVS_LINESATROOT,
+    TVS_SHOWSELALWAYS, TVSIL_NORMAL, TaskDialogIndirect, WC_LISTVIEWW, WC_TREEVIEWW,
 };
-use windows::Win32::UI::Controls::{EM_LIMITTEXT, TD_INFORMATION_ICON};
-use windows::Win32::UI::Controls::{
-    EM_SETSEL, ImageList_ReplaceIcon, TASKDIALOG_BUTTON, TASKDIALOG_NOTIFICATIONS, TASKDIALOGCONFIG,
-    TASKDIALOGCONFIG_0, TD_WARNING_ICON, TDCBF_CANCEL_BUTTON, TDCBF_CLOSE_BUTTON, TDF_ALLOW_DIALOG_CANCELLATION,
-    TDF_POSITION_RELATIVE_TO_WINDOW, TDM_CLICK_BUTTON, TDN_CREATED, TDN_DESTROYED, TVIF_HANDLE, TVIF_IMAGE,
-    TVIF_SELECTEDIMAGE, TVM_SETIMAGELIST, TVM_SETITEMW, TVSIL_NORMAL, TaskDialogIndirect,
+use windows::Win32::UI::HiDpi::{AdjustWindowRectExForDpi, GetDpiForSystem, GetDpiForWindow, GetSystemMetricsForDpi};
+use windows::Win32::UI::Input::KeyboardAndMouse::{
+    GetCapture, GetFocus, ReleaseCapture, SetCapture, SetFocus, VK_DELETE, VK_DOWN, VK_F2, VK_UP,
 };
-use windows::Win32::UI::Controls::{
-    HIMAGELIST, ILC_COLOR32, ImageList_Create, ImageList_Destroy, LVM_SETIMAGELIST, LVSIL_SMALL,
-};
-use windows::Win32::UI::Controls::{
-    LVHITTESTINFO, LVIR_BOUNDS, LVM_GETITEMRECT, LVM_HITTEST, LVN_KEYDOWN, NM_DBLCLK, NM_RETURN, NMITEMACTIVATE,
-    NMLVKEYDOWN,
-};
-use windows::Win32::UI::HiDpi::{AdjustWindowRectExForDpi, GetSystemMetricsForDpi};
-use windows::Win32::UI::HiDpi::{GetDpiForSystem, GetDpiForWindow};
-use windows::Win32::UI::Input::KeyboardAndMouse::{GetCapture, ReleaseCapture, SetCapture};
-use windows::Win32::UI::Input::KeyboardAndMouse::{GetFocus, SetFocus, VK_DELETE};
 use windows::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
-use windows::Win32::UI::WindowsAndMessaging::IDCLOSE;
 use windows::Win32::UI::WindowsAndMessaging::{
-    ACCEL, CheckMenuItem, CreateAcceleratorTableW, DestroyAcceleratorTable, FCONTROL, FVIRTKEY, GetMenu, HACCEL,
-    HWND_NOTOPMOST, HWND_TOPMOST, MF_BYCOMMAND, MF_CHECKED, MF_GRAYED, MF_UNCHECKED, MINMAXINFO, MSG, SIZE_RESTORED,
-    SWP_NOMOVE, SWP_NOSIZE, TranslateAcceleratorW, WM_ENTERMENULOOP, WM_EXITMENULOOP, WM_GETMINMAXINFO,
-};
-use windows::Win32::UI::WindowsAndMessaging::{
-    AllowSetForegroundWindow, CS_HREDRAW, CS_VREDRAW, CW_USEDEFAULT, CreateWindowExW, DI_NORMAL, DLGC_WANTALLKEYS,
-    DLGC_WANTTAB, DefWindowProcW, DestroyIcon, DestroyWindow, DrawIconEx, EN_CHANGE, ES_AUTOHSCROLL, ES_AUTOVSCROLL,
-    ES_MULTILINE, ES_READONLY, FindWindowW, GWLP_USERDATA, GetClientRect, GetDlgItem, GetWindowLongPtrW,
-    GetWindowTextLengthW, GetWindowTextW, GetWindowThreadProcessId, HICON, HMENU, IDC_ARROW, IDCANCEL, IsIconic,
-    IsWindowVisible, KillTimer, LoadCursorW, MoveWindow, PostMessageW, RegisterClassW, SW_HIDE, SW_RESTORE, SW_SHOW,
-    SendMessageW, SetForegroundWindow, SetTimer, SetWindowLongPtrW, SetWindowTextW, ShowWindow, WINDOW_EX_STYLE,
-    WINDOW_STYLE, WM_APP, WM_CLOSE, WM_COMMAND, WM_DRAWITEM, WM_GETDLGCODE, WM_MEASUREITEM, WM_NCDESTROY, WM_NOTIFY,
-    WM_SETFONT, WM_SHOWWINDOW, WM_SIZE, WM_TIMER, WNDCLASSW, WS_CHILD, WS_CLIPCHILDREN, WS_EX_CLIENTEDGE,
+    ACCEL, AllowSetForegroundWindow, CS_HREDRAW, CS_VREDRAW, CW_USEDEFAULT, CheckMenuItem, CreateAcceleratorTableW,
+    CreateWindowExW, DI_NORMAL, DLGC_WANTALLKEYS, DLGC_WANTTAB, DefWindowProcW, DestroyAcceleratorTable, DestroyIcon,
+    DestroyWindow, DialogBoxParamW, DrawIconEx, DrawMenuBar, EN_CHANGE, ES_AUTOHSCROLL, ES_AUTOVSCROLL, ES_MULTILINE,
+    ES_READONLY, EndDialog, EndMenu, FALT, FCONTROL, FVIRTKEY, FindWindowW, GWLP_USERDATA, GetClientRect, GetCursorPos,
+    GetDlgItem, GetMenu, GetParent, GetWindowLongPtrW, GetWindowRect, GetWindowTextLengthW, GetWindowTextW,
+    GetWindowThreadProcessId, HACCEL, HICON, HMENU, HTCLIENT, HWND_NOTOPMOST, HWND_TOPMOST, ICON_BIG, ICON_SMALL,
+    IDC_ARROW, IDC_NO, IDC_SIZENS, IDC_SIZEWE, IDCANCEL, IDCLOSE, IDOK, IsChild, IsIconic, IsWindow, IsWindowVisible,
+    IsZoomed, KillTimer, LoadCursorW, MF_BYCOMMAND, MF_CHECKED, MF_GRAYED, MF_STRING, MF_UNCHECKED, MINMAXINFO, MSG,
+    MoveWindow, PostMessageW, RegisterClassW, SIZE_RESTORED, SM_CXICON, SM_CXSMICON, SW_HIDE, SW_RESTORE, SW_SHOW,
+    SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SendMessageW, SetCursor, SetForegroundWindow, SetMenu,
+    SetTimer, SetWindowLongPtrW, SetWindowPos, SetWindowTextW, ShowWindow, TPM_RETURNCMD, TPM_RIGHTBUTTON,
+    TrackPopupMenu, TranslateAcceleratorW, WA_INACTIVE, WINDOW_EX_STYLE, WINDOW_LONG_PTR_INDEX, WINDOW_STYLE,
+    WM_ACTIVATE, WM_APP, WM_CAPTURECHANGED, WM_CLOSE, WM_COMMAND, WM_CONTEXTMENU, WM_CTLCOLORSTATIC, WM_DESTROY,
+    WM_DPICHANGED, WM_DRAWITEM, WM_ENDSESSION, WM_ENTERMENULOOP, WM_ERASEBKGND, WM_EXITMENULOOP, WM_GETDLGCODE,
+    WM_GETMINMAXINFO, WM_INITDIALOG, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MEASUREITEM, WM_MENUCHAR, WM_MOUSEMOVE, WM_MOVE,
+    WM_NCDESTROY, WM_NOTIFY, WM_PAINT, WM_RBUTTONDBLCLK, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SETCURSOR, WM_SETFONT,
+    WM_SETICON, WM_SHOWWINDOW, WM_SIZE, WM_TIMER, WNDCLASSW, WS_CHILD, WS_CLIPCHILDREN, WS_EX_CLIENTEDGE,
     WS_OVERLAPPEDWINDOW, WS_TABSTOP, WS_VISIBLE, WS_VSCROLL,
 };
-use windows::Win32::UI::WindowsAndMessaging::{DialogBoxParamW, EndDialog, WINDOW_LONG_PTR_INDEX, WM_INITDIALOG};
-use windows::Win32::UI::WindowsAndMessaging::{
-    DrawMenuBar, EndMenu, IDOK, MF_STRING, SetMenu, TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenu, WM_CONTEXTMENU,
-    WM_CTLCOLORSTATIC, WM_DESTROY, WM_MENUCHAR,
-};
-use windows::Win32::UI::WindowsAndMessaging::{
-    GetCursorPos, HTCLIENT, IDC_SIZENS, IDC_SIZEWE, SetCursor, WM_CAPTURECHANGED, WM_LBUTTONDOWN, WM_LBUTTONUP,
-    WM_MOUSEMOVE, WM_SETCURSOR,
-};
-use windows::Win32::UI::WindowsAndMessaging::{ICON_BIG, ICON_SMALL, SM_CXICON, SM_CXSMICON, WM_SETICON};
-use windows::Win32::UI::WindowsAndMessaging::{IsChild, IsWindow, WA_INACTIVE, WM_ACTIVATE};
-use windows::Win32::UI::WindowsAndMessaging::{IsZoomed, WM_MOVE};
-use windows::Win32::UI::WindowsAndMessaging::{
-    SWP_NOACTIVATE, SWP_NOZORDER, SetWindowPos, WM_DPICHANGED, WM_ENDSESSION,
-};
-use windows::core::HRESULT;
-use windows::core::{HSTRING, PCWSTR, PWSTR, Result as WinResult, w};
+use windows::core::{HRESULT, HSTRING, PCWSTR, PWSTR, Result as WinResult, w};
 
 use uuid::Uuid;
 
 use crate::busy::BusyGuard;
+use crate::datacheck::{CleanResult, DataReport, TempPlace};
+use crate::folder_security::{Concern, FolderReport, Unverified};
 use crate::icons;
 use crate::menu_draw::{self, MenuBar, PopupMenu};
+use crate::native::images::{
+    ImageContent, ImageRequest, ImageSource, LoadedImage, Purpose, WantedPreview, WantedThumbs,
+};
 use crate::native::model::{
     EntryKind, HISTORY_LABEL, Row, RowCommand, RowMenu, RowTarget, Source, ToolCommand, TreeCommand, TreeMenu,
     TreeNode, delete_folder_message, readable_bytes,
 };
 use crate::store::Direction;
 use crate::tools::text::TextTransform;
-use windows::Win32::Graphics::Gdi::{CreateCompatibleBitmap, DT_CALCRECT, MapWindowPoints, UpdateWindow};
-use windows::Win32::UI::Controls::{LVN_BEGINDRAG, TVGN_PARENT, TVN_BEGINDRAGW};
-use windows::Win32::UI::Controls::{
-    NMTVDISPINFOW, NMTVKEYDOWN, TVC_BYKEYBOARD, TVC_BYMOUSE, TVGN_CHILD, TVGN_NEXT, TVGN_ROOT, TVM_EDITLABELW,
-    TVM_ENDEDITLABELNOW, TVN_BEGINLABELEDITW, TVN_ENDLABELEDITW, TVN_KEYDOWN, TVS_EDITLABELS,
-};
-use windows::Win32::UI::Controls::{
-    TVGN_DROPHILITE, TVHITTESTINFO, TVHT_ONITEM, TVM_ENSUREVISIBLE, TVM_GETITEMRECT, TVM_GETITEMW, TVM_GETNEXTITEM,
-    TVM_HITTEST,
-};
-use windows::Win32::UI::Input::KeyboardAndMouse::VK_F2;
-use windows::Win32::UI::Input::KeyboardAndMouse::{VK_DOWN, VK_UP};
-use windows::Win32::UI::WindowsAndMessaging::FALT;
-use windows::Win32::UI::WindowsAndMessaging::IDC_NO;
-use windows::Win32::UI::WindowsAndMessaging::{WM_RBUTTONDBLCLK, WM_RBUTTONDOWN, WM_RBUTTONUP};
 
 // 役割ごとに分けた子のモジュール（どれも `use super::*` で、このモジュールの項目と `use` をそのまま使う）
 mod dialogs;
@@ -538,13 +498,13 @@ impl ImageLink {
     fn next_preview_ticket(&self) -> u64 {
         let ticket = self.last_preview_ticket.get() + 1;
         self.last_preview_ticket.set(ticket);
-        self.wanted_preview.store(ticket, std::sync::atomic::Ordering::SeqCst);
+        self.wanted_preview.store(ticket, Ordering::SeqCst);
         ticket
     }
 
     /// 欲しいプレビューを無しにする（待っている依頼は読まずに捨てられる）。
     fn clear_wanted_preview(&self) {
-        self.wanted_preview.store(0, std::sync::atomic::Ordering::SeqCst);
+        self.wanted_preview.store(0, Ordering::SeqCst);
     }
 
     fn with_wanted(&self, f: impl FnOnce(&mut std::collections::HashSet<Uuid>)) {
@@ -1302,7 +1262,7 @@ fn window_size_for_client(logical: (u32, u32), dpi: u32) -> (i32, i32) {
 /// ウィンドウの左上（物理 px の画面座標）。取れなければ `None`。
 fn window_origin(hwnd: HWND) -> Option<(i32, i32)> {
     let mut rc = RECT::default();
-    unsafe { windows::Win32::UI::WindowsAndMessaging::GetWindowRect(hwnd, &mut rc) }.ok()?;
+    unsafe { GetWindowRect(hwnd, &mut rc) }.ok()?;
     Some((rc.left, rc.top))
 }
 
@@ -1311,7 +1271,7 @@ fn window_origin(hwnd: HWND) -> Option<(i32, i32)> {
 /// 中に収まっていれば動かさない。
 fn fit_to_work_area(hwnd: HWND) {
     let mut rc = RECT::default();
-    if unsafe { windows::Win32::UI::WindowsAndMessaging::GetWindowRect(hwnd, &mut rc) }.is_err() {
+    if unsafe { GetWindowRect(hwnd, &mut rc) }.is_err() {
         return;
     }
     let mut info = MONITORINFO { cbSize: std::mem::size_of::<MONITORINFO>() as u32, ..Default::default() };
@@ -1832,8 +1792,8 @@ fn selected_index(list: HWND) -> Option<usize> {
 /// `index` = -1 は全項目。
 unsafe fn set_item_state(list: HWND, index: i32, state: u32) {
     let item = LVITEMW {
-        stateMask: windows::Win32::UI::Controls::LIST_VIEW_ITEM_STATE_FLAGS(LVIS_SELECTED.0 | LVIS_FOCUSED.0),
-        state: windows::Win32::UI::Controls::LIST_VIEW_ITEM_STATE_FLAGS(state),
+        stateMask: LIST_VIEW_ITEM_STATE_FLAGS(LVIS_SELECTED.0 | LVIS_FOCUSED.0),
+        state: LIST_VIEW_ITEM_STATE_FLAGS(state),
         ..Default::default()
     };
     unsafe {
@@ -2142,7 +2102,7 @@ unsafe fn tree_item_at_point(tree: HWND, point: POINT) -> HTREEITEM {
 /// 文字列を描く。空なら何もしない（空の `Vec` の指す先は中身のないポインタで、長さ 0 のまま
 /// `DrawTextW` に渡すと、`DT_END_ELLIPSIS` などの処理で読みに行って落ちる。先頭が改行のテキストは
 /// タイトルが空になる）。
-unsafe fn draw_text(hdc: HDC, text: &str, rc: &mut RECT, flags: windows::Win32::Graphics::Gdi::DRAW_TEXT_FORMAT) {
+unsafe fn draw_text(hdc: HDC, text: &str, rc: &mut RECT, flags: DRAW_TEXT_FORMAT) {
     if text.is_empty() {
         return;
     }
@@ -2213,26 +2173,12 @@ unsafe fn draw_row_contents(ctx: &WindowCtx, dis: &DRAWITEMSTRUCT) -> Option<(Uu
         let flags = DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX | DT_VCENTER;
 
         let old = SelectObject(hdc, m.bold_font.into());
-        SetTextColor(
-            hdc,
-            windows::Win32::Foundation::COLORREF(GetSysColor(if selected {
-                COLOR_HIGHLIGHTTEXT
-            } else {
-                COLOR_WINDOWTEXT
-            })),
-        );
+        SetTextColor(hdc, COLORREF(GetSysColor(if selected { COLOR_HIGHLIGHTTEXT } else { COLOR_WINDOWTEXT })));
         let mut title_rc = RECT { left: text_left, top: rc.top + pad, right: rc.right - pad, bottom: mid };
         draw_text(hdc, &row.label, &mut title_rc, flags);
 
         SelectObject(hdc, m.font.into());
-        SetTextColor(
-            hdc,
-            windows::Win32::Foundation::COLORREF(GetSysColor(if selected {
-                COLOR_HIGHLIGHTTEXT
-            } else {
-                COLOR_GRAYTEXT
-            })),
-        );
+        SetTextColor(hdc, COLORREF(GetSysColor(if selected { COLOR_HIGHLIGHTTEXT } else { COLOR_GRAYTEXT })));
         let mut detail_rc = RECT { left: text_left, top: mid, right: rc.right - pad, bottom: rc.bottom - pad };
         draw_text(hdc, &row.detail(crate::native::model::unix_now()), &mut detail_rc, flags);
         SelectObject(hdc, old);
@@ -2269,8 +2215,7 @@ unsafe fn receive_images(hwnd: HWND, ctx: &WindowCtx) {
     let mut preview_unreadable = false;
     // 今欲しいプレビューの依頼の番号（0 は無し）。同じ項目を選び直したとき・DPI が変わったとき・読み直す
     // ときは同じ項目への依頼が重なるので、項目の ID だけでなく番号でも照合し、古い依頼の結果を捨てる
-    let wanted_ticket =
-        ctx.images.borrow().as_ref().map_or(0, |link| link.wanted_preview.load(std::sync::atomic::Ordering::SeqCst));
+    let wanted_ticket = ctx.images.borrow().as_ref().map_or(0, |link| link.wanted_preview.load(Ordering::SeqCst));
     {
         let mut view = ctx.view.borrow_mut();
         for image in results {
@@ -2946,10 +2891,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
                 let result = DefWindowProcW(hwnd, msg, wparam, lparam);
                 let is_preview = GetDlgItem(Some(hwnd), ID_PREVIEW).is_ok_and(|edit| edit.0 == lparam.0 as *mut _);
                 if is_preview && ctx_ref(hwnd).is_some_and(|ctx| ctx.preview_none.get()) {
-                    SetTextColor(
-                        HDC(wparam.0 as *mut _),
-                        windows::Win32::Foundation::COLORREF(GetSysColor(COLOR_GRAYTEXT)),
-                    );
+                    SetTextColor(HDC(wparam.0 as *mut _), COLORREF(GetSysColor(COLOR_GRAYTEXT)));
                 }
                 result
             }
