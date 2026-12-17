@@ -129,7 +129,8 @@ pub(super) fn show_about(hwnd: HWND, ctx: &WindowCtx) {
         hInstance: unsafe { GetModuleHandleW(None) }.map(Into::into).unwrap_or_default(),
         dwCommonButtons: TDCBF_CLOSE_BUTTON,
         pszWindowTitle: w!("バージョン情報"),
-        Anonymous1: TASKDIALOGCONFIG_0 { pszMainIcon: PCWSTR(1 as *const u16) },
+        // リソースの ID 1（MAKEINTRESOURCE(1)。指す先の無い整数のアドレス）
+        Anonymous1: TASKDIALOGCONFIG_0 { pszMainIcon: PCWSTR(std::ptr::without_provenance(1)) },
         pszMainInstruction: PCWSTR(name.as_ptr()),
         pszContent: PCWSTR(content.as_ptr()),
         // 1行では TaskDialog の幅に入らず途中で折り返すので、区切りのよいところで2行に分ける（実機で確認）
@@ -388,31 +389,28 @@ pub(super) fn data_report_text(report: &DataReport) -> (String, String) {
     } else {
         format!("\n対象外のファイル: {} 件（CLCLR のファイルの形でないため、消しません）", report.ignored.len())
     };
-    let mut details = Vec::new();
-    if report.is_clean() {
-        if !report.ignored.is_empty() {
-            details.push(list_names("対象外のファイル", report.ignored.iter().cloned()));
-        }
-        let content = format!(
+    let content = if report.is_clean() {
+        format!(
             "ファイルの有無と参照を調べましたが、問題は見つかりませんでした（ファイルの中身の破損は調べていません）。{ignored}"
-        );
-        return (content, details.join("\n"));
-    }
-    let size = |sizes: &mut dyn Iterator<Item = u64>| readable_bytes(total_size(sizes));
-    let history = report.missing.iter().filter(|m| !m.pinned).count();
-    let content = format!(
-        "次のものが見つかりました。削除しますか？\n\n\
-         参照されないファイル: {} 件（{}）\n\
-         データが欠けた項目: 履歴 {} 件・ピン留め {} 件（一覧から消します）\n\
-         書き込みの途中で残った一時ファイル: {} 件（{}）{ignored}\n\n\
-         （ファイルの有無と参照だけを調べました。ファイルの中身の破損は調べていません）",
-        report.orphans.len(),
-        size(&mut report.orphans.iter().map(|f| f.size)),
-        history,
-        report.missing.len() - history,
-        report.temps.len(),
-        size(&mut report.temps.iter().map(|t| t.size)),
-    );
+        )
+    } else {
+        let history = report.missing.iter().filter(|m| !m.pinned).count();
+        format!(
+            "次のものが見つかりました。削除しますか？\n\n\
+             参照されないファイル: {} 件（{}）\n\
+             データが欠けた項目: 履歴 {} 件・ピン留め {} 件（一覧から消します）\n\
+             書き込みの途中で残った一時ファイル: {} 件（{}）{ignored}\n\n\
+             （ファイルの有無と参照だけを調べました。ファイルの中身の破損は調べていません）",
+            report.orphans.len(),
+            readable_bytes(total_size(report.orphans.iter().map(|f| f.size))),
+            history,
+            report.missing.len() - history,
+            report.temps.len(),
+            readable_bytes(total_size(report.temps.iter().map(|t| t.size))),
+        )
+    };
+    // 「詳細」は種類ごとの一覧（問題が無いときは、対象外のファイルだけになる）
+    let mut details = Vec::new();
     if !report.orphans.is_empty() {
         details.push(list_names("参照されないファイル", report.orphans.iter().map(|f| format!("blobs\\{}", f.name))));
     }
@@ -512,7 +510,7 @@ pub(super) fn ask_name(hwnd: HWND, ctx: &WindowCtx, initial: &str) -> Option<Str
     let pressed = track_dialog(hwnd, ctx, DialogKind::Input, || unsafe {
         DialogBoxParamW(
             GetModuleHandleW(None).ok().map(Into::into),
-            PCWSTR(crate::native::settings::IDD_RENAME as usize as *const u16),
+            PCWSTR(std::ptr::without_provenance(crate::native::settings::IDD_RENAME as usize)),
             Some(hwnd),
             Some(name_dialog_proc),
             LPARAM(&mut state as *mut NameDialog as isize),

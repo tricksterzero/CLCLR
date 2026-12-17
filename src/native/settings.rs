@@ -750,7 +750,7 @@ impl SettingsWindow {
         let created = unsafe {
             CreateDialogParamW(
                 Some(GetModuleHandleW(None)?.into()),
-                PCWSTR(IDD_SETTINGS as usize as *const u16),
+                PCWSTR(std::ptr::without_provenance(IDD_SETTINGS as usize)),
                 owner,
                 Some(settings_proc),
                 LPARAM(raw as isize),
@@ -1610,7 +1610,7 @@ unsafe extern "system" fn settings_proc(dialog: HWND, msg: u32, wparam: WPARAM, 
                 for (i, (id, _)) in PAGES.iter().enumerate() {
                     match CreateDialogParamW(
                         hinst,
-                        PCWSTR(*id as usize as *const u16),
+                        PCWSTR(std::ptr::without_provenance(*id as usize)),
                         Some(dialog),
                         Some(page_proc),
                         LPARAM(i as isize),
@@ -2027,7 +2027,12 @@ mod tests {
         use windows::Win32::System::LibraryLoader::FindResourceW;
         let module = unsafe { GetModuleHandleW(None) }.unwrap();
         let find = |name: usize, kind: usize| unsafe {
-            !FindResourceW(Some(module), PCWSTR(name as *const u16), PCWSTR(kind as *const u16)).is_invalid()
+            !FindResourceW(
+                Some(module),
+                PCWSTR(std::ptr::without_provenance(name)),
+                PCWSTR(std::ptr::without_provenance(kind)),
+            )
+            .is_invalid()
         };
         const RT_DIALOG: usize = 5;
         const RT_GROUP_ICON: usize = 14;

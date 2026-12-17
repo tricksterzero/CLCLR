@@ -5035,6 +5035,13 @@ mod tests {
             "{content}"
         );
         assert!(details.is_empty());
+        let ignored_only = DataReport { ignored: vec!["blobs\\desktop.ini".into()], ..DataReport::default() };
+        let (content, details) = data_report_text(&ignored_only);
+        assert!(
+            content.contains("問題は見つかりませんでした") && content.contains("対象外のファイル: 1 件"),
+            "{content}"
+        );
+        assert!(details.contains("blobs\\desktop.ini"), "{details}");
         let report = DataReport {
             orphans: (0..25).map(|i| FileEntry { name: format!("o{i}"), size: 100 }).collect(),
             missing: vec![
