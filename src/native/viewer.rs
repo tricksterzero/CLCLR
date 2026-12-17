@@ -346,7 +346,9 @@ fn load_app_icon(size: i32) -> HICON {
         let Ok(module) = GetModuleHandleW(None) else {
             return HICON::default();
         };
-        LoadIconWithScaleDown(Some(module.into()), PCWSTR(1 as *const u16), size, size).unwrap_or_default()
+        // リソースの ID 1（MAKEINTRESOURCE(1)。指す先の無い整数のアドレス）
+        LoadIconWithScaleDown(Some(module.into()), PCWSTR(std::ptr::without_provenance(1)), size, size)
+            .unwrap_or_default()
     }
 }
 
@@ -1152,10 +1154,10 @@ fn deliver_show_request(
 ) -> bool {
     let deadline = std::time::Instant::now() + limit;
     loop {
-        if let Some(hwnd) = find() {
-            if post(hwnd) {
-                return true;
-            }
+        if let Some(hwnd) = find()
+            && post(hwnd)
+        {
+            return true;
         }
         if std::time::Instant::now() >= deadline {
             return false;
@@ -1504,10 +1506,10 @@ fn rebuild_tree_now(ctx: &WindowCtx, tree: HWND, nodes: &[TreeNode], selected: S
         history_item: None,
     };
     unsafe {
-        SendMessageW(tree, TVM_DELETEITEM, Some(WPARAM(0)), Some(LPARAM(TVI_ROOT.0 as isize)));
+        SendMessageW(tree, TVM_DELETEITEM, Some(WPARAM(0)), Some(LPARAM(TVI_ROOT.0)));
         insert_tree_nodes(&mut insert, TVI_ROOT, nodes);
         if let Some(item) = insert.to_select {
-            SendMessageW(tree, TVM_SELECTITEM, Some(WPARAM(TVGN_CARET as usize)), Some(LPARAM(item.0 as isize)));
+            SendMessageW(tree, TVM_SELECTITEM, Some(WPARAM(TVGN_CARET as usize)), Some(LPARAM(item.0)));
         }
         if let Some(item) = insert.to_hilite {
             SendMessageW(tree, TVM_SELECTITEM, Some(WPARAM(TVGN_DROPHILITE as usize)), Some(LPARAM(item.0)));
@@ -1544,10 +1546,14 @@ unsafe fn selected_tree_source(ctx: &WindowCtx, tree: HWND) -> Option<Source> {
     if item.0 == 0 { None } else { unsafe { tree_item_source(ctx, tree, item) } }
 }
 
+/// テストだけで差し込む仕掛けの関数（名前の編集を始める途中の決まった所で呼ぶ）。
+#[cfg(test)]
+type EditHook = Box<dyn Fn(HWND, &'static str)>;
+
 #[cfg(test)]
 thread_local! {
     /// テストだけで差し込む仕掛け（名前の編集を始める途中の決まった所で呼ぶ。`edit_hook`）
-    static EDIT_HOOK: RefCell<Option<Box<dyn Fn(HWND, &'static str)>>> = RefCell::new(None);
+    static EDIT_HOOK: RefCell<Option<EditHook>> = RefCell::new(None);
 }
 
 /// テストの仕掛け（`EDIT_HOOK`）を呼ぶ。テスト以外では何もしない。
@@ -2021,7 +2027,7 @@ const PREVIEW_SUBCLASS_ID: usize = 1;
 
 /// プレビュー（複数行の EDIT）のサブクラス。複数行の EDIT は `WM_GETDLGCODE` で
 /// `DLGC_WANTALLKEYS` を返し、Tab も自分で受け取るため、`IsDialogMessageW` による Tab での
-/// 移動がプレビューで止まる（2026-09-23 に実機で確認）。読み取り専用で Tab・Enter・Esc を
+/// 移動がプレビューで止まる。読み取り専用で Tab・Enter・Esc を
 /// 使わないので、それらを求めないと答えさせる。
 unsafe extern "system" fn preview_subclass_proc(
     hwnd: HWND,
@@ -2053,9 +2059,9 @@ const TREE_SUBCLASS_ID: usize = 2;
 /// 同じ表示元の項目の上のときだけ、その位置の `WM_CONTEXTMENU` を親へ送る（`show_tree_menu`。メニューが
 /// 無い項目なら出ない）。ほかの場所で離したら何もしない。
 ///
-/// 経緯: 既定の処理は押した項目を一時的に強調し、メニューが出ないとすぐ戻す（一瞬フォーカスが移った
-/// ように見えた）。また、押したまま動かすと右ドラッグとみなして追跡をやめるため、一覧の上で離すと一覧の
-/// 右クリックメニューが出ていた（ユーザーの実機確認）。キーボード（Shift+F10・アプリケーションキー）の
+/// 既定の処理に任せない理由: 既定の処理は押した項目を一時的に強調し、メニューが出ないとすぐ戻す（一瞬フォーカスが
+/// 移ったように見える）。また、押したまま動かすと右ドラッグとみなして追跡をやめるため、一覧の上で離すと一覧の
+/// 右クリックメニューが出る。キーボード（Shift+F10・アプリケーションキー）の
 /// `WM_CONTEXTMENU` は今までどおり既定の処理から来る。
 unsafe extern "system" fn tree_subclass_proc(
     hwnd: HWND,
@@ -2510,10 +2516,10 @@ fn delete_row(hwnd: HWND, ctx: &WindowCtx, target: RowTarget) {
 /// Delete）。確認に出す名前・件数は確認の直前に取り直し、取れなければ（その間に消えた）確認を出さない。
 fn delete_folder_after_confirm(hwnd: HWND, ctx: &WindowCtx, id: Uuid) {
     let handler = Rc::clone(&ctx.handler);
-    if let Some(TreeMenu::PinnedFolder { title, items, folders, .. }) = handler.tree_menu(Source::Pinned(Some(id))) {
-        if confirm_delete(hwnd, ctx, "フォルダの削除", &delete_folder_message(&title, items, folders)) {
-            handler.on_tree_command(hwnd, TreeCommand::DeleteFolder(id));
-        }
+    if let Some(TreeMenu::PinnedFolder { title, items, folders, .. }) = handler.tree_menu(Source::Pinned(Some(id)))
+        && confirm_delete(hwnd, ctx, "フォルダの削除", &delete_folder_message(&title, items, folders))
+    {
+        handler.on_tree_command(hwnd, TreeCommand::DeleteFolder(id));
     }
 }
 
@@ -2652,12 +2658,12 @@ unsafe fn on_notify(hwnd: HWND, lparam: LPARAM) -> Option<LRESULT> {
             (ID_TREE, TVN_KEYDOWN) => {
                 let nm = &*(lparam.0 as *const NMTVKEYDOWN);
                 // F2 で名前の編集を始める（行のドラッグ中は始めない。`row_drag_active`）
-                if nm.wVKey == VK_F2.0 && !row_drag_active(ctx) {
-                    if let Ok(tree) = GetDlgItem(Some(hwnd), ID_TREE) {
-                        if let Some(Source::Pinned(Some(id))) = selected_tree_source(ctx, tree) {
-                            begin_edit(hwnd, ctx, EditTarget::Rename { id });
-                        }
-                    }
+                if nm.wVKey == VK_F2.0
+                    && !row_drag_active(ctx)
+                    && let Ok(tree) = GetDlgItem(Some(hwnd), ID_TREE)
+                    && let Some(Source::Pinned(Some(id))) = selected_tree_source(ctx, tree)
+                {
+                    begin_edit(hwnd, ctx, EditTarget::Rename { id });
                 }
                 Some(LRESULT(0))
             }
@@ -2674,45 +2680,46 @@ unsafe fn on_command(hwnd: HWND, wparam: WPARAM, lparam: LPARAM) -> Option<LRESU
         let code = ((wparam.0 >> 16) & 0xFFFF) as u32;
         // メニューバー（code 0）とアクセラレータ（code 1）。lParam は 0（コントロールからの
         // 通知ではない）。メニューのモーダルループは抜けた後に届く
-        if lparam.0 == 0 && code <= 1 {
-            if let Some(ctx) = ctx_ref(hwnd) {
-                let tool = match id as u16 {
-                    CMD_FIND => {
-                        focus_search(hwnd);
-                        return Some(LRESULT(0));
-                    }
-                    CMD_MOVE_UP | CMD_MOVE_DOWN => {
-                        let direction = if id as u16 == CMD_MOVE_UP { Direction::Up } else { Direction::Down };
-                        reorder_selected_row(hwnd, ctx, direction);
-                        return Some(LRESULT(0));
-                    }
-                    CMD_ABOUT => {
-                        show_about(hwnd, ctx);
-                        return Some(LRESULT(0));
-                    }
-                    CMD_SETTINGS => {
-                        // メニュー・ダイアログの表示中は開かない（設定画面はモードレスで、ほかのモーダルの
-                        // 中から開くと、そのモーダルの間も操作できてしまうため）
-                        if !modal_is_open(hwnd) {
-                            let handler = Rc::clone(&ctx.handler);
-                            handler.on_open_settings(hwnd);
-                        }
-                        return Some(LRESULT(0));
-                    }
-                    CMD_CLEAR_HISTORY => confirm_clear_history(hwnd, ctx).then_some(ToolCommand::ClearHistory),
-                    CMD_CLEAR_CLIPBOARD => Some(ToolCommand::ClearClipboard),
-                    CMD_CHECK_DATA => Some(ToolCommand::CheckData),
-                    CMD_TOPMOST => Some(ToolCommand::ToggleTopmost),
-                    _ => None,
-                };
-                if let Some(tool) = tool {
-                    let handler = Rc::clone(&ctx.handler);
-                    handler.on_tool_command(hwnd, tool);
+        if lparam.0 == 0
+            && code <= 1
+            && let Some(ctx) = ctx_ref(hwnd)
+        {
+            let tool = match id as u16 {
+                CMD_FIND => {
+                    focus_search(hwnd);
                     return Some(LRESULT(0));
                 }
-                if id as u16 == CMD_CLEAR_HISTORY {
+                CMD_MOVE_UP | CMD_MOVE_DOWN => {
+                    let direction = if id as u16 == CMD_MOVE_UP { Direction::Up } else { Direction::Down };
+                    reorder_selected_row(hwnd, ctx, direction);
                     return Some(LRESULT(0));
                 }
+                CMD_ABOUT => {
+                    show_about(hwnd, ctx);
+                    return Some(LRESULT(0));
+                }
+                CMD_SETTINGS => {
+                    // メニュー・ダイアログの表示中は開かない（設定画面はモードレスで、ほかのモーダルの
+                    // 中から開くと、そのモーダルの間も操作できてしまうため）
+                    if !modal_is_open(hwnd) {
+                        let handler = Rc::clone(&ctx.handler);
+                        handler.on_open_settings(hwnd);
+                    }
+                    return Some(LRESULT(0));
+                }
+                CMD_CLEAR_HISTORY => confirm_clear_history(hwnd, ctx).then_some(ToolCommand::ClearHistory),
+                CMD_CLEAR_CLIPBOARD => Some(ToolCommand::ClearClipboard),
+                CMD_CHECK_DATA => Some(ToolCommand::CheckData),
+                CMD_TOPMOST => Some(ToolCommand::ToggleTopmost),
+                _ => None,
+            };
+            if let Some(tool) = tool {
+                let handler = Rc::clone(&ctx.handler);
+                handler.on_tool_command(hwnd, tool);
+                return Some(LRESULT(0));
+            }
+            if id as u16 == CMD_CLEAR_HISTORY {
+                return Some(LRESULT(0));
             }
         }
         if id == ID_SEARCH && code == EN_CHANGE {
@@ -2725,39 +2732,39 @@ unsafe fn on_command(hwnd: HWND, wparam: WPARAM, lparam: LPARAM) -> Option<LRESU
         // それと取り違えない（実機で確かめた）
         let from_dialog_manager = code == 0 && lparam.0 == 0;
         // 行のドラッグ中の Esc は、ドラッグの取り消し（検索欄は消さない）
-        if from_dialog_manager && id == IDCANCEL.0 {
-            if let Some(ctx) = ctx_ref(hwnd).filter(|ctx| ctx.row_drag.get().is_some()) {
-                cancel_row_drag(hwnd, ctx);
-                return Some(LRESULT(0));
-            }
+        if from_dialog_manager
+            && id == IDCANCEL.0
+            && let Some(ctx) = ctx_ref(hwnd).filter(|ctx| ctx.row_drag.get().is_some())
+        {
+            cancel_row_drag(hwnd, ctx);
+            return Some(LRESULT(0));
         }
         // 名前の編集中の Enter・Esc は、編集の確定・取り消し（編集欄には届かない）
-        if from_dialog_manager && (id == IDOK.0 || id == IDCANCEL.0) {
-            if let Some(ctx) = ctx_ref(hwnd) {
-                if end_edit_by_key(hwnd, ctx, id == IDCANCEL.0) {
-                    return Some(LRESULT(0));
-                }
-            }
+        if from_dialog_manager
+            && (id == IDOK.0 || id == IDCANCEL.0)
+            && let Some(ctx) = ctx_ref(hwnd)
+            && end_edit_by_key(hwnd, ctx, id == IDCANCEL.0)
+        {
+            return Some(LRESULT(0));
         }
         // Enter（IsDialogMessageW が IDOK にする。Microsoft Learn の Dialog Box Keyboard
         // Interface）。一覧にフォーカスがあるときだけ、選んでいる行を送る（検索欄では
         // 何もしない）
         if id == IDOK.0 && from_dialog_manager {
-            if list_has_focus(hwnd) {
-                if let Some(ctx) = ctx_ref(hwnd) {
-                    if let Some(row) = selected_row(hwnd, ctx) {
-                        activate_row(hwnd, ctx, row);
-                    }
-                }
+            if list_has_focus(hwnd)
+                && let Some(ctx) = ctx_ref(hwnd)
+                && let Some(row) = selected_row(hwnd, ctx)
+            {
+                activate_row(hwnd, ctx, row);
             }
             return Some(LRESULT(0));
         }
         // Esc（IsDialogMessageW が IDCANCEL にする）で検索を取り消す
         if id == IDCANCEL.0 && from_dialog_manager {
-            if let Ok(search) = GetDlgItem(Some(hwnd), ID_SEARCH) {
-                if GetWindowTextLengthW(search) > 0 {
-                    let _ = SetWindowTextW(search, w!(""));
-                }
+            if let Ok(search) = GetDlgItem(Some(hwnd), ID_SEARCH)
+                && GetWindowTextLengthW(search) > 0
+            {
+                let _ = SetWindowTextW(search, w!(""));
             }
             return Some(LRESULT(0));
         }
@@ -2779,35 +2786,36 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
         match msg {
             WM_SIZE => {
                 // 最小化・最大化していないときの大きさだけを覚える（保存は隠すとき・終了時）
-                if wparam.0 as u32 == SIZE_RESTORED {
-                    if let Some(ctx) = ctx_ref(hwnd) {
-                        let dpi = GetDpiForWindow(hwnd);
-                        let (w, h) = ((lparam.0 & 0xFFFF) as i32, ((lparam.0 >> 16) & 0xFFFF) as i32);
-                        ctx.normal_size.set((unscale(w, dpi), unscale(h, dpi)));
-                    }
+                if wparam.0 as u32 == SIZE_RESTORED
+                    && let Some(ctx) = ctx_ref(hwnd)
+                {
+                    let dpi = GetDpiForWindow(hwnd);
+                    let (w, h) = ((lparam.0 & 0xFFFF) as i32, ((lparam.0 >> 16) & 0xFFFF) as i32);
+                    ctx.normal_size.set((unscale(w, dpi), unscale(h, dpi)));
                 }
                 layout(hwnd);
                 LRESULT(0)
             }
             // 最小化・最大化していないときの位置だけを覚える（保存は隠すとき・終了時。最小化中は -32000 などが来る）
             WM_MOVE => {
-                if let Some(ctx) = ctx_ref(hwnd) {
-                    if !IsIconic(hwnd).as_bool() && !IsZoomed(hwnd).as_bool() {
-                        if let Some(origin) = window_origin(hwnd) {
-                            ctx.normal_position.set(origin);
-                        }
-                    }
+                if let Some(ctx) = ctx_ref(hwnd)
+                    && !IsIconic(hwnd).as_bool()
+                    && !IsZoomed(hwnd).as_bool()
+                    && let Some(origin) = window_origin(hwnd)
+                {
+                    ctx.normal_position.set(origin);
                 }
                 DefWindowProcW(hwnd, msg, wparam, lparam)
             }
             // 境目（子コントロールの間のすき間。ウィンドウ自身のクライアント領域）の上なら矢印のカーソルにする
             WM_SETCURSOR if HWND(wparam.0 as *mut _) == hwnd && (lparam.0 & 0xFFFF) as u32 == HTCLIENT => {
                 let mut pt = POINT::default();
-                if GetCursorPos(&mut pt).is_ok() && ScreenToClient(hwnd, &mut pt).as_bool() {
-                    if let Some(splitter) = current_layout(hwnd).and_then(|l| splitter_at(&l, pt.x, pt.y)) {
-                        set_splitter_cursor(splitter);
-                        return LRESULT(1);
-                    }
+                if GetCursorPos(&mut pt).is_ok()
+                    && ScreenToClient(hwnd, &mut pt).as_bool()
+                    && let Some(splitter) = current_layout(hwnd).and_then(|l| splitter_at(&l, pt.x, pt.y))
+                {
+                    set_splitter_cursor(splitter);
+                    return LRESULT(1);
                 }
                 DefWindowProcW(hwnd, msg, wparam, lparam)
             }
@@ -2924,11 +2932,11 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
             },
             WM_MEASUREITEM => {
                 let mis = &mut *(lparam.0 as *mut MEASUREITEMSTRUCT);
-                if mis.CtlType == ODT_LISTVIEW {
-                    if let Some(ctx) = ctx_ref(hwnd) {
-                        mis.itemHeight = ctx.metrics.borrow().row_height as u32;
-                        return LRESULT(1);
-                    }
+                if mis.CtlType == ODT_LISTVIEW
+                    && let Some(ctx) = ctx_ref(hwnd)
+                {
+                    mis.itemHeight = ctx.metrics.borrow().row_height as u32;
+                    return LRESULT(1);
                 }
                 DefWindowProcW(hwnd, msg, wparam, lparam)
             }
@@ -2947,11 +2955,11 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
             }
             WM_DRAWITEM => {
                 let dis = &*(lparam.0 as *const DRAWITEMSTRUCT);
-                if dis.CtlType == ODT_LISTVIEW {
-                    if let Some(ctx) = ctx_ref(hwnd) {
-                        draw_row(ctx, dis);
-                        return LRESULT(1);
-                    }
+                if dis.CtlType == ODT_LISTVIEW
+                    && let Some(ctx) = ctx_ref(hwnd)
+                {
+                    draw_row(ctx, dis);
+                    return LRESULT(1);
                 }
                 DefWindowProcW(hwnd, msg, wparam, lparam)
             }
@@ -3006,10 +3014,10 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
                 LRESULT(0)
             }
             WM_APP_OPEN_FOLDER => {
-                if let Some(ctx) = ctx_ref(hwnd) {
-                    if let Some(id) = ctx.open_folder.take() {
-                        open_folder(hwnd, ctx, id);
-                    }
+                if let Some(ctx) = ctx_ref(hwnd)
+                    && let Some(id) = ctx.open_folder.take()
+                {
+                    open_folder(hwnd, ctx, id);
                 }
                 LRESULT(0)
             }
@@ -3111,11 +3119,11 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
             // セッションの終了（Microsoft Learn の WM_ENDSESSION の説明）。WM_QUERYENDSESSION は
             // 既定処理（終了してよい）に任せる。取りやめ（wParam = FALSE）では何もしない
             WM_ENDSESSION => {
-                if wparam.0 != 0 {
-                    if let Some(ctx) = ctx_ref(hwnd) {
-                        let handler = Rc::clone(&ctx.handler);
-                        handler.on_end_session(hwnd);
-                    }
+                if wparam.0 != 0
+                    && let Some(ctx) = ctx_ref(hwnd)
+                {
+                    let handler = Rc::clone(&ctx.handler);
+                    handler.on_end_session(hwnd);
                 }
                 LRESULT(0)
             }
@@ -4441,8 +4449,7 @@ mod tests {
     /// メニューのモーダルループの中で終了の要求が来たとき（トレイの「終了」・トレイなしで閉じる）、
     /// アプリは `cancel_modal` でメニューを閉じてから `PostQuitMessage` を呼ぶ（`App::begin_exit`）。
     /// この順で、メニューは閉じ、WM_QUIT が残る（メインのメッセージループが抜けられる）。
-    /// `PostQuitMessage` だけではメニューは閉じない（2026-09-23 にこのテストの最初のバージョンで確かめた。
-    /// メッセージボックスとは違う）ので、`cancel_modal` を省かない。
+    /// `PostQuitMessage` だけではメニューは閉じない（メッセージボックスとは違う）ので、`cancel_modal` を省かない。
     #[test]
     fn menu_closed_by_cancel_before_quit_leaves_wm_quit() {
         use windows::Win32::UI::WindowsAndMessaging::{PostQuitMessage, WM_QUIT};
@@ -4546,7 +4553,7 @@ mod tests {
     /// （`(&H)` など）は `WM_MENUCHAR` で位置が返る。
     #[test]
     fn menu_bar_dropdown_is_owner_drawn_and_mnemonics_resolve() {
-        use windows::Win32::UI::WindowsAndMessaging::{GetSubMenu, SW_SHOWNOACTIVATE};
+        use windows::Win32::UI::WindowsAndMessaging::{GetSubMenu, MNC_EXECUTE, SW_SHOWNOACTIVATE};
         let _gui = crate::tray::lock_gui_resource_tests();
         let (window, _recorder) = create_test_window();
         let hwnd = window.hwnd();
@@ -4554,12 +4561,13 @@ mod tests {
         let ask = |c: char| unsafe {
             SendMessageW(hwnd, WM_MENUCHAR, Some(WPARAM(c as usize | (0x10 << 16))), Some(LPARAM(tools.0 as isize)))
         };
+        let execute = |pos: u32| LRESULT(((MNC_EXECUTE << 16) | pos) as isize);
         // 位置: 0 設定・1 区切り線・2 履歴のクリア・3 クリップボードのクリア・4 データのチェック・5 区切り線・6 最前面
-        assert_eq!(ask('h'), LRESULT((2 << 16) | 2));
-        assert_eq!(ask('C'), LRESULT((2 << 16) | 3));
-        assert_eq!(ask('d'), LRESULT((2 << 16) | 4));
-        assert_eq!(ask('t'), LRESULT((2 << 16) | 6));
-        assert_eq!(ask('s'), LRESULT((2 << 16) | 0), "「設定」を候補にしていない");
+        assert_eq!(ask('h'), execute(2));
+        assert_eq!(ask('C'), execute(3));
+        assert_eq!(ask('d'), execute(4));
+        assert_eq!(ask('t'), execute(6));
+        assert_eq!(ask('s'), execute(0), "「設定」を候補にしていない");
 
         // ドロップダウンのメニューをオーナー（ビューアのウィンドウ）の下で出し、項目が自前描画の経路を通ることを見る
         // （テストのウィンドウはアクティブにしないので、メニューバーからは開かず、ドロップダウンを直接出す）
@@ -7043,11 +7051,12 @@ mod tests {
         unsafe { begin_edit(hwnd, ctx, EditTarget::Rename { id: folder }) };
 
         // ツリーの TVN_SELCHANGED（マウスで「履歴」を選んだ）を届ける
-        let mut nm = NMTREEVIEWW::default();
-        nm.hdr = NMHDR { hwndFrom: tree, idFrom: ID_TREE as usize, code: TVN_SELCHANGEDW };
-        nm.action = TVC_BYMOUSE;
-        nm.itemNew.hItem = history;
-        nm.itemNew.lParam = LPARAM(0);
+        let nm = NMTREEVIEWW {
+            hdr: NMHDR { hwndFrom: tree, idFrom: ID_TREE as usize, code: TVN_SELCHANGEDW },
+            action: TVC_BYMOUSE,
+            itemNew: TVITEMW { hItem: history, lParam: LPARAM(0), ..Default::default() },
+            ..Default::default()
+        };
         unsafe {
             SendMessageW(hwnd, WM_NOTIFY, Some(WPARAM(ID_TREE as usize)), Some(LPARAM(&nm as *const _ as isize)));
         }
