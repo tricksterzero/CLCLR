@@ -16,16 +16,20 @@
 //! 止められる。差し替えられた exe は、この確認より先に動く）。
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::ffi::OsStr;
+use std::ffi::{OsStr, OsString};
 use std::fmt;
-use std::path::{Path, PathBuf};
+use std::io::ErrorKind;
+use std::os::windows::fs::MetadataExt;
+use std::path::{Component, Path, PathBuf, Prefix};
+
+use windows::Win32::Storage::FileSystem::FILE_ATTRIBUTE_DIRECTORY;
 
 // --- 判定（Win32 に依存しない） ---
 
 /// 信頼する主体（自分のほか）。
-pub const SID_SYSTEM: &str = "S-1-5-18";
-pub const SID_ADMINISTRATORS: &str = "S-1-5-32-544";
-pub const SID_TRUSTED_INSTALLER: &str = "S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464";
+const SID_SYSTEM: &str = "S-1-5-18";
+const SID_ADMINISTRATORS: &str = "S-1-5-32-544";
+const SID_TRUSTED_INSTALLER: &str = "S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464";
 /// 継承するときに、作った者の SID に置き換わる（ほかの主体が新しく作れるかは、フォルダの書き込みの許可で見る）
 const SID_CREATOR_OWNER: &str = "S-1-3-0";
 /// 今の所有者を表す（所有者を信頼するときだけ信頼する）
@@ -88,7 +92,7 @@ fn map_generic(mask: u32) -> u32 {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum AceKind {
+enum AceKind {
     Allow,
     Deny,
     /// 解釈しない種類（条件付きの許可など）。確かめられないものとして扱う
@@ -109,16 +113,16 @@ impl AceKind {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Ace {
-    pub kind: AceKind,
-    pub flags: u8,
-    pub mask: u32,
+struct Ace {
+    kind: AceKind,
+    flags: u8,
+    mask: u32,
     /// 文字列の SID（`S-1-...`）。種類が `Other` のときは空のことがある
-    pub sid: String,
+    sid: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Dacl {
+enum Dacl {
     /// DACL が無い・NULL（誰にでもすべてを許す）
     Null,
     Entries(Vec<Ace>),
@@ -126,14 +130,14 @@ pub enum Dacl {
 
 /// 1つの項目の所有者と DACL。
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Security {
-    pub owner: String,
-    pub dacl: Dacl,
+struct Security {
+    owner: String,
+    dacl: Dacl,
 }
 
 /// 項目の役目（どの権限を問題にするか）。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Role {
+enum Role {
     /// 設定・履歴のファイル（読めるのも、書けるのも問題）
     DataFile,
     /// CLCLR.exe（書ける・消せるのが問題。読めるのは問題にしない）
@@ -166,12 +170,12 @@ pub enum Concern {
 
 /// 自分（このプロセスのユーザー）の SID と、信頼する主体の判定。
 #[derive(Clone, Debug)]
-pub struct Trusted {
+struct Trusted {
     user: String,
 }
 
 impl Trusted {
-    pub fn new(user_sid: impl Into<String>) -> Self {
+    fn new(user_sid: impl Into<String>) -> Self {
         Self { user: user_sid.into() }
     }
 
@@ -187,11 +191,11 @@ impl Trusted {
 
 /// 1つの項目の判定の結果。
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Evaluation {
+struct Evaluation {
     /// 問題と、その相手の SID（並びは出てきた順、重複なし）
-    pub concerns: Vec<(Concern, Vec<String>)>,
+    concerns: Vec<(Concern, Vec<String>)>,
     /// 解釈できない ACE があった
-    pub unknown_ace: bool,
+    unknown_ace: bool,
 }
 
 impl Evaluation {
@@ -208,7 +212,7 @@ impl Evaluation {
 }
 
 /// 1つの項目を役目に従って判定する。
-pub fn evaluate(security: &Security, role: Role, trusted: &Trusted) -> Evaluation {
+fn evaluate(security: &Security, role: Role, trusted: &Trusted) -> Evaluation {
     let mut out = Evaluation::default();
     let owner_trusted = trusted.owner(&security.owner);
     if !owner_trusted {
@@ -372,27 +376,24 @@ mod win {
     };
     use windows::Win32::Security::{
         ACCESS_ALLOWED_ACE, ACE_HEADER, ACL, DACL_SECURITY_INFORMATION, GetAce, GetSecurityDescriptorControl,
-        GetTokenInformation, LookupAccountSidW, OWNER_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR, PSID, SID_NAME_USE,
-        TOKEN_QUERY, TOKEN_USER, TokenUser,
+        GetTokenInformation, LookupAccountSidW, OWNER_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR, PSID,
+        SE_DACL_PRESENT, SID_NAME_USE, TOKEN_QUERY, TOKEN_USER, TokenUser,
     };
     use windows::Win32::Storage::FileSystem::{
-        CreateFileW, FILE_FLAG_BACKUP_SEMANTICS, FILE_NAME_NORMALIZED, FILE_SHARE_DELETE, FILE_SHARE_READ,
-        FILE_SHARE_WRITE, FindClose, FindFirstFileW, GetDriveTypeW, GetFinalPathNameByHandleW, GetVolumeInformationW,
-        GetVolumePathNameW, OPEN_EXISTING, WIN32_FIND_DATAW,
+        CreateFileW, FILE_ATTRIBUTE_REPARSE_POINT, FILE_FLAG_BACKUP_SEMANTICS, FILE_NAME_NORMALIZED,
+        FILE_READ_ATTRIBUTES, FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE, FindClose, FindFirstFileW,
+        GetDriveTypeW, GetFinalPathNameByHandleW, GetVolumeInformationW, GetVolumePathNameW, OPEN_EXISTING,
+        WIN32_FIND_DATAW,
     };
     use windows::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
     use windows::core::{PCWSTR, PWSTR};
 
     use super::{Ace, AceKind, Dacl, Security};
 
-    /// `SECURITY_DESCRIPTOR_CONTROL` の SE_DACL_PRESENT。
-    const SE_DACL_PRESENT: u16 = 0x4;
     /// `GetDriveTypeW` の DRIVE_REMOTE。
     const DRIVE_REMOTE: u32 = 4;
     /// `GetVolumeInformationW` の FILE_PERSISTENT_ACLS。
     const FILE_PERSISTENT_ACLS: u32 = 0x8;
-    /// `FILE_READ_ATTRIBUTES`（属性を読むだけで開く）。
-    const FILE_READ_ATTRIBUTES: u32 = 0x80;
 
     fn wide(path: &Path) -> Vec<u16> {
         path.as_os_str().encode_wide().chain([0]).collect()
@@ -464,7 +465,7 @@ mod win {
         let mut control = 0u16;
         let mut revision = 0u32;
         unsafe { GetSecurityDescriptorControl(descriptor, &mut control, &mut revision) }.map_err(|e| e.to_string())?;
-        if control & SE_DACL_PRESENT == 0 || dacl.is_null() {
+        if control & SE_DACL_PRESENT.0 == 0 || dacl.is_null() {
             return Ok(Security { owner, dacl: Dacl::Null });
         }
         let count = unsafe { (*dacl).AceCount };
@@ -492,8 +493,7 @@ mod win {
     /// リンク（ジャンクション・シンボリックリンクなど）か。クラウドのファイル（OneDrive など）のタグは除く
     /// （`IO_REPARSE_TAG_CLOUD_*`）。読めなければ Err。
     pub fn is_link(path: &Path, attributes: u32) -> Result<bool, String> {
-        const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
-        if attributes & FILE_ATTRIBUTE_REPARSE_POINT == 0 {
+        if attributes & FILE_ATTRIBUTE_REPARSE_POINT.0 == 0 {
             return Ok(false);
         }
         let name = wide(path);
@@ -534,7 +534,7 @@ mod win {
         let handle = unsafe {
             CreateFileW(
                 PCWSTR(name.as_ptr()),
-                FILE_READ_ATTRIBUTES,
+                FILE_READ_ATTRIBUTES.0,
                 FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
                 None,
                 OPEN_EXISTING,
@@ -585,12 +585,11 @@ mod win {
     }
 }
 
-pub use win::current_user_sid;
+use win::current_user_sid;
 
 /// 拡張長のパスの接頭辞を外したパス（`\\?\C:\…` → `C:\…`）。ほかの形（`\\?\UNC\…` などネットワークの場所を含む）は
 /// そのまま。
 fn without_verbatim_disk_prefix(dir: &Path) -> PathBuf {
-    use std::path::{Component, Prefix};
     let mut components = dir.components();
     match components.next() {
         Some(Component::Prefix(prefix)) => match prefix.kind() {
@@ -692,15 +691,14 @@ fn inspect(path: &Path, attributes: u32, role: Role, trusted: &Trusted, report: 
 
 /// 項目が無いと確かめられたか（`Path::exists` は権限の誤りでも偽を返すので使わない）。
 fn is_gone(path: &Path) -> bool {
-    matches!(std::fs::symlink_metadata(path), Err(e) if e.kind() == std::io::ErrorKind::NotFound)
+    matches!(std::fs::symlink_metadata(path), Err(e) if e.kind() == ErrorKind::NotFound)
 }
 
 /// 項目の属性。無ければ None（数えない）、ほかの誤りは確かめられないものにして None。
 fn attributes(path: &Path, report: &mut FolderReport) -> Option<u32> {
-    use std::os::windows::fs::MetadataExt;
     match std::fs::symlink_metadata(path) {
         Ok(metadata) => Some(metadata.file_attributes()),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+        Err(e) if e.kind() == ErrorKind::NotFound => None,
         Err(e) => {
             report.unverified.push(Unverified::Unreadable { path: path.to_path_buf(), error: e.to_string() });
             None
@@ -709,7 +707,7 @@ fn attributes(path: &Path, report: &mut FolderReport) -> Option<u32> {
 }
 
 /// フォルダの中の項目（名前と属性）。列挙できなかったもの・1件ずつの誤りは確かめられないものにする。
-fn entries(dir: &Path, report: &mut FolderReport) -> Vec<(PathBuf, std::ffi::OsString, u32)> {
+fn entries(dir: &Path, report: &mut FolderReport) -> Vec<(PathBuf, OsString, u32)> {
     let read = match std::fs::read_dir(dir) {
         Ok(read) => read,
         Err(e) => {
@@ -732,9 +730,6 @@ fn entries(dir: &Path, report: &mut FolderReport) -> Vec<(PathBuf, std::ffi::OsS
     out
 }
 
-/// `FILE_ATTRIBUTE_DIRECTORY`。
-const FILE_ATTRIBUTE_DIRECTORY: u32 = 0x10;
-
 /// 親のフォルダ（ドライブのルートまで）を確かめる。
 fn check_ancestors(dir: &Path, trusted: &Trusted, report: &mut FolderReport) {
     for ancestor in dir.ancestors().skip(1) {
@@ -746,7 +741,7 @@ fn check_ancestors(dir: &Path, trusted: &Trusted, report: &mut FolderReport) {
 }
 
 /// 保存先のフォルダと、その中の exe・設定・履歴（`blobs` の中の全部）を確かめる。
-pub(crate) fn check_contents(dir: &Path, exe_name: &OsStr, trusted: &Trusted, report: &mut FolderReport) {
+fn check_contents(dir: &Path, exe_name: &OsStr, trusted: &Trusted, report: &mut FolderReport) {
     let Some(attrs) = attributes(dir, report) else {
         // 読めないときは `attributes` が知らせた。無いときだけここで知らせる
         if is_gone(dir) {
@@ -762,7 +757,7 @@ pub(crate) fn check_contents(dir: &Path, exe_name: &OsStr, trusted: &Trusted, re
     }
     for (path, name, attrs) in entries(dir, report) {
         let name = name.to_string_lossy();
-        if attrs & FILE_ATTRIBUTE_DIRECTORY != 0 {
+        if attrs & FILE_ATTRIBUTE_DIRECTORY.0 != 0 {
             if name.eq_ignore_ascii_case("blobs") && inspect(&path, attrs, Role::Folder, trusted, report) {
                 check_blobs(&path, trusted, report);
             }
@@ -780,7 +775,7 @@ fn check_blobs(folder: &Path, trusted: &Trusted, report: &mut FolderReport) {
     let mut pending = vec![folder.to_path_buf()];
     while let Some(dir) = pending.pop() {
         for (path, _, attrs) in entries(&dir, report) {
-            if attrs & FILE_ATTRIBUTE_DIRECTORY != 0 {
+            if attrs & FILE_ATTRIBUTE_DIRECTORY.0 != 0 {
                 if inspect(&path, attrs, Role::Folder, trusted, report) {
                     pending.push(path);
                 }
@@ -794,6 +789,7 @@ fn check_blobs(folder: &Path, trusted: &Trusted, report: &mut FolderReport) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_dir::TempDir;
 
     const ME: &str = "S-1-5-21-1-2-3-1001";
     const OTHER: &str = "S-1-5-21-1-2-3-1002";
@@ -1005,11 +1001,11 @@ mod tests {
     // --- 実際のファイル ---
 
     /// SDDL で権限を付けたフォルダを一時フォルダに作る（テストが作ったフォルダの権限だけを変える）。
-    struct TempTree(PathBuf);
+    struct TempTree(TempDir);
 
     impl TempTree {
         fn new() -> Self {
-            let dir = std::env::temp_dir().join(format!("clclr-folder-security-{}", uuid::Uuid::new_v4()));
+            let dir = TempDir::unique("clclr-folder-security");
             std::fs::create_dir_all(dir.join("blobs")).unwrap();
             for name in ["CLCLR.exe", "config.toml", "history.toml", "README.md"] {
                 std::fs::write(dir.join(name), b"x").unwrap();
@@ -1062,10 +1058,9 @@ mod tests {
 
     impl Drop for TempTree {
         fn drop(&mut self) {
-            // 自分の全権限に戻してから消す
+            // 自分の全権限に戻す（フォルダは、この後に中の `TempDir` の破棄が消す）
             let me = current_user_sid().unwrap();
             self.set_dacl(&self.0, &format!("D:P(A;OICI;FA;;;{me})"));
-            let _ = std::fs::remove_dir_all(&self.0);
         }
     }
 
