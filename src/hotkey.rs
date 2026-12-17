@@ -1887,8 +1887,7 @@ mod tests {
         let both = || {
             Entry::new(vec![format("HTML Format", b"<b>%d</b>".to_vec()), format("CF_UNICODETEXT", utf16_bytes("%d"))])
         };
-        let mut cfg = crate::config::TextToolsConfig::default();
-        cfg.convert_date_on_send = false;
+        let mut cfg = crate::config::TextToolsConfig { convert_date_on_send: false, ..Default::default() };
 
         assert_eq!(names(&entry_for_send(both(), false, false, &cfg)), ["HTML Format", "CF_UNICODETEXT"]);
         assert_eq!(names(&entry_for_send(both(), false, true, &cfg)), ["CF_UNICODETEXT"]);

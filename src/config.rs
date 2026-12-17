@@ -908,8 +908,7 @@ mod tests {
     /// 合計の上限も、TOML に書ける範囲（符号付き64ビット）を超えたら誤りにする。
     #[test]
     fn capture_total_limit_over_i64_is_an_issue() {
-        let mut c = Config::default();
-        c.capture_total_limit = i64::MAX as u64;
+        let mut c = Config { capture_total_limit: i64::MAX as u64, ..Config::default() };
         assert!(c.validate().is_empty());
         c.capture_total_limit = i64::MAX as u64 + 1;
         let got: Vec<(&str, Option<usize>)> = c.validate().iter().map(|i| (i.field, i.row)).collect();
@@ -945,10 +944,7 @@ mod tests {
 
     #[test]
     fn history_grouping_total_sums_visible_and_folder_capacity() {
-        let mut g = HistoryGroupingConfig::default();
-        g.visible_items = 10;
-        g.folders = 5;
-        g.items_per_folder = 10;
+        let g = HistoryGroupingConfig { visible_items: 10, folders: 5, items_per_folder: 10, ..Default::default() };
         assert_eq!(g.total(), 60);
     }
 
@@ -1111,17 +1107,13 @@ mod tests {
 
     #[test]
     fn settings_size_is_clamped_to_minimum() {
-        let mut general = GeneralConfig::default();
-        general.settings_width = 0;
-        general.settings_height = 10;
+        let general = GeneralConfig { settings_width: 0, settings_height: 10, ..Default::default() };
         assert_eq!(general.settings_size(), [SETTINGS_MIN_WIDTH, SETTINGS_MIN_HEIGHT]);
     }
 
     #[test]
     fn viewer_size_is_clamped_to_minimum() {
-        let mut general = GeneralConfig::default();
-        general.viewer_width = 10;
-        general.viewer_height = 0;
+        let general = GeneralConfig { viewer_width: 10, viewer_height: 0, ..Default::default() };
         assert_eq!(general.viewer_size(), [VIEWER_MIN_WIDTH as f32, VIEWER_MIN_HEIGHT as f32]);
     }
 
@@ -1131,16 +1123,17 @@ mod tests {
 
     #[test]
     fn should_capture_returns_matching_filter_action() {
-        let mut config = Config::default();
-        config.format_filters = vec![format_filter("CF_TEXT", FilterAction::Ignore, false, 0)];
+        let config = Config {
+            format_filters: vec![format_filter("CF_TEXT", FilterAction::Ignore, false, 0)],
+            ..Config::default()
+        };
         assert_eq!(config.should_capture("CF_TEXT"), FilterAction::Ignore);
     }
 
     #[test]
     fn should_capture_falls_back_to_format_filter_default() {
-        let mut config = Config::default();
-        config.format_filters = Vec::new();
-        config.format_filter_default = FilterAction::Add;
+        let mut config =
+            Config { format_filters: Vec::new(), format_filter_default: FilterAction::Add, ..Config::default() };
         assert_eq!(config.should_capture("CF_UNKNOWN"), FilterAction::Add);
         config.format_filter_default = FilterAction::Ignore;
         assert_eq!(config.should_capture("CF_UNKNOWN"), FilterAction::Ignore);
@@ -1148,31 +1141,31 @@ mod tests {
 
     #[test]
     fn should_save_returns_matching_filter_save_flag() {
-        let mut config = Config::default();
-        config.format_filters = vec![format_filter("CF_TEXT", FilterAction::Add, true, 0)];
+        let config =
+            Config { format_filters: vec![format_filter("CF_TEXT", FilterAction::Add, true, 0)], ..Config::default() };
         assert!(config.should_save("CF_TEXT"));
     }
 
     #[test]
     fn should_save_defaults_to_false_when_unmatched() {
         // format_filter_defaultとは独立してfalse固定（should_captureとの非対称性）
-        let mut config = Config::default();
-        config.format_filters = Vec::new();
-        config.format_filter_default = FilterAction::Add;
+        let config =
+            Config { format_filters: Vec::new(), format_filter_default: FilterAction::Add, ..Config::default() };
         assert!(!config.should_save("CF_UNKNOWN"));
     }
 
     #[test]
     fn size_limit_returns_matching_filter_limit() {
-        let mut config = Config::default();
-        config.format_filters = vec![format_filter("CF_TEXT", FilterAction::Add, true, 1024)];
+        let config = Config {
+            format_filters: vec![format_filter("CF_TEXT", FilterAction::Add, true, 1024)],
+            ..Config::default()
+        };
         assert_eq!(config.size_limit("CF_TEXT"), 1024);
     }
 
     #[test]
     fn size_limit_defaults_to_zero_when_unmatched() {
-        let mut config = Config::default();
-        config.format_filters = Vec::new();
+        let config = Config { format_filters: Vec::new(), ..Config::default() };
         assert_eq!(config.size_limit("CF_UNKNOWN"), 0);
     }
 
@@ -1319,15 +1312,17 @@ mod tests {
     /// 誤りは何行目かを持つ。
     #[test]
     fn validate_rejects_filter_rows_that_never_apply() {
-        let mut c = Config::default();
-        c.format_filters = vec![
-            format_filter("CF_TEXT", FilterAction::Add, true, 0),
-            format_filter(" ", FilterAction::Add, true, 0),
-            format_filter("cf_text", FilterAction::Add, true, 0),
-            format_filter("CF_TEXT ", FilterAction::Add, true, 0),
-            format_filter("CF_TEXT", FilterAction::Ignore, false, 5),
-        ];
-        c.window_filters = vec![filter("", "", true), filter("メモ帳", "", true), filter("", "", false)];
+        let c = Config {
+            format_filters: vec![
+                format_filter("CF_TEXT", FilterAction::Add, true, 0),
+                format_filter(" ", FilterAction::Add, true, 0),
+                format_filter("cf_text", FilterAction::Add, true, 0),
+                format_filter("CF_TEXT ", FilterAction::Add, true, 0),
+                format_filter("CF_TEXT", FilterAction::Ignore, false, 5),
+            ],
+            window_filters: vec![filter("", "", true), filter("メモ帳", "", true), filter("", "", false)],
+            ..Config::default()
+        };
         let got: Vec<(&str, Option<usize>)> = c.validate().iter().map(|i| (i.field, i.row)).collect();
         assert_eq!(
             got,
