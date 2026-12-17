@@ -286,10 +286,8 @@ pub fn row_from_meta(meta: &EntryMeta, extra_formats: &[&str]) -> Row {
 
 /// ピン留めのフォルダの行（名前と、直下の項目・フォルダの数）。
 fn folder_row(folder: &store::PinnedFolder) -> Row {
-    let counts = folder.children.iter().fold(FolderCounts { items: 0, folders: 0 }, |c, node| match node {
-        PinnedNode::Item(_) => FolderCounts { items: c.items + 1, ..c },
-        PinnedNode::Folder(_) => FolderCounts { folders: c.folders + 1, ..c },
-    });
+    let folders = folder.children.iter().filter(|node| matches!(node, PinnedNode::Folder(_))).count();
+    let counts = FolderCounts { items: folder.children.len() - folders, folders };
     Row {
         id: folder.id,
         label: folder.title.clone(),
@@ -349,6 +347,10 @@ pub enum TreeMenu {
 
 /// ツリーの項目に対する操作（確認・名前の入力はビューアが済ませてからハンドラへ伝える）。
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[expect(
+    clippy::enum_variant_names,
+    reason = "どれもピン留めのフォルダへの操作で、行の操作（RowCommand）の Delete・Rename と見分けるため"
+)]
 pub enum TreeCommand {
     /// ピン留めのフォルダを中身ごと消す
     DeleteFolder(Uuid),
@@ -682,8 +684,7 @@ mod tests {
             PinnedNode::Item(meta(None, Some("a"), &["CF_UNICODETEXT"], 0.0)),
             PinnedNode::Folder(PinnedFolder { id: outer_id, title: "外".into(), children: vec![inner] }),
         ];
-        let mut grouping = HistoryGroupingConfig::default();
-        grouping.enabled = false;
+        let mut grouping = HistoryGroupingConfig { enabled: false, ..Default::default() };
         let tree = build_tree(100, &grouping, &pinned);
         assert!(tree[0].children.is_empty());
         assert_eq!(tree[1].children.len(), 1);
