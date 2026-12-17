@@ -90,10 +90,10 @@ impl Parts {
     /// できなかったことの説明を、監視・ホットキーの順に返す。
     fn apply_watch_and_hotkeys(&self, watch: bool, reregister_hotkeys: bool) -> Vec<String> {
         let mut failures = Vec::new();
-        if self.watcher.listening() != watch {
-            if let Err(message) = self.switch_watch(watch) {
-                failures.push(message);
-            }
+        if self.watcher.listening() != watch
+            && let Err(message) = self.switch_watch(watch)
+        {
+            failures.push(message);
         }
         if reregister_hotkeys {
             match &self.hotkeys {
@@ -146,13 +146,13 @@ pub struct App {
     /// 知らせる前の操作の失敗と、表示中か
     notifier: RefCell<Notifier>,
     /// 失敗の通知の仕方（メッセージボックス。テストでは差し替える）
-    show_failures: RefCell<Rc<dyn Fn(HWND, &str)>>,
+    show_failures: RefCell<ShowFailures>,
     /// データのチェックの結果の出し方（確認ダイアログ。「削除」なら true。テストでは差し替える）
-    show_check: RefCell<Rc<dyn Fn(HWND, &DataReport) -> bool>>,
+    show_check: RefCell<ShowCheck>,
     /// データの削除の結果の出し方（テストでは差し替える）
-    show_clean: RefCell<Rc<dyn Fn(HWND, &CleanResult)>>,
+    show_clean: RefCell<ShowClean>,
     /// 保存先のフォルダの権限の警告の出し方（テストでは差し替える）
-    show_folder: RefCell<Rc<dyn Fn(HWND, &FolderReport) -> viewer::FolderChoice>>,
+    show_folder: RefCell<ShowFolder>,
     /// 警告を出すために隠したビューアを出す方法（`viewer::show`。テストでは差し替える）
     reveal_viewer: RefCell<Rc<dyn Fn(HWND)>>,
     /// ビューアを隠している（`on_hidden` から `on_shown` まで）。この間は通知を出さずに残し、表示したときに
@@ -174,8 +174,20 @@ pub struct App {
     me: RefCell<Weak<App>>,
     /// テストだけで差し込む仕掛け（設定の反映の途中の決まった位置で呼ぶ。再入の代わりに終了の要求を起こす）
     #[cfg(test)]
-    settings_hook: RefCell<Option<Box<dyn Fn(&'static str)>>>,
+    settings_hook: RefCell<Option<SettingsHook>>,
 }
+
+/// 失敗の通知の出し方（本文を受け取る）。
+type ShowFailures = Rc<dyn Fn(HWND, &str)>;
+/// データのチェックの結果の出し方（「削除」なら true）。
+type ShowCheck = Rc<dyn Fn(HWND, &DataReport) -> bool>;
+/// データの削除の結果の出し方。
+type ShowClean = Rc<dyn Fn(HWND, &CleanResult)>;
+/// 保存先のフォルダの権限の警告の出し方。
+type ShowFolder = Rc<dyn Fn(HWND, &FolderReport) -> viewer::FolderChoice>;
+/// 設定の反映の途中の決まった位置で呼ぶ仕掛け（テストだけ）。
+#[cfg(test)]
+type SettingsHook = Box<dyn Fn(&'static str)>;
 
 /// 設定の反映を断った・できなかった理由（`App::apply_settings`）。
 #[derive(Debug)]
@@ -445,10 +457,11 @@ impl App {
         for notice in notices {
             // 取り込みのパニックで、ワーカーが監視を止めた（止められなかった）。トレイのアイコンを実際の状態に合わせる
             // （設定ファイルは変えない。トレイを後から作るときは、実際の状態から作る）
-            if matches!(&notice, Notice::Failure(f) if f.kind == ActionKind::CapturePanic) && !self.exiting.get() {
-                if let Some(parts) = self.parts.borrow().as_ref() {
-                    parts.sync_watch_icon();
-                }
+            if matches!(&notice, Notice::Failure(f) if f.kind == ActionKind::CapturePanic)
+                && !self.exiting.get()
+                && let Some(parts) = self.parts.borrow().as_ref()
+            {
+                parts.sync_watch_icon();
             }
             let notify = !self.exiting.get()
                 && match &notice {
@@ -516,10 +529,9 @@ impl App {
             let (failures, next) = {
                 let mut notifier = self.notifier.borrow_mut();
                 let mut failures = Vec::new();
-                while matches!(notifier.pending.front(), Some(Notice::Failure(_))) {
-                    if let Some(Notice::Failure(f)) = notifier.pending.pop_front() {
-                        failures.push(f);
-                    }
+                while let Some(Notice::Failure(f)) = notifier.pending.pop_front_if(|n| matches!(n, Notice::Failure(_)))
+                {
+                    failures.push(f);
                 }
                 let next = if failures.is_empty() { notifier.pending.pop_front() } else { None };
                 (failures, next)
@@ -1152,10 +1164,10 @@ impl ViewerHandler for App {
 
         // 起床の理由には履歴の追加（監視・ホットキーからの送出）も含まれる。サービスの変更番号が
         // 前に作ったときから変わったときだけ作り直す
-        if let Some(revision) = self.core.read(|s| s.revision()) {
-            if self.last_revision.get() != Some(revision) {
-                self.refresh(hwnd, false);
-            }
+        if let Some(revision) = self.core.read(|s| s.revision())
+            && self.last_revision.get() != Some(revision)
+        {
+            self.refresh(hwnd, false);
         }
 
         // 操作の失敗は最後に知らせる（メッセージボックスのモーダルループの中で再入が起きても、
@@ -2048,8 +2060,11 @@ mod tests {
         hotkey: mpsc::Sender<HotkeyEvent>,
         sink: FailureSink,
         shown: Rc<RefCell<Vec<String>>>,
-        during: Rc<RefCell<Option<Box<dyn FnOnce(&App)>>>>,
+        during: During,
     }
+
+    /// 最初の表示の間に1回だけ呼ぶもの。
+    type During = Rc<RefCell<Option<Box<dyn FnOnce(&App)>>>>;
 
     impl NotifyHarness {
         fn new(notify: bool) -> Self {
@@ -2063,7 +2078,7 @@ mod tests {
             let (requests, _) = mpsc::channel();
             app.attach_actions(requests, sink.clone());
             let shown: Rc<RefCell<Vec<String>>> = Rc::default();
-            let during: Rc<RefCell<Option<Box<dyn FnOnce(&App)>>>> = Rc::default();
+            let during: During = Rc::default();
             {
                 let (shown, during, weak) = (Rc::clone(&shown), Rc::clone(&during), Rc::downgrade(&app));
                 app.set_failure_display(move |_hwnd, text| {
