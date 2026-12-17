@@ -11,6 +11,7 @@
 //! （`[tools.text]`）を使う。禁則文字セットはC版既定相当の固定値。
 
 use crate::config::TextToolsConfig;
+use crate::data::{CF_UNICODETEXT_NAME, Entry, Format, utf16_bytes, utf16_text};
 
 /// メニューに出すテキスト変換の種類。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -116,7 +117,7 @@ const KINSOKU_HANG: &str =
 
 /// 表示幅の概算（半角=1、全角=2。ASCII と半角カナ以外は全角とみなす）。
 fn char_width(c: char) -> usize {
-    if c.is_ascii() || (0xFF61..=0xFF9F).contains(&(c as u32)) { 1 } else { 2 }
+    if c.is_ascii() || ('\u{FF61}'..='\u{FF9F}').contains(&c) { 1 } else { 2 }
 }
 
 /// 指定幅（半角換算）でテキストを折り返す。禁則処理つき:
@@ -145,13 +146,10 @@ fn word_break(text: &str, width: usize) -> String {
                 }
                 // 追い出し: 行末の禁則文字を次行へ持ち越す（行が空にならない範囲で）
                 let mut carried = String::new();
-                while line_chars > 1 {
-                    let Some(last) = out.chars().last() else {
-                        break;
-                    };
-                    if !KINSOKU_PUSH.contains(last) {
-                        break;
-                    }
+                while line_chars > 1
+                    && let Some(last) = out.chars().next_back()
+                    && KINSOKU_PUSH.contains(last)
+                {
                     out.pop();
                     carried.insert(0, last);
                     line_chars -= 1;
@@ -207,27 +205,22 @@ fn has_date_placeholder(text: &str) -> bool {
 /// 置き換えたときは CF_UNICODETEXT だけを残す。ほかの形式（形式フィルタで足した HTML Format・
 /// Rich Text Format など）は置き換えられないため、残すと貼り付け先がそちらを選び、%d/%t のままの
 /// 内容が貼られる。置き換えるものが無ければ、全形式をそのまま返す。
-pub fn convert_entry_date(
-    mut entry: crate::data::Entry,
-    cfg: &TextToolsConfig,
-    now: impl FnOnce() -> DateText,
-) -> crate::data::Entry {
+pub fn convert_entry_date(mut entry: Entry, cfg: &TextToolsConfig, now: impl FnOnce() -> DateText) -> Entry {
     if !cfg.convert_date_on_send {
         return entry;
     }
-    let is_text = |fmt: &crate::data::Format| fmt.format_name == crate::data::CF_UNICODETEXT_NAME;
-    let placeholders =
-        entry.formats.iter().any(|fmt| is_text(fmt) && has_date_placeholder(&crate::data::utf16_text(&fmt.data)));
+    let is_text = |fmt: &Format| fmt.format_name == CF_UNICODETEXT_NAME;
+    let placeholders = entry.formats.iter().any(|fmt| is_text(fmt) && has_date_placeholder(&utf16_text(&fmt.data)));
     if !placeholders {
         return entry;
     }
     let now = now();
     let mut replaced = false;
     for fmt in entry.formats.iter_mut().filter(|fmt| is_text(fmt)) {
-        let text = crate::data::utf16_text(&fmt.data);
+        let text = utf16_text(&fmt.data);
         let converted = convert_date(&text, &now);
         if converted != text {
-            fmt.data = crate::data::utf16_bytes(&converted);
+            fmt.data = utf16_bytes(&converted);
             replaced = true;
         }
     }
@@ -245,11 +238,8 @@ enum FormatKind {
 /// 現在日時をWin32の書式（GetDateFormatW/GetTimeFormatW、例: "yyyy/MM/dd"）で
 /// 文字列化する。書式が空ならロケール既定。
 fn format_now(format: &str, kind: FormatKind) -> String {
-    use windows::Win32::Globalization::{GetDateFormatW, GetTimeFormatW};
+    use windows::Win32::Globalization::{GetDateFormatW, GetTimeFormatW, LOCALE_USER_DEFAULT};
     use windows::core::PCWSTR;
-
-    // LOCALE_USER_DEFAULT（winnls.h）の値
-    const LOCALE_USER_DEFAULT: u32 = 0x0400;
 
     let format_wide: Vec<u16>;
     let format_ptr = if format.is_empty() {
@@ -392,12 +382,8 @@ mod tests {
         assert_eq!(to_halfwidth(unchanged), unchanged);
     }
 
-    fn unicodetext_format(text: &str) -> crate::data::Format {
-        crate::data::Format {
-            format_name: "CF_UNICODETEXT".to_string(),
-            format_id: 13,
-            data: crate::data::utf16_bytes(text),
-        }
+    fn unicodetext_format(text: &str) -> Format {
+        Format { format_name: "CF_UNICODETEXT".to_string(), format_id: 13, data: utf16_bytes(text) }
     }
 
     /// 無効なら何も変えず、今の日時も読まない。
@@ -405,16 +391,16 @@ mod tests {
     fn convert_entry_date_is_noop_when_disabled() {
         let mut c = cfg();
         c.convert_date_on_send = false;
-        let entry = crate::data::Entry::new(vec![unicodetext_format("%d固定")]);
+        let entry = Entry::new(vec![unicodetext_format("%d固定")]);
         let converted = convert_entry_date(entry, &c, never);
-        assert_eq!(crate::data::utf16_text(&converted.formats[0].data), "%d固定");
+        assert_eq!(utf16_text(&converted.formats[0].data), "%d固定");
     }
 
     #[test]
     fn convert_entry_date_only_touches_unicodetext_format() {
         let mut c = cfg();
         c.convert_date_on_send = true;
-        let entry = crate::data::Entry::new(vec![crate::data::Format {
+        let entry = Entry::new(vec![Format {
             format_name: "CF_HDROP".to_string(),
             format_id: 15,
             data: b"C:\\%d.txt".to_vec(),
@@ -424,15 +410,11 @@ mod tests {
         assert_eq!(converted.formats[0].data, b"C:\\%d.txt");
     }
 
-    fn html_format(html: &str) -> crate::data::Format {
-        crate::data::Format {
-            format_name: "HTML Format".to_string(),
-            format_id: 0xC0FF,
-            data: html.as_bytes().to_vec(),
-        }
+    fn html_format(html: &str) -> Format {
+        Format { format_name: "HTML Format".to_string(), format_id: 0xC0FF, data: html.as_bytes().to_vec() }
     }
 
-    fn format_names(entry: &crate::data::Entry) -> Vec<&str> {
+    fn format_names(entry: &Entry) -> Vec<&str> {
         entry.formats.iter().map(|f| f.format_name.as_str()).collect()
     }
 
@@ -440,11 +422,11 @@ mod tests {
     fn convert_entry_date_keeps_only_text_when_replaced() {
         let mut c = cfg();
         c.convert_date_on_send = true;
-        let entry = crate::data::Entry::new(vec![html_format("<b>%d</b>"), unicodetext_format("日付:%d 時刻:%t")]);
+        let entry = Entry::new(vec![html_format("<b>%d</b>"), unicodetext_format("日付:%d 時刻:%t")]);
         let converted = convert_entry_date(entry, &c, fixed);
         // 置き換えられない HTML Format は外し、渡した日時で置き換えたテキストだけを送る
         assert_eq!(format_names(&converted), ["CF_UNICODETEXT"]);
-        assert_eq!(crate::data::utf16_text(&converted.formats[0].data), "日付:2026/10/30 時刻:12:34");
+        assert_eq!(utf16_text(&converted.formats[0].data), "日付:2026/10/30 時刻:12:34");
     }
 
     /// 置き換えるものが無ければ全形式をそのまま返し、今の日時も読まない。
@@ -452,7 +434,7 @@ mod tests {
     fn convert_entry_date_keeps_all_formats_without_placeholders() {
         let mut c = cfg();
         c.convert_date_on_send = true;
-        let entry = crate::data::Entry::new(vec![html_format("<b>%d</b>"), unicodetext_format("固定")]);
+        let entry = Entry::new(vec![html_format("<b>%d</b>"), unicodetext_format("固定")]);
         let converted = convert_entry_date(entry, &c, never);
         assert_eq!(format_names(&converted), ["HTML Format", "CF_UNICODETEXT"]);
         assert_eq!(converted.formats[0].data, "<b>%d</b>".as_bytes());
@@ -462,7 +444,7 @@ mod tests {
     fn convert_entry_date_keeps_all_formats_when_disabled() {
         let mut c = cfg();
         c.convert_date_on_send = false;
-        let entry = crate::data::Entry::new(vec![html_format("<b>%d</b>"), unicodetext_format("%d")]);
+        let entry = Entry::new(vec![html_format("<b>%d</b>"), unicodetext_format("%d")]);
         let converted = convert_entry_date(entry, &c, never);
         assert_eq!(format_names(&converted), ["HTML Format", "CF_UNICODETEXT"]);
     }
@@ -471,8 +453,8 @@ mod tests {
     fn convert_entry_date_leaves_text_without_placeholders_unchanged() {
         let mut c = cfg();
         c.convert_date_on_send = true;
-        let entry = crate::data::Entry::new(vec![unicodetext_format("プレースホルダなし")]);
+        let entry = Entry::new(vec![unicodetext_format("プレースホルダなし")]);
         let converted = convert_entry_date(entry, &c, never);
-        assert_eq!(crate::data::utf16_text(&converted.formats[0].data), "プレースホルダなし");
+        assert_eq!(utf16_text(&converted.formats[0].data), "プレースホルダなし");
     }
 }
