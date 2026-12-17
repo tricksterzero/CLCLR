@@ -367,7 +367,6 @@ fn is_data_file_name(name: &str) -> bool {
 
 /// 項目の権限・属性を読む手段（テストでは差し替えない。実際のファイルで確かめる）。
 mod win {
-    use std::os::windows::ffi::OsStrExt;
     use std::path::Path;
 
     use windows::Win32::Foundation::{CloseHandle, ERROR_SUCCESS, HANDLE, HLOCAL, LocalFree};
@@ -386,7 +385,7 @@ mod win {
         WIN32_FIND_DATAW,
     };
     use windows::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
-    use windows::core::{PCWSTR, PWSTR};
+    use windows::core::{HSTRING, PCWSTR, PWSTR};
 
     use super::{Ace, AceKind, Dacl, Security};
 
@@ -394,10 +393,6 @@ mod win {
     const DRIVE_REMOTE: u32 = 4;
     /// `GetVolumeInformationW` の FILE_PERSISTENT_ACLS。
     const FILE_PERSISTENT_ACLS: u32 = 0x8;
-
-    fn wide(path: &Path) -> Vec<u16> {
-        path.as_os_str().encode_wide().chain([0]).collect()
-    }
 
     /// `LocalFree` で放すメモリ（`GetNamedSecurityInfoW`・`ConvertSidToStringSidW` などが返すもの）。
     struct Local(*mut core::ffi::c_void);
@@ -438,13 +433,12 @@ mod win {
 
     /// 項目の所有者と DACL を読む。
     pub fn read_security(path: &Path) -> Result<Security, String> {
-        let name = wide(path);
         let mut owner = PSID::default();
         let mut dacl: *mut ACL = std::ptr::null_mut();
         let mut descriptor = PSECURITY_DESCRIPTOR::default();
         let error = unsafe {
             GetNamedSecurityInfoW(
-                PCWSTR(name.as_ptr()),
+                &HSTRING::from(path),
                 SE_FILE_OBJECT,
                 OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION,
                 Some(&mut owner),
@@ -496,9 +490,8 @@ mod win {
         if attributes & FILE_ATTRIBUTE_REPARSE_POINT.0 == 0 {
             return Ok(false);
         }
-        let name = wide(path);
         let mut data = WIN32_FIND_DATAW::default();
-        let find = unsafe { FindFirstFileW(PCWSTR(name.as_ptr()), &mut data) }.map_err(|e| e.to_string())?;
+        let find = unsafe { FindFirstFileW(&HSTRING::from(path), &mut data) }.map_err(|e| e.to_string())?;
         unsafe {
             let _ = FindClose(find);
         }
@@ -508,9 +501,8 @@ mod win {
 
     /// ボリュームのルート（`C:\` など）。
     pub fn volume_root(path: &Path) -> Result<Vec<u16>, String> {
-        let name = wide(path);
         let mut root = [0u16; 1024];
-        unsafe { GetVolumePathNameW(PCWSTR(name.as_ptr()), &mut root) }.map_err(|e| e.to_string())?;
+        unsafe { GetVolumePathNameW(&HSTRING::from(path), &mut root) }.map_err(|e| e.to_string())?;
         let len = root.iter().position(|&c| c == 0).unwrap_or(root.len());
         Ok(root[..=len.min(root.len() - 1)].to_vec())
     }
@@ -530,10 +522,9 @@ mod win {
 
     /// 開いて得た実際のパス（`\\?\` を除く）。
     pub fn final_path(path: &Path) -> Result<String, String> {
-        let name = wide(path);
         let handle = unsafe {
             CreateFileW(
-                PCWSTR(name.as_ptr()),
+                &HSTRING::from(path),
                 FILE_READ_ATTRIBUTES.0,
                 FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
                 None,
@@ -560,9 +551,8 @@ mod win {
 
     /// SID のアカウント名（`DOMAIN\name`）。引けなければ None。
     pub fn account_name(sid: &str) -> Option<String> {
-        let text: Vec<u16> = sid.encode_utf16().chain([0]).collect();
         let mut psid = PSID::default();
-        unsafe { ConvertStringSidToSidW(PCWSTR(text.as_ptr()), &mut psid) }.ok()?;
+        unsafe { ConvertStringSidToSidW(&HSTRING::from(sid), &mut psid) }.ok()?;
         let _free = Local(psid.0);
         let (mut name, mut domain) = ([0u16; 256], [0u16; 256]);
         let (mut name_len, mut domain_len) = (name.len() as u32, domain.len() as u32);
@@ -1016,7 +1006,6 @@ mod tests {
 
         /// `path` の DACL を SDDL のものにする（継承を切る。中の項目は継承し直す）。
         fn set_dacl(&self, path: &Path, sddl: &str) {
-            use std::os::windows::ffi::OsStrExt;
             use windows::Win32::Foundation::{ERROR_SUCCESS, HLOCAL, LocalFree};
             use windows::Win32::Security::Authorization::{
                 ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1, SE_FILE_OBJECT,
@@ -1026,12 +1015,11 @@ mod tests {
                 DACL_SECURITY_INFORMATION, GetSecurityDescriptorDacl, PROTECTED_DACL_SECURITY_INFORMATION,
                 PSECURITY_DESCRIPTOR,
             };
-            use windows::core::PCWSTR;
-            let text: Vec<u16> = sddl.encode_utf16().chain([0]).collect();
+            use windows::core::HSTRING;
             let mut sd = PSECURITY_DESCRIPTOR::default();
             unsafe {
                 ConvertStringSecurityDescriptorToSecurityDescriptorW(
-                    PCWSTR(text.as_ptr()),
+                    &HSTRING::from(sddl),
                     SDDL_REVISION_1,
                     &mut sd,
                     None,
@@ -1040,9 +1028,8 @@ mod tests {
                 let (mut present, mut defaulted) = (Default::default(), Default::default());
                 let mut dacl = std::ptr::null_mut();
                 GetSecurityDescriptorDacl(sd, &mut present, &mut dacl, &mut defaulted).unwrap();
-                let name: Vec<u16> = path.as_os_str().encode_wide().chain([0]).collect();
                 let e = SetNamedSecurityInfoW(
-                    PCWSTR(name.as_ptr()),
+                    &HSTRING::from(path),
                     SE_FILE_OBJECT,
                     DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION,
                     None,

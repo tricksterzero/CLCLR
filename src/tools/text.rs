@@ -239,15 +239,10 @@ enum FormatKind {
 /// 文字列化する。書式が空ならロケール既定。
 fn format_now(format: &str, kind: FormatKind) -> String {
     use windows::Win32::Globalization::{GetDateFormatW, GetTimeFormatW, LOCALE_USER_DEFAULT};
-    use windows::core::PCWSTR;
+    use windows::core::{HSTRING, PCWSTR};
 
-    let format_wide: Vec<u16>;
-    let format_ptr = if format.is_empty() {
-        PCWSTR::null()
-    } else {
-        format_wide = format.encode_utf16().chain([0]).collect();
-        PCWSTR(format_wide.as_ptr())
-    };
+    let format_wide = HSTRING::from(format);
+    let format_ptr = if format.is_empty() { PCWSTR::null() } else { PCWSTR(format_wide.as_ptr()) };
     let mut buf = [0u16; 128];
     let written = unsafe {
         match kind {

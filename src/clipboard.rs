@@ -26,7 +26,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     GetForegroundWindow, GetWindowLongPtrW, GetWindowTextW, HWND_MESSAGE, PostQuitMessage, RegisterClassW,
     SetWindowLongPtrW, WM_CLIPBOARDUPDATE, WM_DESTROY, WM_NCCREATE, WM_USER, WNDCLASSW, WS_OVERLAPPED,
 };
-use windows::core::{Error as WinError, PCWSTR, Result as WinResult, w};
+use windows::core::{Error as WinError, HSTRING, PCWSTR, Result as WinResult, w};
 
 use crate::config::{Config, FilterAction};
 use crate::data::{CF_DIB_NAME, CF_HDROP_NAME, CF_UNICODETEXT_NAME, Entry, Format};
@@ -630,8 +630,7 @@ fn resolve_format_id(fmt: &Format) -> Option<u32> {
 /// 形式の名前を `RegisterClipboardFormatW` で登録した ID（同じ名前は大文字小文字を区別せずに同じ ID になる）。
 /// 登録できなければ 0（形式の ID には使われない値）。
 fn registered_format_id(name: &str) -> u32 {
-    let wide: Vec<u16> = name.encode_utf16().chain([0]).collect();
-    unsafe { RegisterClipboardFormatW(PCWSTR(wide.as_ptr())) }
+    unsafe { RegisterClipboardFormatW(&HSTRING::from(name)) }
 }
 
 /// 指定ウィンドウのタイトル・クラス名がフィルタに一致するか判定する。

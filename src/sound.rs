@@ -1,7 +1,6 @@
 //! 履歴に項目を足したときの追加音（C版 CLCL の tool_utl「音を鳴らす」の統合）。鳴らすかは呼び出し側が決める
 //! （`Core::capture` が、設定の `history.sound_on_add` を見て、項目を足した直後に呼ぶ）。
 
-use std::os::windows::ffi::OsStrExt;
 use std::path::{Component, Path, PathBuf};
 use std::sync::Mutex;
 
@@ -9,7 +8,7 @@ use std::sync::Mutex;
 /// （C版と同じ）。ファイルは `sound_file_path` の絶対パスで鳴らす。鳴らし終わるのは待たない（`SND_ASYNC`）。
 pub fn play_add_sound(sound_file: &str) {
     use windows::Win32::Media::Audio::{PlaySoundW, SND_ASYNC, SND_FILENAME, SND_NODEFAULT};
-    use windows::core::PCWSTR;
+    use windows::core::HSTRING;
     // MessageBeepはwinuser.h由来だがwindows crateではDiagnostics::Debug配下
     use windows::Win32::System::Diagnostics::Debug::MessageBeep;
     use windows::Win32::UI::WindowsAndMessaging::MB_ICONASTERISK;
@@ -17,14 +16,14 @@ pub fn play_add_sound(sound_file: &str) {
     // ファイル名のバッファを関数を抜けた後も持つ必要は、PlaySound の文書には無い（SND_ASYNC で呼び出しの後も
     // 生かしておくよう求めているのは SND_MEMORY の音のデータ）。C版がグローバルのバッファを渡すのに合わせて、
     // 次の再生まで持っている
-    static SOUND_BUF: Mutex<Vec<u16>> = Mutex::new(Vec::new());
+    static SOUND_BUF: Mutex<HSTRING> = Mutex::new(HSTRING::new());
 
     let played = match sound_file_path(sound_file) {
         None => false,
         Some(path) => {
             let mut buf = SOUND_BUF.lock().unwrap_or_else(|p| p.into_inner());
-            *buf = path.as_os_str().encode_wide().chain([0]).collect();
-            unsafe { PlaySoundW(PCWSTR(buf.as_ptr()), None, SND_FILENAME | SND_ASYNC | SND_NODEFAULT) }.as_bool()
+            *buf = HSTRING::from(path.as_path());
+            unsafe { PlaySoundW(&*buf, None, SND_FILENAME | SND_ASYNC | SND_NODEFAULT) }.as_bool()
         }
     };
     if !played {
