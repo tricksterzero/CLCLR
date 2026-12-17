@@ -97,12 +97,8 @@ impl Worker {
     fn run(&mut self, commands: &Receiver<Command>, results: &Sender<SearchResult>, notify: &dyn Fn()) {
         let mut queue: VecDeque<Command> = VecDeque::new();
         loop {
-            let command = match queue.pop_front() {
-                Some(c) => c,
-                None => match commands.recv() {
-                    Ok(c) => c,
-                    Err(_) => return,
-                },
+            let Some(command) = queue.pop_front().or_else(|| commands.recv().ok()) else {
+                return;
             };
             // 溜まっている依頼をまとめて受け取り、検索は最新のものだけを行う
             queue.extend(commands.try_iter());
@@ -112,14 +108,11 @@ impl Worker {
                     if queue.iter().any(|c| matches!(c, Command::Search(_))) {
                         continue;
                     }
-                    match self.search(&request, commands, &mut queue) {
-                        Outcome::Done(matched) => {
-                            if results.send(SearchResult { generation: request.generation, matched }).is_err() {
-                                return;
-                            }
-                            notify();
+                    if let Outcome::Done(matched) = self.search(&request, commands, &mut queue) {
+                        if results.send(SearchResult { generation: request.generation, matched }).is_err() {
+                            return;
                         }
-                        Outcome::Superseded => {}
+                        notify();
                     }
                 }
             }
@@ -159,11 +152,11 @@ impl Worker {
                         || self.resident_contains(candidate.id, &request.needle)
                 }
                 TextSource::None | TextSource::Blob(_) => {
-                    if !self.cache.contains_key(&candidate.id) {
-                        let text = self.load_blob_text_folded(&candidate.text);
-                        self.cache.insert(candidate.id, text);
-                    }
-                    let text = self.cache.get(&candidate.id).and_then(|t| t.as_deref());
+                    let text = self
+                        .cache
+                        .entry(candidate.id)
+                        .or_insert_with(|| load_blob_text_folded(&self.storage, &candidate.text))
+                        .as_deref();
                     model::search_matches(&request.needle, candidate.title.as_deref(), text)
                 }
             };
@@ -172,15 +165,6 @@ impl Worker {
             }
         }
         Outcome::Done(matched)
-    }
-
-    /// ディスクの CF_UNICODETEXT の全文を読み、小文字にして返す（キャッシュに入れる。ディスクを毎回
-    /// 読まないため）。
-    fn load_blob_text_folded(&self, text: &TextSource) -> Option<String> {
-        let TextSource::Blob(name) = text else {
-            return None;
-        };
-        Some(model::search_fold(&utf16_text(&self.storage.load_blob(name).ok()?)))
     }
 
     /// メモリだけに持つ全文が `needle` を含むか。ロックの中では resident の `Arc` だけをコピーし、照合は
@@ -195,6 +179,15 @@ impl Worker {
             .find(|f| f.format_name == CF_UNICODETEXT_NAME)
             .is_some_and(|f| model::folded_chars_contain(utf16_chars(&f.data), needle))
     }
+}
+
+/// ディスクの CF_UNICODETEXT の全文を読み、小文字にして返す（キャッシュに入れる。ディスクを毎回
+/// 読まないため）。
+fn load_blob_text_folded(storage: &Storage, text: &TextSource) -> Option<String> {
+    let TextSource::Blob(name) = text else {
+        return None;
+    };
+    Some(model::search_fold(&utf16_text(&storage.load_blob(name).ok()?)))
 }
 
 #[cfg(test)]
