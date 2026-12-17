@@ -50,10 +50,11 @@ pub(super) fn build_row_menu(spec: &RowMenu, dpi: u32) -> WinResult<PopupMenu> {
     let root = menu.handle();
     let has_folders = spec.pin_targets.len() > 1;
     let append_move = |menu: &mut PopupMenu| {
-        if let (Some(current), true) = (spec.current, has_folders) {
-            if let Some(sub) = menu.add_submenu("移動", None) {
-                append_pin_targets(menu, sub, spec, Some(current));
-            }
+        if has_folders
+            && let Some(current) = spec.current
+            && let Some(sub) = menu.add_submenu("移動", None)
+        {
+            append_pin_targets(menu, sub, spec, Some(current));
         }
     };
     if spec.folder {
@@ -88,11 +89,11 @@ pub(super) fn build_row_menu(spec: &RowMenu, dpi: u32) -> WinResult<PopupMenu> {
         // 一時フォルダに書き出したコピーを選んだ状態でフォルダを開く
         menu.append_command(root, MENU_OPEN_IMAGE_LOCATION, "画像を書き出してフォルダで表示", MF_STRING, None);
     }
-    if spec.has_text {
-        if let Some(sub) = menu.add_submenu("テキスト変換", None) {
-            for (i, transform) in TextTransform::ALL.iter().enumerate() {
-                menu.append_command(sub, MENU_TRANSFORM_BASE + i, transform.label(), MF_STRING, None);
-            }
+    if spec.has_text
+        && let Some(sub) = menu.add_submenu("テキスト変換", None)
+    {
+        for (i, transform) in TextTransform::ALL.iter().enumerate() {
+            menu.append_command(sub, MENU_TRANSFORM_BASE + i, transform.label(), MF_STRING, None);
         }
     }
     menu.append_command(root, MENU_DELETE, "削除", MF_STRING, None);
@@ -121,6 +122,14 @@ pub(super) fn row_command(id: usize, spec: &RowMenu) -> Option<RowCommand> {
             .and_then(|i| TextTransform::ALL.get(i))
             .map(|t| RowCommand::Transform(*t)),
     }
+}
+
+/// 右クリックメニューを `point`（画面座標）に出し、選ばれたコマンド ID を返す（閉じただけなら 0）。モーダルループの間は
+/// `menu_open` を立てる（戻るときに必ず下ろす）。
+pub(super) fn track_menu(hwnd: HWND, ctx: &WindowCtx, menu: &PopupMenu, point: POINT) -> usize {
+    let _busy = BusyGuard::enter(&ctx.menu_open);
+    unsafe { TrackPopupMenu(menu.handle(), TPM_RETURNCMD | TPM_RIGHTBUTTON, point.x, point.y, Some(0), hwnd, None) }.0
+        as usize
 }
 
 /// 一覧の `WM_CONTEXTMENU`（右クリック・Shift+F10・アプリケーションキー）で、行の右クリック
@@ -152,11 +161,11 @@ pub(super) unsafe fn show_row_menu(hwnd: HWND, ctx: &WindowCtx, list: HWND, lpar
         } else {
             let mut hit = LVHITTESTINFO { pt: POINT { x, y }, ..Default::default() };
             let _ = ScreenToClient(list, &mut hit.pt);
-            let index = SendMessageW(list, LVM_HITTEST, Some(WPARAM(0)), Some(LPARAM(&mut hit as *mut _ as isize))).0;
-            if index < 0 {
+            let Ok(index) = usize::try_from(
+                SendMessageW(list, LVM_HITTEST, Some(WPARAM(0)), Some(LPARAM(&mut hit as *mut _ as isize))).0,
+            ) else {
                 return;
-            }
-            let index = index as usize;
+            };
             // 右クリックした行だけを選ぶ（選択の変化はいつもどおりハンドラへ伝わる）
             set_item_state(list, -1, 0);
             set_item_state(list, index as i32, LVIS_SELECTED.0 | LVIS_FOCUSED.0);
@@ -173,15 +182,12 @@ pub(super) unsafe fn show_row_menu(hwnd: HWND, ctx: &WindowCtx, list: HWND, lpar
         let Ok(menu) = build_row_menu(&spec, menu_tooltip::dpi_at_point(point.x, point.y)) else {
             return;
         };
-        let command = {
-            let _busy = BusyGuard::enter(&ctx.menu_open);
-            TrackPopupMenu(menu.handle(), TPM_RETURNCMD | TPM_RIGHTBUTTON, point.x, point.y, Some(0), hwnd, None)
-        };
+        let command = track_menu(hwnd, ctx, &menu, point);
         // メニュー（子メニューごと）を破棄してから、項目の描画の材料を解放する
         drop(menu);
         // メニューの表示中に保留した処理（失敗の通知など）を、閉じた後の起床で行わせる
         let _ = PostMessageW(Some(hwnd), WM_APP_WAKE, WPARAM(0), LPARAM(0));
-        match row_command(command.0 as usize, &spec) {
+        match row_command(command, &spec) {
             // 名前はメニューが閉じた後にダイアログで聞く（`menu_open` は下りている）
             Some(RowCommand::Rename) => rename_pinned_row(hwnd, ctx, target),
             // フォルダの行の「開く」と、確認してからの削除
@@ -287,10 +293,7 @@ pub(super) unsafe fn show_tree_menu(hwnd: HWND, ctx: &WindowCtx, tree: HWND, lpa
             ctx.tree_hilite.set(Some(source));
             SendMessageW(tree, TVM_SELECTITEM, Some(WPARAM(TVGN_DROPHILITE as usize)), Some(LPARAM(item.0)));
         }
-        let command = {
-            let _busy = BusyGuard::enter(&ctx.menu_open);
-            TrackPopupMenu(menu.handle(), TPM_RETURNCMD | TPM_RIGHTBUTTON, point.x, point.y, Some(0), hwnd, None)
-        };
+        let command = track_menu(hwnd, ctx, &menu, point);
         // 強調を外す（今の項目がどれでも、外すだけなので古いハンドルは使わない）
         if by_mouse {
             ctx.tree_hilite.set(None);
@@ -299,7 +302,7 @@ pub(super) unsafe fn show_tree_menu(hwnd: HWND, ctx: &WindowCtx, tree: HWND, lpa
         drop(menu);
         // メニューの表示中に保留した処理（失敗の通知など）を、閉じた後の起床で行わせる
         let _ = PostMessageW(Some(hwnd), WM_APP_WAKE, WPARAM(0), LPARAM(0));
-        match (command.0 as usize, &spec) {
+        match (command, &spec) {
             (TREE_MENU_CLEAR_HISTORY, TreeMenu::History) => {
                 if confirm_clear_history(hwnd, ctx) {
                     handler.on_tool_command(hwnd, ToolCommand::ClearHistory);
