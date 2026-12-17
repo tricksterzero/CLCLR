@@ -59,16 +59,19 @@ impl ScaledThumb {
     }
 }
 
-/// サムネイルのファイル名 →（縮めた長辺, 縮めた画像）。名前で引き、名前で全部の大きさを消す。
+/// サムネイルのファイル名 →（縮めた長辺, 縮めた画像）の並び。
+type Entries = HashMap<String, Vec<(u32, Arc<ScaledThumb>)>>;
+
+/// 名前で引き、名前で全部の大きさを消す。
 #[derive(Default)]
 pub struct ThumbCache {
-    entries: Mutex<HashMap<String, Vec<(u32, Arc<ScaledThumb>)>>>,
+    entries: Mutex<Entries>,
 }
 
 impl ThumbCache {
     /// 中身は引く・入れる・消すの1回ごとに完結し、途中で止まっても壊れた状態にならないので、ロックが poison して
     /// いてもそのまま使う。
-    fn lock(&self) -> MutexGuard<'_, HashMap<String, Vec<(u32, Arc<ScaledThumb>)>>> {
+    fn lock(&self) -> MutexGuard<'_, Entries> {
         self.entries.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
@@ -92,7 +95,7 @@ impl ThumbCache {
         self.lock().remove(name);
     }
 
-    /// すべて消す。
+    /// すべて消し、確保した領域も手放す（`HashMap::clear` は領域を残すので、作り直す）。
     pub fn clear(&self) {
         let mut entries = self.lock();
         if !entries.is_empty() {
