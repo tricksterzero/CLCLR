@@ -52,7 +52,7 @@ SOFTWARE.
 | serde | 1.0.230 | MIT OR Apache-2.0 | （LICENSE-MIT に著作権者の記載なし） | https://github.com/serde-rs/serde |
 | serde_core | 1.0.230 | MIT OR Apache-2.0 | （LICENSE-MIT に著作権者の記載なし） | https://github.com/serde-rs/serde |
 | serde_spanned | 1.1.3 | MIT OR Apache-2.0 | Copyright (c) Individual contributors | https://github.com/toml-rs/toml |
-| toml | 1.2.3 | MIT OR Apache-2.0 | Copyright (c) Individual contributors | https://github.com/toml-rs/toml |
+| toml | 1.2.3 | MIT OR Apache-2.0 | Copyright (c) Individual contributors; `src/map.rs`: Copyright 2017 Serde Developers | https://github.com/toml-rs/toml |
 | toml_datetime | 1.1.3 | MIT OR Apache-2.0 | Copyright (c) Individual contributors | https://github.com/toml-rs/toml |
 | toml_parser | 1.1.7 | MIT OR Apache-2.0 | Copyright (c) Individual contributors | https://github.com/toml-rs/toml |
 | toml_writer | 1.2.0 | MIT OR Apache-2.0 | Copyright (c) Individual contributors | https://github.com/toml-rs/toml |
@@ -68,11 +68,11 @@ SOFTWARE.
 | windows-strings | 0.101.0 | MIT OR Apache-2.0 | Copyright (c) Microsoft Corporation. | https://github.com/microsoft/windows-rs |
 | windows-threading | 0.101.0 | MIT OR Apache-2.0 | Copyright (c) Microsoft Corporation. | https://github.com/microsoft/windows-rs |
 | windows-time | 0.101.0 | MIT OR Apache-2.0 | Copyright (c) Microsoft Corporation. | https://github.com/microsoft/windows-rs |
-| winnow | 1.0.5 | MIT | （LICENSE-MIT に著作権者の記載なし） | https://github.com/winnow-rs/winnow |
+| winnow | 1.0.5 | MIT | （LICENSE-MIT に著作権者の記載なし）; 元の nom: Copyright (c) 2014-2019 Geoffroy Couprie | https://github.com/winnow-rs/winnow |
 
 ## 4. Rust の標準ライブラリ
 
-`CLCLR.exe` には Rust の標準ライブラリ（Rust 1.100.1）が組み込まれています。標準ライブラリは MIT OR Apache-2.0（Copyright: The Rust Project Developers。https://github.com/rust-lang/rust ）で、MIT ライセンスで利用しています。ただし、次の部分は別のライセンスか、別の著作権者の表示があります（Rust のツールチェーンに付く `share/doc/rust/COPYRIGHT-library.html` の記載による。標準ライブラリを作るのに使われた外部のクレートの表示も、このファイルにあります）。
+`CLCLR.exe` には Rust の標準ライブラリ（Rust 1.100.1）が組み込まれています。標準ライブラリは MIT OR Apache-2.0（Copyright: The Rust Project Developers。https://github.com/rust-lang/rust ）で、MIT ライセンスで利用しています。標準ライブラリに入る外部のクレートは、cfg-if（Copyright (c) 2014 Alex Crichton）・hashbrown（Copyright (c) 2016 Amanieu d'Antras）・rustc-demangle（Copyright (c) 2014 Alex Crichton）で、どれも MIT ライセンスで利用しています。ただし、次の部分は別のライセンスか、別の著作権者の表示があります（Rust のツールチェーンに付く `share/doc/rust/COPYRIGHT-library.html` と、compiler-builtins の `LICENSE.txt` の記載による）。
 
 - `library/core/src/unicode`（Unicode の文字の性質のデータ）: Unicode-3.0。Copyright 1991-2024 Unicode, Inc. 許諾の表示は次のとおりです
 
@@ -118,7 +118,7 @@ dealings in these Data Files or Software without prior written
 authorization of the copyright holder.
 ```
 
-- `COPYRIGHT-library.html` の、ファイル・フォルダの名前が書かれていない項目: Apache-2.0 WITH LLVM-exception AND (Apache-2.0 OR MIT)。Copyright 2003-2019 University of Illinois at Urbana-Champaign、The Rust Project Developers。Apache License 2.0 の本文は下の「5」です
+- `library/compiler-builtins`（128ビット整数の割り算など）: MIT AND Apache-2.0 WITH LLVM-exception。LLVM の compiler-rt に由来する部分は Copyright (c) 2009-2016 by the contributors listed in CREDITS.TXT（ https://github.com/llvm/llvm-project/blob/main/compiler-rt/CREDITS.TXT ）、ほかは The Rust Project Developers。Apache License 2.0 の本文は下の「5」です
 - `library/backtrace`（パニックなどのときのバックトレースの表示）: Apache-2.0 OR MIT。Copyright 2014 Alex Crichton、The Rust Project Developers。MIT ライセンスで利用しています
 - `library/std/src/sync/mpmc`（`std::sync::mpsc` のチャンネル）: Apache-2.0 OR MIT。Copyright 2019 The Crossbeam Project Developers、The Rust Project Developers。MIT ライセンスで利用しています
 
