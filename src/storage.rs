@@ -1,7 +1,7 @@
 //! 履歴・ピン留めアイテムのファイルI/O。
 //!
 //! メタデータ（TOML）とblob（バイナリ本体）を分離して保存する。大きなデータ
-//! （画像等）を毎回全件読み込まずに済むよう、Entry/Nodeへの復元は必要になった
+//! （画像等）を毎回全件読み込まずに済むよう、Entryへの復元は必要になった
 //! 時点で該当blobだけを読む（`load_entry_data_strict`）形にしている。
 //! CF_DIBのblobはWebPロスレスに変換して保存し（dib.rs）、それ以外は生バイナリ。
 
@@ -163,8 +163,9 @@ type Result<T> = std::result::Result<T, StorageError>;
 
 // --- TOML DTO ---
 //
-// ここから下のstructはディスク上のTOML表現であり、data.rs/store.rsのメモリ上の
-// 表現（Entry/Node/Folder）とは別物。両者の変換は本ファイルのStorage/tree helperが担う。
+// ここから下のstructはディスク上のTOML表現。EntryMeta・FormatMetaは、store.rsの
+// HistoryItem・PinnedNodeもメモリ上でそのまま持つ。blobを読んだEntryへの復元はStorageが、
+// ピン留めのツリーとNodeMetaの変換はtree helperが担う。
 
 /// history.toml / pinned.toml のスキーマのバージョン。ファイル形式を非互換に変えるときに上げる。
 /// 0はバージョンの記録がない形式で、そのまま読める。
@@ -238,9 +239,9 @@ struct PinnedIndex {
     nodes: Vec<NodeMeta>,
 }
 
-/// pinned.toml上でのNode/Folderのフラット表現。
+/// pinned.toml上でのPinnedNodeのフラット表現。
 /// TOMLは再帰的なテーブルの表現に向かないため、`parent_id`+`order`で親子関係と
-/// 兄弟順を持たせ、読み込み時に`build_tree`でVec<Node>のツリーへ復元する。
+/// 兄弟順を持たせ、読み込み時に`build_tree`でVec<PinnedNode>のツリーへ復元する。
 #[derive(Clone, Serialize, Deserialize)]
 struct NodeMeta {
     id: Uuid,
@@ -306,8 +307,8 @@ impl Storage {
         Ok(())
     }
 
-    /// history.tomlから指定idのエントリだけを取り除いて書き戻す。メモリ上の
-    /// `self.history`全件を書く`save_history_index`とは異なり、ディスク上に
+    /// history.tomlから指定idのエントリだけを取り除いて書き戻す。渡された
+    /// 全件を書く`save_history_index`とは異なり、ディスク上に
     /// 既にある内容からの差分除去に限定される。呼び出し元が「完全メモリモードで
     /// 一度もディスクへ書いていない項目」のidを渡しても、その項目はそもそも
     /// ディスク上に存在しないため何も変わらない（メモリ専用モードでは
@@ -360,7 +361,8 @@ impl Storage {
     }
 
     /// Entryの各フォーマットをblobとしてディスクに書き出し、対応するメタデータを返す。
-    /// blob名は`{entry.id}_{フォーマットのインデックス}.bin`で、同じEntryを再保存すると
+    /// blob名は`{entry.id}_{フォーマットのインデックス}`に拡張子（WebPに変換したCF_DIBは`.webp`、
+    /// ほかは`.bin`、サムネイルは`.thumb.webp`）を付けたもので、同じEntryを再保存すると
     /// 同名ファイルを上書きする（ただしフォーマット数が減った場合、消えたインデックス
     /// 以降のblobはこの関数では削除されず孤児化する。エントリ編集機能を実装する際に対応）。
     pub fn save_entry(&self, entry: &Entry) -> Result<EntryMeta> {
@@ -831,10 +833,11 @@ mod hash_hex {
 
 // --- Preview / memory-only meta ---
 
-/// 一覧表示用のテキストプレビューを生成する。CF_UNICODETEXT（UTF-16LE、
-/// NUL終端）の先頭200文字まで。改行はそのまま残し、切り詰めはUI側の責務。
+/// 一覧表示用のテキストプレビューの最大の文字数。
 const PREVIEW_MAX_CHARS: usize = 200;
 
+/// 一覧表示用のテキストプレビューを生成する。CF_UNICODETEXT（UTF-16LE、
+/// NUL終端）の先頭`PREVIEW_MAX_CHARS`文字まで。改行はそのまま残し、切り詰めはUI側の責務。
 fn text_preview<'a>(formats: impl IntoIterator<Item = &'a Format>) -> Option<String> {
     let fmt = formats.into_iter().find(|f| f.format_name == CF_UNICODETEXT_NAME)?;
     // 先頭の文字だけを読む（全文をコピーしない。大きなテキストの取り込みのたびに全文の分を余計に使わないため）
@@ -1478,7 +1481,7 @@ size = 4
     fn isolated_cycle_unreachable_from_root_is_rejected() {
         // ルートに繋がらないA⇄Bの孤立した循環。`visited`はbuild_children
         // の再帰経路上でしか働かず、この形の循環は一度も再帰に現れないため、それだけでは
-        // CyclicTreeにもならず黙って消える
+        // エラーにならず黙って消える
         let a = Uuid::new_v4();
         let b = Uuid::new_v4();
         let flat = vec![
