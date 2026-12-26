@@ -517,8 +517,8 @@ impl<E: Effects> Worker<E> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::data::Entry;
-    use crate::ops::tests::{blob_path, front_id, pinned_item, temp_core, text_entry};
+    use crate::native::notice::test_support::failures_of;
+    use crate::ops::tests::{blob_path, dib_entry, front_id, pinned_item, temp_core, text_entry};
     use std::sync::{Mutex, mpsc};
     use std::time::Duration;
 
@@ -681,20 +681,10 @@ mod tests {
             self.worker().handle(action);
         }
 
-        /// 積まれた失敗（失敗以外の通知は捨てる。見るテストは `notices`）。
+        /// 積まれた失敗（失敗以外の通知があれば panic する）。
         fn failures(&self) -> Vec<ActionFailure> {
             failures_of(self.sink.drain())
         }
-    }
-
-    fn failures_of(notices: Vec<Notice>) -> Vec<ActionFailure> {
-        notices
-            .into_iter()
-            .filter_map(|n| match n {
-                Notice::Failure(f) => Some(f),
-                _ => None,
-            })
-            .collect()
     }
 
     fn plain(formats: &[Format]) -> Vec<(String, Vec<u8>)> {
@@ -703,21 +693,6 @@ mod tests {
 
     fn text_of(formats: &[(String, Vec<u8>)]) -> String {
         utf16_text(&formats.iter().find(|(name, _)| name == "CF_UNICODETEXT").unwrap().1)
-    }
-
-    /// 2x2 の 32bpp DIB（BITMAPINFOHEADER + 画素）。
-    fn dib_entry() -> Entry {
-        let mut v = Vec::new();
-        v.extend(40u32.to_le_bytes());
-        v.extend(2i32.to_le_bytes());
-        v.extend(2i32.to_le_bytes());
-        v.extend(1u16.to_le_bytes());
-        v.extend(32u16.to_le_bytes());
-        v.extend(0u32.to_le_bytes());
-        v.extend(16u32.to_le_bytes());
-        v.extend([0u8; 16]);
-        v.extend([0x10u8; 16]);
-        Entry::new(vec![Format { format_name: "CF_DIB".to_string(), format_id: 8, data: v }])
     }
 
     #[test]
@@ -884,7 +859,7 @@ mod tests {
     fn memory_image_is_exported_as_bmp_and_broken_webp_is_reported() {
         let h = Harness::new(Fake::default());
         let worker = h.worker_with(crate::ops::tests::memory_only_config());
-        let (dir, memory_core) = temp_core(crate::ops::tests::memory_only_config());
+        let (_dir, memory_core) = temp_core(crate::ops::tests::memory_only_config());
         memory_core.capture(dib_entry()).unwrap();
         let memory_worker = Worker::new(
             memory_core.clone(),
@@ -899,7 +874,6 @@ mod tests {
         let [(ShellAction::Reveal, p)] = files.as_slice() else { panic!("{files:?}") };
         assert_eq!(p.extension().unwrap(), "bmp");
         assert_eq!(&std::fs::read(p).unwrap()[..2], b"BM");
-        let _ = std::fs::remove_dir_all(dir);
 
         h.core.capture(dib_entry()).unwrap();
         let meta = h.core.read(|s| s.history().front().unwrap().meta.clone()).unwrap();
@@ -915,9 +889,6 @@ mod tests {
         let dir = crate::test_dir::TempDir::unique("clclr-bmp-test");
         let id = Uuid::new_v4();
         let first = write_new_file(&dir, id, "bmp", b"first").unwrap();
-        // 同じ名前を作ろうとしても既存のファイルは変わらない（create_new）
-        let err = std::fs::OpenOptions::new().write(true).create_new(true).open(&first);
-        assert!(err.is_err());
         let second = write_new_file(&dir, id, "bmp", b"second").unwrap();
         assert_ne!(first, second);
         assert_eq!(std::fs::read(&first).unwrap(), b"first");

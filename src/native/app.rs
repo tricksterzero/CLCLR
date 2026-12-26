@@ -1383,12 +1383,8 @@ impl ViewerHandler for App {
 mod tests {
     use super::*;
     use crate::data::Entry;
-    use crate::ops::tests::{memory_only_config, temp_core, text_entry};
-
-    /// 一時フォルダの `Core`（呼び出し側が最後にフォルダを消す）。
-    fn temp_service(config: Config) -> (crate::test_dir::TempDir, Core) {
-        temp_core(config)
-    }
+    use crate::native::notice::test_support::failures_of;
+    use crate::ops::tests::{dib_entry, memory_only_config, temp_core, text_entry};
 
     fn test_app(core: &Core) -> App {
         let (_tray_tx, tray_rx) = std::sync::mpsc::channel();
@@ -1400,7 +1396,7 @@ mod tests {
     /// セッションの終了の通知で書く（サインアウトでは main の終了処理まで進む保証がない）。
     #[test]
     fn end_session_saves_history_index_with_default_config() {
-        let (dir, service) = temp_service(Config::default());
+        let (dir, service) = temp_core(Config::default());
         service.capture(text_entry("サインアウト前")).unwrap();
         assert!(!dir.join("history.toml").exists(), "前提: 取り込みの時点でインデックスを書いている");
 
@@ -1420,7 +1416,7 @@ mod tests {
         use windows::Win32::UI::HiDpi::GetDpiForWindow;
         use windows::Win32::UI::WindowsAndMessaging::{SIZE_RESTORED, SendMessageW, WM_SIZE};
         let _gui = crate::tray::lock_gui_resource_tests();
-        let (dir, service) = temp_service(Config::default());
+        let (dir, service) = temp_core(Config::default());
         let path = dir.join("config.toml");
         let mut app = test_app(&service);
         app.set_config_path(path.clone());
@@ -1474,7 +1470,7 @@ mod tests {
     /// 履歴のクリア・クリップボードのクリアは操作スレッドへ依頼する（メインスレッドでは行わない）。
     #[test]
     fn clear_commands_are_requested_to_action_thread() {
-        let (_dir, service) = temp_service(Config::default());
+        let (_dir, service) = temp_core(Config::default());
         service.capture(text_entry("消さない")).unwrap();
         let app = test_app(&service);
         let (tx, rx) = std::sync::mpsc::channel();
@@ -1491,7 +1487,7 @@ mod tests {
     fn search_candidates_carry_text_location_and_rows_follow_matches() {
         for memory_only in [false, true] {
             let config = if memory_only { memory_only_config() } else { Config::default() };
-            let (_dir, service) = temp_service(config);
+            let (_dir, service) = temp_core(config);
             for text in ["one", "two", "three"] {
                 service.capture(text_entry(text)).unwrap();
             }
@@ -1519,7 +1515,7 @@ mod tests {
             DispatchMessageW, MSG, PM_REMOVE, PeekMessageW, SW_SHOWNOACTIVATE, ShowWindow,
         };
         let _gui = crate::tray::lock_gui_resource_tests();
-        let (_dir, service) = temp_service(Config::default());
+        let (_dir, service) = temp_core(Config::default());
         for text in ["apple", "banana", "cherry"] {
             service.capture(text_entry(text)).unwrap();
         }
@@ -1572,18 +1568,10 @@ mod tests {
         drop(window);
     }
 
-    /// CF_HDROP（DROPFILES、wide）を作る。
+    /// CF_HDROP だけの項目。
     fn hdrop_entry(paths: &[String]) -> Entry {
-        let mut data = Vec::new();
-        data.extend(20u32.to_le_bytes()); // pFiles
-        data.extend([0u8; 8]); // pt
-        data.extend(0u32.to_le_bytes()); // fNC
-        data.extend(1u32.to_le_bytes()); // fWide
-        for p in paths {
-            data.extend(p.encode_utf16().flat_map(|u| u.to_le_bytes()));
-            data.extend([0, 0]);
-        }
-        data.extend([0, 0]);
+        let paths: Vec<&str> = paths.iter().map(String::as_str).collect();
+        let data = crate::hdrop::test_support::dropfiles_wide(&paths);
         Entry::new(vec![Format { format_name: "CF_HDROP".to_string(), format_id: 15, data }])
     }
 
@@ -1604,7 +1592,7 @@ mod tests {
     fn long_file_list_preview_drops_cut_path_and_says_it_is_truncated() {
         for memory_only in [false, true] {
             let config = if memory_only { memory_only_config() } else { Config::default() };
-            let (dir, service) = temp_service(config);
+            let (_dir, service) = temp_core(config);
             let paths: Vec<String> =
                 (0..2000).map(|i| format!("C:\\Users\\test\\Documents\\file_{i:05}.txt")).collect();
             service.capture(hdrop_entry(&paths)).unwrap();
@@ -1616,9 +1604,8 @@ mod tests {
             assert!(shown.len() < paths.len() && !shown.is_empty(), "件数 {}", shown.len());
             assert!(shown.iter().zip(&paths).all(|(s, p)| s == p), "途中で切れたパス、または順序の違うパスがある");
             assert_eq!(note, format!("（一覧が大きいため、先頭の {} 件だけを表示しています）", shown.len()));
-            let _ = std::fs::remove_dir_all(dir);
 
-            let (_dir, service) = temp_service(if memory_only { memory_only_config() } else { Config::default() });
+            let (_dir, service) = temp_core(if memory_only { memory_only_config() } else { Config::default() });
             service.capture(hdrop_entry(&paths[..3])).unwrap();
             let PreviewContent::Text(text) = text_preview_of(&service) else {
                 panic!("テキストのプレビューになっていない");
@@ -1631,18 +1618,8 @@ mod tests {
     /// 判定は読み込みスレッドが行う）。
     #[test]
     fn resident_image_preview_is_shared_without_copy() {
-        let (_dir, service) = temp_service(memory_only_config());
-        let mut dib = Vec::new();
-        dib.extend(40u32.to_le_bytes());
-        dib.extend(64i32.to_le_bytes());
-        dib.extend(64i32.to_le_bytes());
-        dib.extend(1u16.to_le_bytes());
-        dib.extend(32u16.to_le_bytes());
-        dib.extend([0u8; 24]);
-        dib.extend(std::iter::repeat_n(0x80u8, 64 * 64 * 4));
-        service
-            .capture(Entry::new(vec![Format { format_name: "CF_DIB".to_string(), format_id: 8, data: dib }]))
-            .unwrap();
+        let (_dir, service) = temp_core(memory_only_config());
+        service.capture(dib_entry()).unwrap();
         let held = service.read(|s| Arc::clone(&s.history().front().unwrap().resident)).unwrap();
         match text_preview_of(&service) {
             PreviewContent::Image(ImageSource::Resident(shared)) => {
@@ -1655,7 +1632,7 @@ mod tests {
     /// ディスクに書かない（メモリだけに持つ）長いテキストでも、先頭だけを出していることを書き添える。
     #[test]
     fn long_resident_text_preview_says_it_is_truncated() {
-        let (_dir, service) = temp_service(memory_only_config());
+        let (_dir, service) = temp_core(memory_only_config());
         let units = model::PREVIEW_MAX_UNITS + 10;
         service.capture(text_entry(&"あ".repeat(units))).unwrap();
         let source = service
@@ -1682,7 +1659,7 @@ mod tests {
         for memory_only in [false, true] {
             let mut config = if memory_only { memory_only_config() } else { Config::default() };
             config.format_filter_default = crate::config::FilterAction::Add;
-            let (_dir, service) = temp_service(config);
+            let (_dir, service) = temp_core(config);
             service
                 .capture(Entry::new(vec![Format {
                     format_name: "CLCLR_Test".to_string(),
@@ -1696,21 +1673,6 @@ mod tests {
 
     // --- 一覧の操作 ---
 
-    /// 2x2 の 32bpp DIB の項目。
-    fn dib_entry() -> Entry {
-        let mut v = Vec::new();
-        v.extend(40u32.to_le_bytes());
-        v.extend(2i32.to_le_bytes());
-        v.extend(2i32.to_le_bytes());
-        v.extend(1u16.to_le_bytes());
-        v.extend(32u16.to_le_bytes());
-        v.extend(0u32.to_le_bytes());
-        v.extend(16u32.to_le_bytes());
-        v.extend([0u8; 16]);
-        v.extend([0x20u8; 16]);
-        Entry::new(vec![Format { format_name: "CF_DIB".to_string(), format_id: 8, data: v }])
-    }
-
     /// Enter・ダブルクリック・Delete・右クリックメニューの操作は、行（`RowTarget`）の保管先に
     /// 合わせた依頼になる。今の表示元（`App::source`）には左右されない（検索の結果を待つ間に
     /// 表示元を切り替えても、画面に残っている行のとおりに操作する）。
@@ -1718,7 +1680,7 @@ mod tests {
     #[test]
     fn row_commands_follow_the_row_not_the_current_source() {
         use crate::tools::text::TextTransform;
-        let (_dir, core) = temp_service(memory_only_config());
+        let (_dir, core) = temp_core(memory_only_config());
         core.capture(text_entry("行")).unwrap();
         let id = crate::ops::tests::front_id(&core);
         let app = test_app(&core);
@@ -1811,7 +1773,7 @@ mod tests {
     /// から決まる。ピン留めを表示しているときは「ピン留めに追加」を出さず、履歴からは探さない。
     #[test]
     fn row_menu_reflects_formats_and_source() {
-        let (dir, core) = temp_service(Config::default());
+        let (_dir, core) = temp_core(Config::default());
         core.capture(text_entry("文字")).unwrap();
         let text_id = crate::ops::tests::front_id(&core);
         core.capture(dib_entry()).unwrap();
@@ -1844,10 +1806,9 @@ mod tests {
         let alone = Some(Reorder { up: false, down: false });
         assert_eq!(app.row_menu(pinned(pinned_id)), Some(expect(false, false, true, Some(None), alone)));
         assert_eq!(app.row_menu(pinned(text_id)), None, "ピン留めの行を履歴から探した");
-        let _ = std::fs::remove_dir_all(dir);
 
         // 完全メモリモード: 形式はメモリだけにある
-        let (_dir, core) = temp_service(memory_only_config());
+        let (_dir, core) = temp_core(memory_only_config());
         core.capture(text_entry("メモリだけ")).unwrap();
         let id = crate::ops::tests::front_id(&core);
         let app = test_app(&core);
@@ -1863,7 +1824,7 @@ mod tests {
     #[test]
     fn reorder_menu_and_commands_follow_position_and_search() {
         use crate::store::Direction::{Down, Up};
-        let (_dir, core) = temp_service(Config::default());
+        let (_dir, core) = temp_core(Config::default());
         core.capture(text_entry("項目")).unwrap();
         core.pin(crate::ops::tests::front_id(&core), None).unwrap();
         let item = crate::ops::tests::pinned_item(&core, 0).id;
@@ -1943,7 +1904,7 @@ mod tests {
     /// フォルダはコアの操作で作る。
     #[test]
     fn row_menu_lists_pin_targets_and_current_folder() {
-        let (_dir, core) = temp_service(Config::default());
+        let (_dir, core) = temp_core(Config::default());
         core.capture(text_entry("文字")).unwrap();
         let text_id = crate::ops::tests::front_id(&core);
         core.create_folder(None, "仕事").unwrap();
@@ -1975,7 +1936,7 @@ mod tests {
     /// 履歴から作った行は pinned でない。
     #[test]
     fn rows_carry_where_they_came_from() {
-        let (_dir, core) = temp_service(Config::default());
+        let (_dir, core) = temp_core(Config::default());
         core.capture(text_entry("ピン留めへ")).unwrap();
         core.pin(crate::ops::tests::front_id(&core), None).unwrap();
         let grouping = crate::config::HistoryGroupingConfig::default();
@@ -2000,7 +1961,7 @@ mod tests {
     #[test]
     fn pinned_rows_interleave_folders_in_saved_order() {
         use crate::ops::tests::{folder_id, front_id};
-        let (_dir, core) = temp_service(Config::default());
+        let (_dir, core) = temp_core(Config::default());
         core.capture(text_entry("前")).unwrap();
         core.pin(front_id(&core), None).unwrap();
         core.create_folder(None, "箱").unwrap();
@@ -2033,6 +1994,19 @@ mod tests {
         ActionFailure { kind: ActionKind::Send, message: message.to_string() }
     }
 
+    /// 操作スレッドの代わりの受け口と通知先につないだ App（parts なし。設定ファイルは一時フォルダに置く）。
+    fn connected_app(config: Config) -> (crate::test_dir::TempDir, Rc<App>, mpsc::Receiver<Action>, FailureSink) {
+        let (dir, core) = temp_core(config.clone());
+        let (_tray_tx, tray_rx) = mpsc::channel();
+        let (_hotkey_tx, hotkey_rx) = mpsc::channel();
+        let mut app = App::new(Arc::new(RwLock::new(config)), core, tray_rx, hotkey_rx);
+        app.set_config_path(dir.join("config.toml"));
+        let (tx, rx) = mpsc::channel();
+        let sink = FailureSink::new(|| {});
+        app.attach_actions(tx, sink.clone());
+        (dir, Rc::new(app), rx, sink)
+    }
+
     /// 通知の試験台: 通知先につないだ App。表示は記録し、最初の表示の間に `during` を1回だけ
     /// 呼ぶ（メッセージボックスのモーダルループの中での再入の代わり）。
     struct NotifyHarness {
@@ -2053,7 +2027,7 @@ mod tests {
         fn new(notify: bool) -> Self {
             let mut config = memory_only_config();
             config.general.notify_action_errors = notify;
-            let (dir, core) = temp_service(config.clone());
+            let (dir, core) = temp_core(config.clone());
             let (tray, tray_rx) = mpsc::channel();
             let (hotkey, hotkey_rx) = mpsc::channel();
             let app = Rc::new(App::new(Arc::new(RwLock::new(config)), core, tray_rx, hotkey_rx));
@@ -2096,13 +2070,7 @@ mod tests {
         use crate::datacheck::FileEntry;
         let mut config = memory_only_config();
         config.general.notify_action_errors = false;
-        let (_dir, core) = temp_service(config.clone());
-        let (_tray, tray_rx) = mpsc::channel();
-        let (_hotkey, hotkey_rx) = mpsc::channel();
-        let app = Rc::new(App::new(Arc::new(RwLock::new(config)), core, tray_rx, hotkey_rx));
-        let sink = FailureSink::new(|| {});
-        let (requests, received) = mpsc::channel();
-        app.attach_actions(requests, sink.clone());
+        let (_dir, app, received, sink) = connected_app(config);
         let log: Rc<RefCell<Vec<String>>> = Rc::default();
         // 1つ目のチェックは「キャンセル」、2つ目は「削除」、3つ目は「削除」を選ぶ間に終了の要求が来る
         let answers = Rc::new(RefCell::new(VecDeque::from([false, true, true])));
@@ -2149,13 +2117,7 @@ mod tests {
     fn capture_failures_are_notified_and_reveal_hidden_viewer() {
         let mut config = memory_only_config();
         config.general.notify_action_errors = true;
-        let (_dir, core) = temp_service(config.clone());
-        let (_tray, tray_rx) = mpsc::channel();
-        let (_hotkey, hotkey_rx) = mpsc::channel();
-        let app = Rc::new(App::new(Arc::new(RwLock::new(config)), core, tray_rx, hotkey_rx));
-        let sink = FailureSink::new(|| {});
-        let (requests, _received) = mpsc::channel();
-        app.attach_actions(requests, sink.clone());
+        let (_dir, app, _received, sink) = connected_app(config);
         let log: Rc<RefCell<Vec<String>>> = Rc::default();
         {
             let (log_f, log_r, weak) = (Rc::clone(&log), Rc::clone(&log), Rc::downgrade(&app));
@@ -2200,7 +2162,7 @@ mod tests {
     #[test]
     fn capture_failures_are_notified_without_action_thread() {
         let config = memory_only_config();
-        let (_dir, core) = temp_service(config.clone());
+        let (_dir, core) = temp_core(config.clone());
         let (_tray, tray_rx) = mpsc::channel();
         let (_hotkey, hotkey_rx) = mpsc::channel();
         let app = App::new(Arc::new(RwLock::new(config)), core, tray_rx, hotkey_rx);
@@ -2228,15 +2190,7 @@ mod tests {
         use crate::folder_security::Unverified;
         let mut config = memory_only_config();
         config.general.check_folder_permissions = true;
-        let (dir, core) = temp_service(config.clone());
-        let (_tray, tray_rx) = mpsc::channel();
-        let (_hotkey, hotkey_rx) = mpsc::channel();
-        let mut app = App::new(Arc::new(RwLock::new(config)), core, tray_rx, hotkey_rx);
-        app.set_config_path(dir.join("config.toml"));
-        let app = Rc::new(app);
-        let sink = FailureSink::new(|| {});
-        let (requests, _received) = mpsc::channel();
-        app.attach_actions(requests, sink.clone());
+        let (dir, app, _received, sink) = connected_app(config);
         let log: Rc<RefCell<Vec<String>>> = Rc::default();
         // 1回目は出せない（ほかの表示中）、2回目は「今後は確かめない」
         let answers =
@@ -2285,13 +2239,7 @@ mod tests {
     fn folder_report_falls_back_to_message_box_when_dialog_fails() {
         use crate::folder_security::Unverified;
         let config = memory_only_config();
-        let (_dir, core) = temp_service(config.clone());
-        let (_tray, tray_rx) = mpsc::channel();
-        let (_hotkey, hotkey_rx) = mpsc::channel();
-        let app = Rc::new(App::new(Arc::new(RwLock::new(config)), core, tray_rx, hotkey_rx));
-        let sink = FailureSink::new(|| {});
-        let (requests, _received) = mpsc::channel();
-        app.attach_actions(requests, sink.clone());
+        let (_dir, app, _received, sink) = connected_app(config);
         let log: Rc<RefCell<Vec<String>>> = Rc::default();
         {
             let log_f = Rc::clone(&log);
@@ -2319,13 +2267,7 @@ mod tests {
     fn folder_report_fallback_respects_hide_and_exit_during_dialog() {
         use crate::folder_security::Unverified;
         let config = memory_only_config();
-        let (_dir, core) = temp_service(config.clone());
-        let (_tray, tray_rx) = mpsc::channel();
-        let (_hotkey, hotkey_rx) = mpsc::channel();
-        let app = Rc::new(App::new(Arc::new(RwLock::new(config)), core, tray_rx, hotkey_rx));
-        let sink = FailureSink::new(|| {});
-        let (requests, _received) = mpsc::channel();
-        app.attach_actions(requests, sink.clone());
+        let (_dir, app, _received, sink) = connected_app(config);
         let log: Rc<RefCell<Vec<String>>> = Rc::default();
         // ダイアログの間に起きること（1回目は隠す、2回目は何もしない、3回目は終了の要求）
         let during: Rc<RefCell<VecDeque<&'static str>>> = Rc::new(RefCell::new(VecDeque::from(["hide", "", "exit"])));
@@ -2369,17 +2311,9 @@ mod tests {
         use crate::folder_security::Unverified;
         let mut config = memory_only_config();
         config.general.check_folder_permissions = true;
-        let (dir, core) = temp_service(config.clone());
-        let (_tray, tray_rx) = mpsc::channel();
-        let (_hotkey, hotkey_rx) = mpsc::channel();
-        let mut app = App::new(Arc::new(RwLock::new(config)), core, tray_rx, hotkey_rx);
+        let (dir, app, _received, sink) = connected_app(config);
         // 設定ファイルの場所にフォルダを置いて、書けないようにする
         std::fs::create_dir_all(dir.join("config.toml")).unwrap();
-        app.set_config_path(dir.join("config.toml"));
-        let app = Rc::new(app);
-        let sink = FailureSink::new(|| {});
-        let (requests, _received) = mpsc::channel();
-        app.attach_actions(requests, sink.clone());
         let log: Rc<RefCell<Vec<String>>> = Rc::default();
         {
             let (log_f, log_s) = (Rc::clone(&log), Rc::clone(&log));
@@ -2414,13 +2348,7 @@ mod tests {
     fn notices_are_held_while_viewer_is_hidden() {
         use crate::datacheck::FileEntry;
         let config = memory_only_config();
-        let (_dir, core) = temp_service(config.clone());
-        let (_tray, tray_rx) = mpsc::channel();
-        let (_hotkey, hotkey_rx) = mpsc::channel();
-        let app = Rc::new(App::new(Arc::new(RwLock::new(config)), core, tray_rx, hotkey_rx));
-        let sink = FailureSink::new(|| {});
-        let (requests, _received) = mpsc::channel();
-        app.attach_actions(requests, sink.clone());
+        let (_dir, app, _received, sink) = connected_app(config);
         let log: Rc<RefCell<Vec<String>>> = Rc::default();
         {
             let (log_f, log_c, weak) = (Rc::clone(&log), Rc::clone(&log), Rc::downgrade(&app));
@@ -2640,26 +2568,12 @@ mod tests {
 
     // --- 設定の反映 ---
 
-    /// 設定の反映の試験台: 設定ファイルを一時フォルダに置き、操作スレッドの代わりの受け口につないだ App
-    /// （parts なし）。
-    fn settings_app(config: Config) -> (crate::test_dir::TempDir, Rc<App>, mpsc::Receiver<Action>, FailureSink) {
-        let (dir, core) = temp_service(config.clone());
-        let (_tray_tx, tray_rx) = mpsc::channel();
-        let (_hotkey_tx, hotkey_rx) = mpsc::channel();
-        let mut app = App::new(Arc::new(RwLock::new(config)), core, tray_rx, hotkey_rx);
-        app.set_config_path(dir.join("config.toml"));
-        let (tx, rx) = mpsc::channel();
-        let sink = FailureSink::new(|| {});
-        app.attach_actions(tx, sink.clone());
-        (dir, Rc::new(app), rx, sink)
-    }
-
     /// 入力の誤り・保存の失敗・今は反映できないとき（反映の途中・終了の要求の後・失敗の通知の表示中）は、
     /// ファイルも共有の設定も変えない。
     #[test]
     fn apply_settings_refuses_invalid_unsaved_and_busy_without_changes() {
         let base = memory_only_config();
-        let (dir, app, rx, _sink) = settings_app(base.clone());
+        let (dir, app, rx, _sink) = connected_app(base.clone());
         let path = dir.join("config.toml");
         let mut draft = base.clone();
         draft.history.max = 10_001;
@@ -2693,7 +2607,7 @@ mod tests {
     #[test]
     fn apply_settings_saves_merged_config_and_requests_trim() {
         let base = memory_only_config();
-        let (dir, app, rx, _sink) = settings_app(base.clone());
+        let (dir, app, rx, _sink) = connected_app(base.clone());
         let mut draft = base.clone();
         draft.history.grouping.enabled = false;
         draft.history.max = 5;
@@ -2715,7 +2629,7 @@ mod tests {
     fn apply_settings_puts_filters_into_shared_config() {
         let mut base = memory_only_config();
         base.format_filter_default = crate::config::FilterAction::Add;
-        let (_dir, app, rx, _sink) = settings_app(base.clone());
+        let (_dir, app, rx, _sink) = connected_app(base.clone());
         assert_eq!(app.config.read().unwrap().should_capture("独自の形式"), crate::config::FilterAction::Add);
         let mut draft = base.clone();
         draft.format_filters.push(crate::config::FormatFilter {
@@ -2744,7 +2658,11 @@ mod tests {
     fn settings_failures_are_notified_even_when_action_errors_are_off() {
         let mut base = memory_only_config();
         base.general.notify_action_errors = false;
-        let (_dir, app, _rx, sink) = settings_app(base.clone());
+        let (_dir, app, _rx, sink) = connected_app(base.clone());
+        let pending_kinds = || -> Vec<ActionKind> {
+            let pending = std::mem::take(&mut app.notifier.borrow_mut().pending);
+            failures_of(pending).iter().map(|f| f.kind).collect()
+        };
         let actions = app.actions.borrow_mut().take(); // 操作スレッドが無い
         let mut draft = base.clone();
         assert!(!base.history.grouping.enabled, "前提: 階層表示は無効（最大件数が保持件数になる）");
@@ -2752,33 +2670,13 @@ mod tests {
         let failures = app.apply_settings(HWND::default(), &base, &draft).unwrap();
         assert_eq!(failures.len(), 1, "{failures:?}");
         assert!(failures[0].contains("切り詰め"), "{failures:?}");
-        let pending: Vec<ActionKind> = app
-            .notifier
-            .borrow_mut()
-            .pending
-            .drain(..)
-            .map(|n| match n {
-                Notice::Failure(f) => f.kind,
-                other => panic!("{other:?}"),
-            })
-            .collect();
-        assert_eq!(pending, [ActionKind::ApplySettings]);
+        assert_eq!(pending_kinds(), [ActionKind::ApplySettings]);
 
         *app.actions.borrow_mut() = actions;
         sink.report(ActionFailure { kind: ActionKind::ApplySettings, message: "切り詰め".into() });
         sink.report(ActionFailure { kind: ActionKind::Send, message: "送る".into() });
         app.collect_failures();
-        let pending: Vec<ActionKind> = app
-            .notifier
-            .borrow_mut()
-            .pending
-            .drain(..)
-            .map(|n| match n {
-                Notice::Failure(f) => f.kind,
-                other => panic!("{other:?}"),
-            })
-            .collect();
-        assert_eq!(pending, [ActionKind::ApplySettings], "設定の反映の失敗だけを知らせる");
+        assert_eq!(pending_kinds(), [ActionKind::ApplySettings], "設定の反映の失敗だけを知らせる");
     }
 
     /// ホットキーの登録し直しでできなかったことを知らせる（操作の失敗を知らせない設定でも）。全部できた結果は知らせない。
@@ -2804,7 +2702,7 @@ mod tests {
         let mut base = memory_only_config();
         base.general.clipboard_watch = false;
         base.general.show_trayicon = false;
-        let (_dir, app, _rx, _sink) = settings_app(base.clone());
+        let (_dir, app, _rx, _sink) = connected_app(base.clone());
         let handler: Rc<dyn ViewerHandler> = app.clone();
         let window = viewer::ViewerWindow::create("CLCLR apply test", (400, 300), None, handler).unwrap();
         let hwnd = window.hwnd();
@@ -2857,7 +2755,7 @@ mod tests {
             base.general.clipboard_watch = false;
             // トレイを作る段を試すときは、無い状態から作らせる。ほかは有る状態から消させる
             base.general.show_trayicon = stage != "before_tray_create";
-            let (_dir, app, _rx, _sink) = settings_app(base.clone());
+            let (_dir, app, _rx, _sink) = connected_app(base.clone());
             let handler: Rc<dyn ViewerHandler> = app.clone();
             let window = viewer::ViewerWindow::create("CLCLR apply exit test", (400, 300), None, handler).unwrap();
             let hwnd = window.hwnd();
@@ -2945,7 +2843,7 @@ mod tests {
     fn settings_window_follows_viewer_and_is_destroyed_after_exit() {
         use windows::Win32::UI::WindowsAndMessaging::{IsWindow, IsWindowVisible};
         let _gui = crate::tray::lock_gui_resource_tests();
-        let (_dir, app, _rx, _sink) = settings_app(memory_only_config());
+        let (_dir, app, _rx, _sink) = connected_app(memory_only_config());
         App::bind_self(&app);
         let handler: Rc<dyn ViewerHandler> = app.clone();
         let window = viewer::ViewerWindow::create("CLCLR settings test", (400, 300), None, handler).unwrap();
@@ -2998,7 +2896,7 @@ mod tests {
         use windows::Win32::UI::WindowsAndMessaging::IsWindowVisible;
         let _gui = crate::tray::lock_gui_resource_tests();
         let config = memory_only_config();
-        let (dir, core) = temp_service(config.clone());
+        let (dir, core) = temp_core(config.clone());
         let (tray_tx, tray_rx) = mpsc::channel();
         let (_hotkey_tx, hotkey_rx) = mpsc::channel();
         let mut app = App::new(Arc::new(RwLock::new(config)), core, tray_rx, hotkey_rx);
@@ -3054,7 +2952,7 @@ mod tests {
             let mut base = memory_only_config();
             base.general.clipboard_watch = false;
             base.general.show_trayicon = true;
-            let (_dir, app, _rx, _sink) = settings_app(base.clone());
+            let (_dir, app, _rx, _sink) = connected_app(base.clone());
             App::bind_self(&app);
             let handler: Rc<dyn ViewerHandler> = app.clone();
             let window =

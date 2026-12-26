@@ -333,7 +333,24 @@ pub fn spawn_folder_check(sink: FailureSink, exe: std::io::Result<PathBuf>) {
 }
 
 #[cfg(test)]
+pub(crate) mod test_support {
+    use super::{ActionFailure, Notice};
+
+    /// 通知がすべて失敗であることを確かめて、失敗を届いた順に取り出す（ほかの通知があれば panic する）。
+    pub(crate) fn failures_of(notices: impl IntoIterator<Item = Notice>) -> Vec<ActionFailure> {
+        notices
+            .into_iter()
+            .map(|n| match n {
+                Notice::Failure(f) => f,
+                other => panic!("失敗ではない通知: {other:?}"),
+            })
+            .collect()
+    }
+}
+
+#[cfg(test)]
 mod tests {
+    use super::test_support::failures_of;
     use super::*;
     use std::sync::mpsc;
     use std::time::Duration;
@@ -359,14 +376,7 @@ mod tests {
             || OpError::CapturedIndexNotSaved(crate::storage::StorageError::Io(std::io::Error::other("書けない")));
         reporter.failed(&index());
         reporter.failed(&index());
-        let failures: Vec<ActionFailure> = sink
-            .drain()
-            .into_iter()
-            .map(|n| match n {
-                Notice::Failure(f) => f,
-                other => panic!("{other:?}"),
-            })
-            .collect();
+        let failures = failures_of(sink.drain());
         let kinds: Vec<ActionKind> = failures.iter().map(|f| f.kind).collect();
         assert_eq!(
             kinds,
