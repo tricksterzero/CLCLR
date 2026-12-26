@@ -71,7 +71,7 @@ const WM_APP_SHUTDOWN: u32 = WM_USER + 4;
 /// LLフックからの転送（wparam=正規化済みVK | フックの世代 << 32、lparam=キーが起きた時刻（ミリ秒）<< 1 | key up）。
 /// C版のDLL→WM_KEY_HOOK転送と同じ構造をプロセス内で行う
 const WM_APP_KEY_EVENT: u32 = WM_USER + 5;
-/// トレイアイコンの左クリックからのポップアップメニュー表示依頼（tray.rsから）
+/// トレイアイコンの左クリックからのポップアップメニュー表示依頼（`Hotkeys::show_popup_menu_at_mouse`）
 const WM_APP_SHOW_POPUP_AT_MOUSE: u32 = WM_USER + 6;
 const DOUBLE_PRESS_TIMER_ID: usize = 1;
 
@@ -125,7 +125,7 @@ fn to_win32(hotkey: &Hotkey) -> Result<Option<(HOT_KEY_MODIFIERS, u32)>, String>
 
 /// ホットキーのウィンドウのコンテキスト。`GWLP_USERDATA`経由で`&HotkeyContext`（共有参照）として
 /// 取り出す。`TrackPopupMenu`のモーダルループ中は`wndproc`が再入するため、可変な状態は
-/// `Cell`に持ち、`&mut`の別名を作らない。加えて、ポップアップ処理中（`busy`）に届いた
+/// `Cell`に持ち、`&mut`の別名を作らない。加えて、ポップアップ処理中（`menu_open`）に届いた
 /// 終了・再登録の依頼は保留し、処理が終わった最外周で実行する。ウィンドウの破棄でコンテキストが
 /// 解放されるので、`show_popup_menu`が戻る前に解放しないための設計
 /// （解放後の参照を防ぐ）。
@@ -269,9 +269,10 @@ unsafe extern "system" fn ll_hook_proc(ncode: i32, wparam: WPARAM, lparam: LPARA
     }
 }
 
+const _: () = assert!(usize::BITS == 64, "WM_APP_KEY_EVENT の詰め方は 64 ビットの WPARAM・LPARAM が前提");
+
 /// `WM_APP_KEY_EVENT` の引数に詰める（wParam = VK | 世代 << 32、lParam = 時刻 << 1 | key up）。
 /// 64ビットでだけ組むので、どちらも欠けない。
-const _: () = assert!(usize::BITS == 64, "WM_APP_KEY_EVENT の詰め方は 64 ビットの WPARAM・LPARAM が前提");
 fn pack_key_event(vk: u32, generation: u32, time: u32, up: bool) -> (WPARAM, LPARAM) {
     (WPARAM(vk as usize | (generation as usize) << 32), LPARAM(((time as isize) << 1) | isize::from(up)))
 }
@@ -700,7 +701,7 @@ fn menu_point(ctx: &HotkeyContext, config: &Config, focus: &FocusInfo, use_caret
     caret.unwrap_or_else(cursor_pos)
 }
 
-/// ポップアップメニューを表示し、選択されたらUIへイベントを送る。
+/// ポップアップメニューを表示し、選択されたら送出まで行う（`send_pick`）。
 /// このスレッド上でモーダルに動く（TrackPopupMenuが自前でメッセージを回す）。
 /// `use_caret`: ホットキー・二度押し経由（テキスト入力中に開くことが多い）は`true`で、設定に
 /// 従ってキャレット位置を優先。トレイアイコンのクリック経由は`false`でマウス位置に固定する
@@ -741,7 +742,7 @@ fn show_popup_menu(hwnd: HWND, ctx: &HotkeyContext, use_caret: bool, content: Me
         // 二度押し（キーフック）経由ではフォアグラウンド権限がないため強制的に前面に出す関数を使う
         let _ = crate::paste::force_set_foreground(hwnd);
         // メニュー表示中のWM_MENUSELECT/WM_TIMERで項目ツールチップを出す。
-        // セッションは自己完結（wndprocが再入して&mut ctxと衝突しないため）
+        // セッションはスレッドの中で自己完結（再入するwndprocと`ctx`の状態を共有しない）
         menu_tooltip::begin_session(
             hwnd,
             ctx.core.clone(),
@@ -1159,11 +1160,10 @@ impl Hotkeys {
         unsafe { PostMessageW(Some(self.hwnd), WM_APP_REREGISTER, WPARAM(0), LPARAM(0)) }
     }
 
-    /// トレイアイコンの左クリックからポップアップメニューを表示する
-    /// （マウス位置固定、tray.rsから呼ぶ）。ホットキースレッド上でモーダルに
-    /// 動く（TrackPopupMenuがそのスレッドを表示中占有する）ため、呼び出し元の
-    /// トレイスレッドを巻き込んでブロックしないよう`PostMessageW`で依頼する
-    /// （完了を待つ必要はない、fire-and-forget）。
+    /// トレイアイコンの左クリックからポップアップメニューを表示する（マウス位置固定。トレイのイベントを
+    /// 受けた`native/app.rs`がメインスレッドで呼ぶ）。メニューはホットキースレッド上でモーダルに動く
+    /// （TrackPopupMenuがそのスレッドを表示中占有する）ので、`PostMessageW`で依頼するだけで、
+    /// 終わるのを待たない（メインスレッドを止めない）。
     pub fn show_popup_menu_at_mouse(&self) {
         unsafe {
             let _ = PostMessageW(Some(self.hwnd), WM_APP_SHOW_POPUP_AT_MOUSE, WPARAM(0), LPARAM(0));

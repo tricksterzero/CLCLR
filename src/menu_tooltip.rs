@@ -1002,8 +1002,8 @@ mod tests {
     }
 
     /// 空白のない長文（URL・ハッシュ等）でも、計測幅が折り返し幅を超えないこと。
-    /// 実際のウィンドウとDCで`DT_CALCRECT`を測る（`DT_WORDBREAK`は最長単語が矩形より長いと
-    /// 幅を広げるという指摘の実機確認）。
+    /// 実際のウィンドウとDCで`DT_CALCRECT`を測る（`DT_WORDBREAK`は、最長の単語が矩形より長いと
+    /// 幅を広げるため）。
     #[test]
     fn unbreakable_long_text_stays_within_max_width() {
         let _guard = crate::tray::lock_gui_resource_tests();

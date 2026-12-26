@@ -547,8 +547,8 @@ unsafe fn measure_text(hdc: HDC, data: &ItemData) -> (i32, i32) {
 ///
 /// # Safety
 /// `lparam` は `WM_MEASUREITEM` の `MEASUREITEMSTRUCT` へのポインタで、`ODT_MENU` の項目の
-/// `itemData` はこのモジュールの `PopupMenu` が作った `ItemData` であること（自前描画のメニューは
-/// このモジュールでしか作らない）。
+/// `itemData` はこのモジュールの `PopupMenu`・`MenuBar` が作った `ItemData` であること（自前描画の
+/// メニューはこのモジュールでしか作らない）。
 pub(crate) unsafe fn on_measure_item(hwnd: HWND, lparam: LPARAM) -> bool {
     let mis = unsafe { &mut *(lparam.0 as *mut MEASUREITEMSTRUCT) };
     if mis.CtlType != ODT_MENU || mis.itemData == 0 {
@@ -597,7 +597,7 @@ fn item_colors(selected: bool, grayed: bool) -> ItemColors {
 ///
 /// # Safety
 /// `lparam` は `WM_DRAWITEM` の `DRAWITEMSTRUCT` へのポインタで、`ODT_MENU` の項目の `itemData` は
-/// このモジュールの `PopupMenu` が作った `ItemData` であること。
+/// このモジュールの `PopupMenu`・`MenuBar` が作った `ItemData` であること。
 pub(crate) unsafe fn on_draw_item(lparam: LPARAM) -> bool {
     let dis = unsafe { &*(lparam.0 as *const DRAWITEMSTRUCT) };
     if dis.CtlType != ODT_MENU || dis.itemData == 0 {
@@ -853,7 +853,7 @@ fn resolve_menu_char(keys: &[Option<char>], hilite: Option<usize>, ch: char) -> 
 /// 候補から区切り線と、灰色・選べない項目を除く。
 ///
 /// # Safety
-/// 自前描画の項目の `itemData` は、このモジュールの `PopupMenu` が作った `ItemData` であること。
+/// 自前描画の項目の `itemData` は、このモジュールの `PopupMenu`・`MenuBar` が作った `ItemData` であること。
 pub(crate) unsafe fn on_menu_char(wparam: WPARAM, lparam: LPARAM) -> Option<LRESULT> {
     let ch = char::from_u32((wparam.0 & 0xFFFF) as u32)?;
     let menu = HMENU(lparam.0 as *mut _);
