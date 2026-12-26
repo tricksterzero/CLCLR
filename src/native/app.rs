@@ -29,7 +29,7 @@ use windows::core::HSTRING;
 
 use crate::busy::BusyGuard;
 use crate::clipboard::ClipboardWatcher;
-use crate::config::{Config, ConfigIssue, merge_edit};
+use crate::config::{Config, ConfigError, ConfigIssue, merge_edit};
 use crate::data::{CF_DIB_NAME, CF_HDROP_NAME, CF_UNICODETEXT_NAME, Format, utf16_text};
 use crate::datacheck::{CleanResult, DataReport};
 use crate::folder_security::FolderReport;
@@ -139,8 +139,8 @@ pub struct App {
     last_revision: Cell<Option<u64>>,
     /// プレビューに出している項目
     preview_id: Cell<Option<Uuid>>,
-    /// 操作スレッドとのつなぎ（`attach_actions`。無ければ操作しない）
-    actions: RefCell<Option<ActionLink>>,
+    /// 操作スレッドへの依頼の送り手（`attach_actions`。無ければ操作しない。手放すと操作スレッドは終わる）
+    actions: RefCell<Option<Sender<Action>>>,
     /// 失敗・通知の送り先（`attach_failures`）。操作スレッドのほか、監視のワーカー・権限の確認も積むので、
     /// 操作スレッドを作れなかったときも受け取り、終了の要求で閉じる
     failures: RefCell<Option<FailureSink>>,
@@ -201,11 +201,6 @@ pub enum ApplyError {
     Busy,
 }
 
-/// 操作スレッドとのつなぎ。依頼の送り手を手放すと操作スレッドは終わる。
-struct ActionLink {
-    requests: Sender<Action>,
-}
-
 /// 知らせる前の失敗とデータのチェックの結果（届いた順）。`notifying` は表示中（メッセージボックス・ダイアログの
 /// モーダルループの中で再入した起床は、積むだけで表示しない。外側の表示のループが拾う）。
 #[derive(Default)]
@@ -251,13 +246,6 @@ struct PreviewSource {
     meta: EntryMeta,
     resident: Arc<Vec<Format>>,
     storage: Storage,
-}
-
-/// ディスクに書かない形式の先頭のコピー。
-struct ResidentHead {
-    data: Vec<u8>,
-    /// コピーする前の大きさ（バイト）
-    total: usize,
 }
 
 /// プレビューに出すもの。
@@ -383,7 +371,7 @@ impl App {
     /// 操作スレッドとつなぐ。失敗は `failures` に積まれ、ビューアが起こされる（`on_wake` で受け取る）。通知先も
     /// つなぐ（`attach_failures`）。
     pub fn attach_actions(&self, requests: Sender<Action>, failures: FailureSink) {
-        *self.actions.borrow_mut() = Some(ActionLink { requests });
+        *self.actions.borrow_mut() = Some(requests);
         self.attach_failures(failures);
     }
 
@@ -402,7 +390,7 @@ impl App {
         if self.exiting.get() {
             return false;
         }
-        self.actions.borrow().as_ref().is_some_and(|link| link.requests.send(action).is_ok())
+        self.actions.borrow().as_ref().is_some_and(|requests| requests.send(action).is_ok())
     }
 
     /// 終了の要求を受けた。以後は操作を依頼せず、失敗を知らせない。失敗の通知先を閉じ、まだ
@@ -421,12 +409,17 @@ impl App {
             viewer::retry_modal_close(hwnd);
             self.save_viewer_placement(hwnd);
         }
-        let unshown: Vec<Notice> = {
-            let mut notifier = self.notifier.borrow_mut();
-            notifier.pending.drain(..).collect()
-        };
+        self.log_pending_notices();
         let closed = self.failures.borrow().as_ref().map(FailureSink::close).unwrap_or_default();
-        for notice in unshown.iter().chain(&closed) {
+        for notice in &closed {
+            eprintln!("{notice}");
+        }
+    }
+
+    /// まだ知らせていない通知を、知らせずにログへ書いて捨てる（終了の要求の後）。
+    fn log_pending_notices(&self) {
+        let pending = std::mem::take(&mut self.notifier.borrow_mut().pending);
+        for notice in &pending {
             eprintln!("{notice}");
         }
     }
@@ -483,9 +476,7 @@ impl App {
             return;
         }
         if self.exiting.get() {
-            for message in &messages {
-                eprintln!("設定の一部を反映できませんでした: {message}");
-            }
+            log_settings_failures(&messages);
             return;
         }
         self.queue_settings_failure(messages.join("\n"));
@@ -514,10 +505,7 @@ impl App {
         let _reset = NotifyingReset(&self.notifier);
         loop {
             if self.exiting.get() {
-                let rest: Vec<Notice> = self.notifier.borrow_mut().pending.drain(..).collect();
-                for notice in &rest {
-                    eprintln!("{notice}");
-                }
+                self.log_pending_notices();
                 break;
             }
             // 隠している間は出さずに残す（表示したときに `on_shown` が起こす）
@@ -555,38 +543,37 @@ impl App {
                     show(hwnd, &result);
                 }
                 Some(Notice::FolderReport(report)) => {
-                    let show = Rc::clone(&self.show_folder.borrow());
-                    match show(hwnd, &report) {
-                        // 閉じている間に終了の要求が来ていたら保存しない
-                        viewer::FolderChoice::StopChecking if !self.exiting.get() => self.stop_folder_check(),
-                        viewer::FolderChoice::StopChecking | viewer::FolderChoice::Continue => {}
-                        // ダイアログを作れなかった: 本文だけをメッセージボックスで知らせる（警告を見ないまま終わらない）。
-                        // 作ろうとしている間に終了の要求が来ていればログだけ、隠していれば先頭へ戻して、表示したときに
-                        // 出し直す（そのときもダイアログを作れなければ、メッセージボックスで出す）
-                        viewer::FolderChoice::Failed if self.exiting.get() => eprintln!("{report}"),
-                        viewer::FolderChoice::Failed if self.viewer_hidden.get() => {
-                            self.notifier.borrow_mut().pending.push_front(Notice::FolderReport(report));
-                            break;
-                        }
-                        viewer::FolderChoice::Failed => {
-                            let show = Rc::clone(&self.show_failures.borrow());
-                            show(
-                                hwnd,
-                                &format!(
-                                    "保存先のフォルダの権限を見直してください\n\n{}",
-                                    viewer::folder_report_text(&report).0
-                                ),
-                            );
-                        }
-                        // 出せなかった（ほかの表示中）: 先頭へ戻し、次の起床で出し直す
-                        viewer::FolderChoice::NotShown => {
-                            self.notifier.borrow_mut().pending.push_front(Notice::FolderReport(report));
-                            break;
-                        }
+                    if !self.show_folder_warning(hwnd, &report) {
+                        // 先頭へ戻し、次の起床・表示したときに出し直す
+                        self.notifier.borrow_mut().pending.push_front(Notice::FolderReport(report));
+                        break;
                     }
                 }
             }
         }
+    }
+
+    /// 保存先のフォルダの権限の警告を出し、「今後は確かめない」なら設定に反映する。後で出し直すなら false
+    /// （ほかの表示中で出せなかった、ダイアログを作れない間にビューアを隠した）。
+    fn show_folder_warning(&self, hwnd: HWND, report: &FolderReport) -> bool {
+        let show = Rc::clone(&self.show_folder.borrow());
+        match show(hwnd, report) {
+            // 閉じている間に終了の要求が来ていたら保存しない
+            viewer::FolderChoice::StopChecking if !self.exiting.get() => self.stop_folder_check(),
+            viewer::FolderChoice::StopChecking | viewer::FolderChoice::Continue => {}
+            viewer::FolderChoice::NotShown => return false,
+            // ダイアログを作れなかった: 本文だけをメッセージボックスで知らせる（警告を見ないまま終わらない）。
+            // 作ろうとしている間に終了の要求が来ていればログだけ、隠していれば表示したときに出し直す（そのときも
+            // ダイアログを作れなければ、メッセージボックスで出す）
+            viewer::FolderChoice::Failed if self.exiting.get() => eprintln!("{report}"),
+            viewer::FolderChoice::Failed if self.viewer_hidden.get() => return false,
+            viewer::FolderChoice::Failed => {
+                let show = Rc::clone(&self.show_failures.borrow());
+                let text = viewer::folder_report_text(report).0;
+                show(hwnd, &format!("保存先のフォルダの権限を見直してください\n\n{text}"));
+            }
+        }
+        true
     }
 
     /// 保存先のフォルダの権限の警告か、監視からの取り込みの失敗の通知がまだ出ていないのにビューアを隠していれば
@@ -607,17 +594,21 @@ impl App {
 
     /// 「今後は確かめない」: 設定ファイルに書けてから共有の設定に反映する。書けなければ知らせる（次の起動でまた確かめる）。
     fn stop_folder_check(&self) {
-        let mut next = crate::config::read(&self.config).clone();
-        next.general.check_folder_permissions = false;
-        match next.save(&self.config_path) {
-            Ok(()) => crate::config::write(&self.config).general.check_folder_permissions = false,
-            Err(e) => {
-                let message = format!(
-                    "「今後は確かめない」を設定ファイルに保存できませんでした（次の起動でまた確かめます）: {e}"
-                );
-                self.queue_settings_failure(message);
-            }
+        if let Err(e) = self.save_then_share(|config| config.general.check_folder_permissions = false) {
+            let message =
+                format!("「今後は確かめない」を設定ファイルに保存できませんでした（次の起動でまた確かめます）: {e}");
+            self.queue_settings_failure(message);
         }
+    }
+
+    /// 今の設定に `edit` を当てたものを設定ファイルへ書き、書けてから共有の設定にも `edit` を当てる（書けなければ
+    /// 共有の設定は変えない）。
+    fn save_then_share(&self, edit: impl Fn(&mut Config)) -> Result<(), ConfigError> {
+        let mut next = crate::config::read(&self.config).clone();
+        edit(&mut next);
+        next.save(&self.config_path)?;
+        edit(&mut crate::config::write(&self.config));
+        Ok(())
     }
 
     /// ビューアを表示せずに起動した（`start_hidden`）ことを伝える。表示するまで通知を残す（`on_hidden` の後と同じ。
@@ -719,21 +710,19 @@ impl App {
         };
         let size = (w.max(crate::config::VIEWER_MIN_WIDTH), h.max(crate::config::VIEWER_MIN_HEIGHT));
         let position = Some([x, y]);
-        let mut next = crate::config::read(&self.config).clone();
-        if (next.general.viewer_width, next.general.viewer_height) == size && next.general.viewer_position == position {
+        let unchanged = {
+            let general = &crate::config::read(&self.config).general;
+            (general.viewer_width, general.viewer_height) == size && general.viewer_position == position
+        };
+        if unchanged {
             return;
         }
-        next.general.viewer_width = size.0;
-        next.general.viewer_height = size.1;
-        next.general.viewer_position = position;
-        match next.save(&self.config_path) {
-            Ok(()) => {
-                let mut cfg = crate::config::write(&self.config);
-                cfg.general.viewer_width = size.0;
-                cfg.general.viewer_height = size.1;
-                cfg.general.viewer_position = position;
-            }
-            Err(e) => eprintln!("ビューアの大きさと位置の保存に失敗: {e}"),
+        let saved = self.save_then_share(|config| {
+            (config.general.viewer_width, config.general.viewer_height) = size;
+            config.general.viewer_position = position;
+        });
+        if let Err(e) = saved {
+            eprintln!("ビューアの大きさと位置の保存に失敗: {e}");
         }
     }
 
@@ -768,9 +757,14 @@ impl App {
         merged.save(&self.config_path).map_err(|e| ApplyError::Save(e.to_string()))?;
         *crate::config::write(&self.config) = merged.clone();
 
-        let effects = settings::effects(&current, &merged);
-        // 終了の要求・セッションの終了が来ていれば、残りを反映せずに止める
-        let stopped = || self.exiting.get() || self.session_ended.get();
+        let failures = self.apply_saved(hwnd, &merged, &settings::effects(&current, &merged));
+        self.push_settings_failures(hwnd, failures.clone());
+        Ok(failures)
+    }
+
+    /// 保存して共有した設定（`merged`）をその場で反映し、できなかったことの説明を返す（`apply_settings` の「順序」の、
+    /// 監視から後）。途中の各段の後に終了の要求（セッションの終了でも立つ）を確かめ、来ていれば残りを反映せずに戻る。
+    fn apply_saved(&self, hwnd: HWND, merged: &Config, effects: &settings::Effects) -> Vec<String> {
         let mut failures = {
             // この借用の中では、別のスレッドのウィンドウへ同期で送る呼び出しをしない（監視の登録は Win32 の API、アイコンと
             // ホットキーは投稿）。トレイを作る・一覧を作り直す・トレイを消す前に手放す
@@ -784,8 +778,8 @@ impl App {
             failures.push("保持件数の切り詰めを依頼できません（次の起動で切り詰めます）".to_string());
         }
         self.settings_test_point("before_tray_create");
-        if stopped() {
-            return Ok(self.log_settings_failures(failures));
+        if self.exiting.get() {
+            return failures;
         }
         if merged.general.show_trayicon {
             let missing = self.parts.borrow().as_ref().is_some_and(|p| p.tray.is_none());
@@ -800,36 +794,27 @@ impl App {
                 }
             }
         }
-        if stopped() {
-            return Ok(self.log_settings_failures(failures));
+        if self.exiting.get() {
+            return failures;
         }
         if effects.rebuild {
             self.refresh(hwnd, false);
         }
         self.settings_test_point("after_refresh");
-        if stopped() {
-            return Ok(self.log_settings_failures(failures));
+        if self.exiting.get() {
+            return failures;
         }
         if !merged.general.show_trayicon {
             let tray = self.parts.borrow_mut().as_mut().and_then(|p| p.tray.take());
             // 借用を手放してから破棄する（破棄の待ちの間に、送られたメッセージでハンドラが再入しうる）
             self.settings_test_point("tray_taken");
             drop(tray);
-            if stopped() {
-                return Ok(self.log_settings_failures(failures));
+            if self.exiting.get() {
+                return failures;
             }
         }
         if !self.tray_icon_shown() && !viewer::is_visible(hwnd) {
             viewer::show(hwnd);
-        }
-        self.push_settings_failures(hwnd, failures.clone());
-        Ok(failures)
-    }
-
-    /// 終了の要求の後の、反映できなかったもの（知らせずにログへ）。
-    fn log_settings_failures(&self, failures: Vec<String>) -> Vec<String> {
-        for failure in &failures {
-            eprintln!("設定の一部を反映できませんでした: {failure}");
         }
         failures
     }
@@ -970,13 +955,6 @@ impl App {
     }
 }
 
-fn resident_head(formats: &[Format], name: &str, cap: usize) -> Option<ResidentHead> {
-    formats
-        .iter()
-        .find(|f| f.format_name == name)
-        .map(|f| ResidentHead { data: f.data[..f.data.len().min(cap)].to_vec(), total: f.data.len() })
-}
-
 /// 検索の候補をコピーする（ロック中に呼ぶ。I/O はせず、全文もコピーしない。全文の在りかだけを渡し、
 /// 読み込みは検索スレッドが行う）。履歴系の表示中は履歴の全件（階層表示の区画は無視して横断）、
 /// ピン留めの表示中はフォルダをまたいだピン留めの全件。
@@ -1038,37 +1016,33 @@ fn preview_source(service: &HistoryService, id: Uuid) -> Option<PreviewSource> {
 /// ファイル一覧。テキストとファイル一覧は先頭だけを読み、省略したことを書き添える。画像は
 /// 読み込み元だけを返す（読み込みスレッドが読む）。
 fn build_preview(s: PreviewSource) -> PreviewContent {
-    let resident_text = resident_head(&s.resident, CF_UNICODETEXT_NAME, PREVIEW_TEXT_BYTES);
-    let resident_hdrop = resident_head(&s.resident, CF_HDROP_NAME, PREVIEW_HDROP_BYTES);
-    // メモリだけに持つ画像はコピーせず、resident の `Arc` のまま読み込みスレッドへ渡す（大きさの判定と
-    // 縮小は読み込みスレッドが行う）
-    let resident_dib = s.resident.iter().any(|f| f.format_name == CF_DIB_NAME);
-    let format = |name: &str| s.meta.formats.iter().find(|f| f.format_name == name);
+    let resident = |name: &str| s.resident.iter().find(|f| f.format_name == name);
+    let on_disk = |name: &str| s.meta.formats.iter().find(|f| f.format_name == name);
     // 先頭のコピーと、全体の大きさ（ディスクに書かない形式ならコピーする前の大きさ、ディスクにある形式なら
     // メタデータの大きさ）
-    let head = |resident: Option<ResidentHead>, name: &str, cap: usize| -> Option<(Vec<u8>, u64)> {
-        match resident {
-            Some(r) => Some((r.data, r.total as u64)),
-            None => {
-                let f = format(name)?;
-                let data = s.storage.load_blob_prefix(&f.blob, cap).ok()?;
-                Some((data, f.size))
-            }
+    let head = |name: &str, cap: usize| -> Option<(Vec<u8>, u64)> {
+        if let Some(f) = resident(name) {
+            return Some((f.data[..f.data.len().min(cap)].to_vec(), f.data.len() as u64));
         }
+        let f = on_disk(name)?;
+        let data = s.storage.load_blob_prefix(&f.blob, cap).ok()?;
+        Some((data, f.size))
     };
-    if let Some((data, total_bytes)) = head(resident_text, CF_UNICODETEXT_NAME, PREVIEW_TEXT_BYTES) {
+    if let Some((data, total_bytes)) = head(CF_UNICODETEXT_NAME, PREVIEW_TEXT_BYTES) {
         // 全体の文字数は末尾の NUL を除く
         let total_units = (total_bytes as usize / 2).saturating_sub(1);
         let truncated = total_bytes as usize > PREVIEW_TEXT_BYTES;
         return PreviewContent::Text(model::preview_text(&utf16_text(&data), truncated, total_units));
     }
-    if resident_dib {
+    // メモリだけに持つ画像はコピーせず、resident の `Arc` のまま読み込みスレッドへ渡す（大きさの判定と
+    // 縮小は読み込みスレッドが行う）
+    if resident(CF_DIB_NAME).is_some() {
         return PreviewContent::Image(ImageSource::Resident(Arc::clone(&s.resident)));
     }
-    if let Some(f) = format(CF_DIB_NAME) {
+    if let Some(f) = on_disk(CF_DIB_NAME) {
         return PreviewContent::Image(ImageSource::Blob(f.blob.clone()));
     }
-    if let Some((data, total_bytes)) = head(resident_hdrop, CF_HDROP_NAME, PREVIEW_HDROP_BYTES) {
+    if let Some((data, total_bytes)) = head(CF_HDROP_NAME, PREVIEW_HDROP_BYTES) {
         let truncated = total_bytes as usize > PREVIEW_HDROP_BYTES;
         let mut paths = crate::hdrop::parse_hdrop(&data);
         if truncated {
@@ -1087,6 +1061,13 @@ struct NotifyingReset<'a>(&'a RefCell<Notifier>);
 impl Drop for NotifyingReset<'_> {
     fn drop(&mut self) {
         self.0.borrow_mut().notifying = false;
+    }
+}
+
+/// 終了の要求の後の、反映できなかった設定（知らせずにログへ書く）。
+fn log_settings_failures(messages: &[String]) {
+    for message in messages {
+        eprintln!("設定の一部を反映できませんでした: {message}");
     }
 }
 
@@ -1118,7 +1099,7 @@ impl ViewerHandler for App {
                 HotkeyEvent::Reregistered { problems } => {
                     if !problems.is_empty() {
                         if self.exiting.get() {
-                            self.log_settings_failures(problems);
+                            log_settings_failures(&problems);
                         } else {
                             // 設定は OK のときに保存済み（`apply_settings`）。有効のまま残っている理由を添える
                             let message = format!("{}\n{REREGISTER_RETRY_NOTE}", problems.join("\n"));
@@ -1139,10 +1120,16 @@ impl ViewerHandler for App {
                 // ホットキースレッドが無い場合（起動失敗）はポップアップを出せないため
                 // ビューアの表示にフォールバックする
                 TrayEvent::LeftClick => {
-                    let parts = self.parts.borrow();
-                    match parts.as_ref().and_then(|p| p.hotkeys.as_ref()) {
-                        Some(hotkeys) => hotkeys.show_popup_menu_at_mouse(),
-                        None => viewer::show(hwnd),
+                    let popup_requested = self
+                        .parts
+                        .borrow()
+                        .as_ref()
+                        .and_then(|p| p.hotkeys.as_ref())
+                        .map(Hotkeys::show_popup_menu_at_mouse)
+                        .is_some();
+                    // `parts` の借用を手放してから出す（表示で再入しうる）
+                    if !popup_requested {
+                        viewer::show(hwnd);
                     }
                 }
                 TrayEvent::ShowViewer => viewer::show(hwnd),
@@ -2982,6 +2969,25 @@ mod tests {
         app.close_settings();
         assert!(settings_hwnd(&app).is_none() && !unsafe { IsWindow(Some(dialog)) }.as_bool());
         pump_for(50);
+        drop(window);
+    }
+
+    /// トレイの左クリック: ホットキーの機能が無い（起動できなかった）ときは、ポップアップメニューの代わりに、隠した
+    /// ビューアを出す。
+    #[test]
+    fn tray_left_click_shows_viewer_when_hotkeys_are_unavailable() {
+        let _clipboard = crate::clipboard::test_support::lock_clipboard_tests();
+        let _gui = crate::tray::lock_gui_resource_tests();
+        let h = NotifyHarness::new(true);
+        let handler: Rc<dyn ViewerHandler> = h.app.clone();
+        let window = viewer::ViewerWindow::create("CLCLR tray click test", (400, 300), None, handler).unwrap();
+        let hwnd = window.hwnd();
+        h.app.set_parts(Parts { watcher: crate::clipboard::test_support::test_watcher(), tray: None, hotkeys: None });
+        assert!(!viewer::is_visible(hwnd), "前提: ビューアは隠れて作られる");
+        h.tray.send(TrayEvent::LeftClick).unwrap();
+        h.app.on_wake(hwnd);
+        assert!(viewer::is_visible(hwnd), "ビューアを出していない");
+        drop(h.app.take_parts());
         drop(window);
     }
 
