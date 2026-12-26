@@ -329,12 +329,12 @@ fn main() {
 
     // 操作の失敗・通知の送り先。監視からの取り込みの失敗・権限の確認の結果もここへ積むので、監視より先に作り、
     // 操作スレッドの成否と関係なくビューアとつなぐ（作れなくても、取り込みの失敗は知らせ、終了の要求で閉じる）
-    let failures = native::actions::FailureSink::new(move || waker.wake());
+    let failures = native::notice::FailureSink::new(move || waker.wake());
     app.attach_failures(failures.clone());
 
     let watcher = {
         let core = core.clone();
-        let reporter = Arc::new(native::actions::CaptureReporter::new(failures.clone()));
+        let reporter = Arc::new(native::notice::CaptureReporter::new(failures.clone()));
         let problem_reporter = Arc::clone(&reporter);
         match ClipboardWatcher::spawn(
             Arc::clone(&config),
@@ -373,7 +373,7 @@ fn main() {
     // 保存先のフォルダの権限を確かめる（専用の作業スレッド。起動は待たない）。結果は失敗の通知先に届き、
     // ビューアが警告する（非表示で起動していても、警告があればビューアを出す）
     if crate::config::read(&config).general.check_folder_permissions {
-        native::actions::spawn_folder_check(failures, std::env::current_exe());
+        native::notice::spawn_folder_check(failures, std::env::current_exe());
     }
 
     sync_clipboard_on_start(&config, &core, &watcher);

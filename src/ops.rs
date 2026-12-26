@@ -981,6 +981,12 @@ pub(crate) mod tests {
         Entry::new(vec![Format { format_name: "CF_UNICODETEXT".to_string(), format_id: 13, data }])
     }
 
+    /// CF_DIB だけの項目（2x2 の1色の画像）。
+    pub(crate) fn dib_entry() -> Entry {
+        let data = crate::dib::test_support::solid_dib(2, 2);
+        Entry::new(vec![Format { format_name: "CF_DIB".to_string(), format_id: 8, data }])
+    }
+
     /// 完全メモリモード（save_on_change・save_on_exit が両方 false）の設定。
     pub(crate) fn memory_only_config() -> Config {
         let mut config = Config::default();

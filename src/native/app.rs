@@ -34,11 +34,12 @@ use crate::data::{CF_DIB_NAME, CF_HDROP_NAME, CF_UNICODETEXT_NAME, Format, utf16
 use crate::datacheck::{CleanResult, DataReport};
 use crate::folder_security::FolderReport;
 use crate::hotkey::{HotkeyEvent, Hotkeys};
-use crate::native::actions::{Action, ActionFailure, ActionKind, FailureSink, Notice};
+use crate::native::actions::Action;
 use crate::native::images::ImageSource;
 use crate::native::model::{
     self, Reorder, Row, RowCommand, RowMenu, RowTarget, Source, ToolCommand, TreeCommand, TreeMenu, TreeNode,
 };
+use crate::native::notice::{ActionFailure, ActionKind, FailureSink, Notice};
 use crate::native::search::{self, SearchResult, TextSource};
 use crate::native::settings::{self, SettingsWindow};
 use crate::native::viewer::{self, ViewerHandler};
@@ -1490,7 +1491,7 @@ mod tests {
         service.capture(text_entry("消さない")).unwrap();
         let app = test_app(&service);
         let (tx, rx) = std::sync::mpsc::channel();
-        app.attach_actions(tx, crate::native::actions::FailureSink::new(|| {}));
+        app.attach_actions(tx, FailureSink::new(|| {}));
         app.on_tool_command(HWND::default(), ToolCommand::ClearHistory);
         app.on_tool_command(HWND::default(), ToolCommand::ClearClipboard);
         assert_eq!(rx.try_iter().collect::<Vec<_>>(), [Action::ClearHistory, Action::ClearClipboard]);
@@ -2039,7 +2040,6 @@ mod tests {
 
     // --- 操作の失敗の通知 ---
 
-    use crate::native::actions::ActionKind;
     use std::sync::mpsc;
 
     fn failure(message: &str) -> ActionFailure {

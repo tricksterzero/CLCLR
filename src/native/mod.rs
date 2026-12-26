@@ -5,6 +5,7 @@
 //! - `drag_image`: ビューアの行のドラッグ中にカーソルに付いて動く、行の絵の小さいウィンドウ
 //! - `app`: ビューアとコア・トレイ・ホットキーの結線（`ViewerHandler` の実装、設定の反映）
 //! - `actions`: ビューアの操作（送る・テキスト変換・関連付けで開く・ピン留め・削除）の専用スレッド
+//! - `notice`: ビューアへの通知（型・通知先）と、操作スレッドを通らない通知の出どころ
 //! - `settings`: 設定画面（モードレスのダイアログとタブ）
 //! - `images`・`search`: 画像の読み込み・検索の専用スレッド
 //! - `model`: 表示用のモデル（Win32 を使わない）
@@ -15,6 +16,7 @@ pub mod app;
 mod drag_image;
 pub mod images;
 pub mod model;
+pub mod notice;
 pub mod search;
 pub mod settings;
 #[cfg(test)]
