@@ -238,8 +238,7 @@ mod tests {
 
     /// 止める依頼を受けたスレッドが、終わる前に止める側のウィンドウへ `SendMessage` しても、止める側がそれに
     /// 応じるので止まらない（ただ join で待つと、互いに待って止まる）。止める側のウィンドウへ
-    /// 投稿されたメッセージは、待つ間は配送されずに列に残る。止まったことを検出する別のスレッドで、止まったときに
-    /// テストを失敗させる。
+    /// 投稿されたメッセージは、待つ間は配送されずに列に残る。応じずに止まった場合、このテストは戻らない。
     #[test]
     fn answers_sent_messages_while_waiting_and_leaves_posted_ones() {
         let _gui = crate::tray::lock_gui_resource_tests();
@@ -253,12 +252,8 @@ mod tests {
         let (hwnd, thread, _count) = spawn_ui(1, move |_| unsafe {
             SendMessageW(HWND(waiter_raw as *mut _), WM_TEST_PING, None, None);
         });
-        let (done_tx, done_rx) = mpsc::channel::<()>();
-        let watchdog = std::thread::spawn(move || done_rx.recv_timeout(Duration::from_secs(10)).is_ok());
         let started = Instant::now();
         stop_ui_thread(hwnd, WM_TEST_SHUTDOWN, thread, Duration::from_millis(500));
-        let _ = done_tx.send(());
-        assert!(watchdog.join().unwrap(), "止める側が送られたメッセージに応じず、互いに待った");
         assert!(started.elapsed() < Duration::from_secs(5));
         assert_eq!(PINGS.with(Cell::get), 1, "送られたメッセージに応じていない");
         assert_eq!(POSTED.with(Cell::get), 0, "待つ間に投稿されたメッセージを配送した");

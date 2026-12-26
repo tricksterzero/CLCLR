@@ -1082,7 +1082,6 @@ pub(crate) mod test_support {
 mod tests {
     use super::test_support::lock_clipboard_tests;
     use super::*;
-    use std::time::Duration;
 
     #[test]
     fn standard_format_name_maps_known_ids() {
@@ -1194,12 +1193,30 @@ mod tests {
         assert!(!is_window_handle_ignored(HWND::default(), &config));
     }
 
+    /// メッセージループを回しているテスト用のスレッド。破棄で `WM_QUIT` を投げてループを抜けさせ、終わるまで待つ
+    /// （テストが途中で失敗しても、ロックを放す前に終える）。
+    struct MessageLoopThread {
+        thread_id: u32,
+        thread: Option<thread::JoinHandle<()>>,
+    }
+
+    impl Drop for MessageLoopThread {
+        fn drop(&mut self) {
+            use windows::Win32::UI::WindowsAndMessaging::{PostThreadMessageW, WM_QUIT};
+            unsafe {
+                let _ = PostThreadMessageW(self.thread_id, WM_QUIT, WPARAM(0), LPARAM(0));
+            }
+            if let Some(t) = self.thread.take() {
+                let _ = t.join();
+            }
+        }
+    }
+
     /// メッセージを処理し続ける別のスレッドに作った、タイトル付きのウィンドウ（ほかのアプリのウィンドウの代わり。ワーカーがタイトルを
     /// 読むと、そのスレッドへ `WM_GETTEXT` が送られるので、処理し続ける）。破棄でウィンドウを閉じ、スレッドを終える。
     struct TitledWindow {
         hwnd: isize,
-        thread_id: u32,
-        thread: Option<thread::JoinHandle<()>>,
+        _thread: MessageLoopThread,
     }
 
     impl TitledWindow {
@@ -1227,24 +1244,21 @@ mod tests {
                 let _ = DestroyWindow(hwnd);
             });
             let (hwnd, thread_id) = rx.recv().unwrap();
-            Self { hwnd, thread_id, thread: Some(thread) }
-        }
-    }
-
-    impl Drop for TitledWindow {
-        fn drop(&mut self) {
-            use windows::Win32::UI::WindowsAndMessaging::{PostThreadMessageW, WM_QUIT};
-            unsafe {
-                let _ = PostThreadMessageW(self.thread_id, WM_QUIT, WPARAM(0), LPARAM(0));
-            }
-            if let Some(t) = self.thread.take() {
-                let _ = t.join();
-            }
+            Self { hwnd, _thread: MessageLoopThread { thread_id, thread: Some(thread) } }
         }
     }
 
     fn title_filter(title: &str) -> crate::config::WindowFilter {
         crate::config::WindowFilter { title: title.to_string(), class_name: String::new(), ignore: true }
+    }
+
+    /// ワーカーに渡す監視の切り替え（状態だけ。ウィンドウが無いので、登録・解除には使えない）。
+    fn detached_switch(listening: bool) -> Arc<WatchSwitch> {
+        Arc::new(WatchSwitch {
+            hwnd: HWND::default(),
+            lock: Mutex::new(()),
+            listening: Arc::new(AtomicBool::new(listening)),
+        })
     }
 
     /// 変更の通知に付けた前面のウィンドウ（通知を受けた瞬間のウィンドウ）で、ウィンドウフィルタを判定する。前面のウィンドウが無い通知
@@ -1267,20 +1281,13 @@ mod tests {
     /// 当たれば取り込まない（コピーしてすぐ別のウィンドウへ切り替えた場合）。当たらない通知だけなら取り込む。
     #[test]
     fn worker_ignores_copy_when_window_at_change_matches_filter() {
-        let _clipboard = lock_clipboard_tests();
-        let _gui = crate::tray::lock_gui_resource_tests();
-        settle_clipboard();
-        let watcher = test_support::test_watcher();
-        let port = watcher.port();
+        let f = fixture();
+        let port = f.watcher.port();
         let window = TitledWindow::new("CLCLR 除外テストのウィンドウ");
         let mut config = Config::default();
         config.history.add_interval_ms = 50;
         config.window_filters.push(title_filter("除外テスト"));
-        let switch = Arc::new(WatchSwitch {
-            hwnd: HWND::default(),
-            lock: Mutex::new(()),
-            listening: Arc::new(AtomicBool::new(true)),
-        });
+        let switch = detached_switch(true);
         let (changed_tx, changed_rx) = mpsc::channel();
         let (entry_tx, entries) = mpsc::channel();
         let (outcome_tx, outcomes) = mpsc::channel();
@@ -1353,11 +1360,11 @@ mod tests {
 
     /// 監視のワーカーの終わりを待つ側（`ClipboardWatcher` の `Drop`）は、ワーカーが待つ側のスレッドのウィンドウ（ビューアの
     /// 代わり）のタイトルを読む間も、送られてくる `WM_GETTEXT` に応じながら待つ（ただ join すると互いに待って止まる）。
-    /// 止まったときは、止まったことを検出する別のスレッドが知らせる（テストは戻らない）。
+    /// 応じずに止まった場合、このテストは戻らない。
     #[test]
     fn waiting_for_worker_answers_its_window_text_request() {
         use std::sync::atomic::AtomicUsize;
-        use windows::Win32::UI::WindowsAndMessaging::{DefWindowProcW, RegisterClassW, WM_GETTEXT, WNDCLASSW};
+        use windows::Win32::UI::WindowsAndMessaging::WM_GETTEXT;
         static GETTEXT: AtomicUsize = AtomicUsize::new(0);
         unsafe extern "system" fn count_gettext(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
             if msg == WM_GETTEXT {
@@ -1395,11 +1402,7 @@ mod tests {
         let mut config = Config::default();
         config.window_filters.push(title_filter("除外テスト"));
         // 監視は切ってある扱い（クリップボードは開かない）
-        let switch = Arc::new(WatchSwitch {
-            hwnd: HWND::default(),
-            lock: Mutex::new(()),
-            listening: Arc::new(AtomicBool::new(false)),
-        });
+        let switch = detached_switch(false);
         let (changed_tx, changed_rx) = mpsc::channel();
         let worker = {
             let (config, port) = (Arc::new(RwLock::new(config)), Arc::new(ClipboardPort::unopenable()));
@@ -1408,71 +1411,33 @@ mod tests {
         changed_tx.send(Changed { foreground: hwnd.0 as isize }).unwrap();
         drop(changed_tx);
 
-        let (done_tx, done_rx) = mpsc::channel::<()>();
-        let watchdog = thread::spawn(move || done_rx.recv_timeout(Duration::from_secs(10)).is_ok());
         crate::ui_thread::join_answering_sent_messages(worker, Duration::from_millis(100), || {});
-        let _ = done_tx.send(());
-        assert!(watchdog.join().unwrap(), "ワーカーの終わりを待つ側が WM_GETTEXT に応じず、互いに待った");
         assert!(GETTEXT.load(Ordering::SeqCst) >= 1, "前提: ワーカーが待つ側のウィンドウのタイトルを読んでいない");
         unsafe {
             let _ = DestroyWindow(hwnd);
         }
     }
 
-    /// 実際のウィンドウでタイトル/クラス名フィルタが機能すること
+    /// 実際のウィンドウで、タイトル（部分一致）とクラス名（完全一致）のフィルタが機能すること
     /// （`is_clipboard_source_ignored`のOR判定が依拠するWin32連携部分の回帰）。
     #[test]
-    fn is_window_handle_ignored_matches_real_window_by_title() {
-        use windows::Win32::UI::WindowsAndMessaging::{
-            CW_USEDEFAULT, CreateWindowExW, DefWindowProcW, RegisterClassW, WNDCLASSW, WS_OVERLAPPED,
-        };
-        use windows::core::w;
-
-        unsafe extern "system" fn test_wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
-            unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
-        }
-
+    fn is_window_handle_ignored_matches_real_window_by_title_and_class() {
         // ウィンドウを作って壊すので GUI 用のロックを取る（クリップボードには触れない）
         let _gui = crate::tray::lock_gui_resource_tests();
-        unsafe {
-            let hinstance = GetModuleHandleW(None).unwrap().into();
-            let class_name = w!("CLCLR_TestFilterWindow");
-            let class = WNDCLASSW {
-                lpfnWndProc: Some(test_wndproc),
-                hInstance: hinstance,
-                lpszClassName: class_name,
-                ..Default::default()
-            };
-            RegisterClassW(&class);
-            let hwnd = CreateWindowExW(
-                Default::default(),
-                class_name,
-                w!("CLCLR Test Filter Window"),
-                WS_OVERLAPPED,
-                CW_USEDEFAULT,
-                CW_USEDEFAULT,
-                0,
-                0,
-                None,
-                None,
-                Some(hinstance),
-                None,
-            )
-            .unwrap();
+        let window = TitledWindow::new("CLCLR Test Filter Window");
+        let hwnd = HWND(window.hwnd as *mut core::ffi::c_void);
+        let mut config = Config::default();
+        config.window_filters.push(title_filter("Test Filter"));
+        assert!(is_window_handle_ignored(hwnd, &config));
+        config.window_filters[0].title = "Does Not Match".to_string();
+        assert!(!is_window_handle_ignored(hwnd, &config));
 
-            let mut config = Config::default();
-            config.window_filters.push(crate::config::WindowFilter {
-                title: "Test Filter".to_string(),
-                class_name: String::new(),
-                ignore: true,
-            });
-            assert!(is_window_handle_ignored(hwnd, &config));
-
-            config.window_filters[0].title = "Does Not Match".to_string();
-            assert!(!is_window_handle_ignored(hwnd, &config));
-
-            let _ = DestroyWindow(hwnd);
-        }
+        // `TitledWindow` は標準の STATIC のウィンドウで、クラス名は登録された表記の「Static」で返る
+        config.window_filters[0].title = String::new();
+        config.window_filters[0].class_name = "Static".to_string();
+        assert!(is_window_handle_ignored(hwnd, &config));
+        config.window_filters[0].class_name = "Stat".to_string();
+        assert!(!is_window_handle_ignored(hwnd, &config));
     }
 
     /// クリップボードへの書き込み直後は、他プロセス（クリップボードを監視・同期する
@@ -1569,10 +1534,9 @@ mod tests {
     /// 遅延描画のコピー元（ほかのアプリの代わり）。別のスレッドのウィンドウがオーナーになり、テキストとファイルの一覧を
     /// 遅延描画で置く。ファイルの一覧を描くときに、テキストも別の中身で設定し直す（GetClipboardData の文書が、
     /// 同じ形式の SetClipboardData の後は前に返したハンドルを使わないよう求める場面）。破棄でオーナーのスレッドを
-    /// 終えて join する（テストが途中で失敗しても、ロックを放す前に終える）。
+    /// 終える。
     struct DelayedOwner {
-        thread_id: u32,
-        thread: Option<thread::JoinHandle<()>>,
+        _thread: MessageLoopThread,
     }
 
     impl DelayedOwner {
@@ -1659,19 +1623,7 @@ mod tests {
                 let _ = DestroyWindow(hwnd);
             });
             let thread_id = rx.recv().unwrap();
-            Self { thread_id, thread: Some(thread) }
-        }
-    }
-
-    impl Drop for DelayedOwner {
-        fn drop(&mut self) {
-            use windows::Win32::UI::WindowsAndMessaging::{PostThreadMessageW, WM_QUIT};
-            unsafe {
-                let _ = PostThreadMessageW(self.thread_id, WM_QUIT, WPARAM(0), LPARAM(0));
-            }
-            if let Some(t) = self.thread.take() {
-                let _ = t.join();
-            }
+            Self { _thread: MessageLoopThread { thread_id, thread: Some(thread) } }
         }
     }
 
