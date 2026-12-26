@@ -1523,12 +1523,7 @@ mod tests {
     /// 遅延描画で置くファイルの一覧（無いファイルを1つ指す、正しい形の DROPFILES。wide）。実際のクリップボードに
     /// 置くので、ほかのアプリ（エクスプローラーなど）も読む。形が壊れていると、読んだ側が範囲の外を読んで落ちうる。
     fn delayed_hdrop() -> Vec<u8> {
-        let mut data = vec![0u8; 20];
-        data[0..4].copy_from_slice(&20u32.to_le_bytes()); // pFiles（ヘッダの直後）
-        data[16..20].copy_from_slice(&1u32.to_le_bytes()); // fWide
-        data.extend(crate::data::utf16_bytes(r"C:\clclr-test-nonexistent\file.txt")); // NUL 終端まで
-        data.extend([0, 0]); // 一覧の終わり
-        data
+        crate::hdrop::test_support::dropfiles_wide(&[r"C:\clclr-test-nonexistent\file.txt"])
     }
 
     /// 遅延描画のコピー元（ほかのアプリの代わり）。別のスレッドのウィンドウがオーナーになり、テキストとファイルの一覧を

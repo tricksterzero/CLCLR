@@ -102,8 +102,8 @@ fn menu_font(dpi: u32) -> (HFONT, bool) {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum ItemKind {
+    /// 選ぶ項目（コマンドと、子メニューの入口。描き方は同じ）
     Command,
-    Submenu,
     Separator,
 }
 
@@ -352,7 +352,7 @@ impl PopupMenu {
     /// `add_submenu` と同じ。
     pub(crate) fn add_submenu_to(&mut self, parent: HMENU, text: &str, icon: Option<&'static [u8]>) -> Option<HMENU> {
         let sub = unsafe { CreatePopupMenu() }.ok()?;
-        let data = self.store.push(ItemKind::Submenu, text, icon.map(MenuImage::Icon), &[]);
+        let data = self.store.push(ItemKind::Command, text, icon.map(MenuImage::Icon), &[]);
         unsafe {
             if AppendMenuW(parent, MF_OWNERDRAW | MF_POPUP, sub.0 as usize, data).is_err() {
                 let _ = DestroyMenu(sub);
@@ -961,6 +961,15 @@ mod tests {
         assert_eq!(mnemonic(&w("&0 Q&&A")), Some('0'));
         assert_eq!(mnemonic(&w("abc&")), None);
         assert_eq!(mnemonic(&w("")), None);
+    }
+
+    #[test]
+    fn escape_menu_text_doubles_ampersand() {
+        // "&"はWin32メニューのニーモニック指定のため、リテラル表示には"&&"が要る
+        // （実機確認: 未エスケープだと"Q&Amp;A"が"QAmp;A"になり"A"に意図しない下線）
+        assert_eq!(escape_menu_text("Q&Amp;A"), "Q&&Amp;A");
+        assert_eq!(escape_menu_text("A&B&C"), "A&&B&&C");
+        assert_eq!(escape_menu_text("no ampersand"), "no ampersand");
     }
 
     #[test]

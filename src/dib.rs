@@ -607,6 +607,14 @@ pub(crate) fn build_dib_32bpp(width: u32, height: u32, pixels: &[u8], has_alpha:
 }
 
 #[cfg(test)]
+pub(crate) mod test_support {
+    /// `width`×`height` の、1色の不透明な 32bpp の DIB。
+    pub(crate) fn solid_dib(width: u32, height: u32) -> Vec<u8> {
+        super::build_dib_32bpp(width, height, &[30, 20, 10, 255].repeat((width * height) as usize), true)
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
 

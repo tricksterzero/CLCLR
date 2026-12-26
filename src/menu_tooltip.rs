@@ -816,39 +816,13 @@ fn menu_item_bounds(owner: HWND, menu: HMENU, command: u32) -> Option<Bounds> {
 mod tests {
     use super::*;
     use crate::data::{Entry, Format};
+    use crate::dib::test_support::solid_dib;
+    use crate::hdrop::test_support::dropfiles_wide;
     use crate::storage::Storage;
 
     fn temp_storage() -> (Storage, crate::test_dir::TempDir) {
         let dir = crate::test_dir::TempDir::unique("clclr-tooltip-test");
         (Storage::open(dir.to_path_buf()).unwrap(), dir)
-    }
-
-    /// 32bpp BI_RGBボトムアップの単色DIB。
-    fn dib_32bpp(w: u32, h: u32) -> Vec<u8> {
-        let mut v = Vec::new();
-        v.extend(40u32.to_le_bytes());
-        v.extend((w as i32).to_le_bytes());
-        v.extend((h as i32).to_le_bytes());
-        v.extend(1u16.to_le_bytes());
-        v.extend(32u16.to_le_bytes());
-        v.extend(0u32.to_le_bytes());
-        v.extend((w * h * 4).to_le_bytes());
-        v.extend([0u8; 16]);
-        v.extend(std::iter::repeat_n([10u8, 20, 30, 255], (w * h) as usize).flatten());
-        v
-    }
-
-    fn dropfiles_wide(paths: &[&str]) -> Vec<u8> {
-        let mut v = 20u32.to_le_bytes().to_vec();
-        v.extend([0u8; 8]); // pt
-        v.extend(0u32.to_le_bytes()); // fNC
-        v.extend(1u32.to_le_bytes()); // fWide
-        for p in paths {
-            v.extend(p.encode_utf16().flat_map(u16::to_le_bytes));
-            v.extend([0u8, 0]);
-        }
-        v.extend([0u8, 0]);
-        v
     }
 
     fn format(name: &str, id: u32, data: Vec<u8>) -> Format {
@@ -920,7 +894,7 @@ mod tests {
     fn small_image_without_thumbnail_is_decoded_as_is() {
         let (storage, _dir) = temp_storage();
         // 128px以下の画像はサムネイルが作られない（thumb=None）
-        let snap = snapshot_of(&storage, vec![format("CF_DIB", 8, dib_32bpp(64, 48))]);
+        let snap = snapshot_of(&storage, vec![format("CF_DIB", 8, solid_dib(64, 48))]);
         assert!(snap.meta.formats[0].thumb.is_none());
         let img = build_content(&snap, &MenuTooltipConfig::default()).unwrap().image.unwrap();
         assert_eq!((img.width, img.height), (64, 48));
@@ -930,7 +904,7 @@ mod tests {
     fn image_without_thumbnail_is_scaled_down_to_thumbnail_edge() {
         let (storage, _dir) = temp_storage();
         // 300x300（約360KB、上限以下）。サムネイルを持たない履歴を想定して外す
-        let mut snap = snapshot_of(&storage, vec![format("CF_DIB", 8, dib_32bpp(300, 300))]);
+        let mut snap = snapshot_of(&storage, vec![format("CF_DIB", 8, solid_dib(300, 300))]);
         snap.meta.formats[0].thumb = None;
         let img = build_content(&snap, &MenuTooltipConfig::default()).unwrap().image.unwrap();
         assert!(img.width.max(img.height) <= crate::dib::THUMB_LONG_EDGE);
@@ -940,7 +914,7 @@ mod tests {
     fn image_without_thumbnail_over_size_limit_is_skipped() {
         let (storage, _dir) = temp_storage();
         // 600x600（約1.4MB）は原寸展開の上限超過。サムネイルも無ければ画像は出さない
-        let mut snap = snapshot_of(&storage, vec![format("CF_DIB", 8, dib_32bpp(600, 600))]);
+        let mut snap = snapshot_of(&storage, vec![format("CF_DIB", 8, solid_dib(600, 600))]);
         snap.meta.formats[0].thumb = None;
         assert!(snap.meta.formats[0].size > MAX_FALLBACK_DIB_BYTES as u64);
         assert!(build_content(&snap, &MenuTooltipConfig::default()).is_none());
@@ -949,7 +923,7 @@ mod tests {
     #[test]
     fn large_image_uses_thumbnail_regardless_of_size_limit() {
         let (storage, _dir) = temp_storage();
-        let snap = snapshot_of(&storage, vec![format("CF_DIB", 8, dib_32bpp(600, 600))]);
+        let snap = snapshot_of(&storage, vec![format("CF_DIB", 8, solid_dib(600, 600))]);
         assert!(snap.meta.formats[0].thumb.is_some());
         let img = build_content(&snap, &MenuTooltipConfig::default()).unwrap().image.unwrap();
         assert!(img.width.max(img.height) <= crate::dib::THUMB_LONG_EDGE);
@@ -965,7 +939,7 @@ mod tests {
         assert_eq!(content.text.as_deref(), Some("resident"));
 
         snap.resident_text = None;
-        snap.resident_dib = Some(dib_32bpp(32, 32));
+        snap.resident_dib = Some(solid_dib(32, 32));
         let img = build_content(&snap, &MenuTooltipConfig::default()).unwrap().image.unwrap();
         assert_eq!((img.width, img.height), (32, 32));
     }
@@ -986,26 +960,32 @@ mod tests {
         assert_eq!(remaining_wait(delay, Duration::from_millis(50)), Some(Duration::from_millis(450)));
     }
 
+    /// ツールチップのフォントで `max_width` px に収まるように、`text` の広すぎる単語を折る（GUI 用のロックは呼び出し側が
+    /// 持つ）。
+    fn break_with_tooltip_font(text: &[u16], max_width: i32) -> Vec<u16> {
+        let mut window = TooltipWindow::create().expect("ツールチップのウィンドウを作れる");
+        let hwnd = window.hwnd;
+        let font = window.state().unwrap().font;
+        unsafe {
+            let hdc = GetDC(Some(hwnd));
+            let old = SelectObject(hdc, HGDIOBJ(font.0));
+            let out = break_long_words(hdc, text, max_width);
+            SelectObject(hdc, old);
+            ReleaseDC(Some(hwnd), hdc);
+            out
+        }
+    }
+
     /// 広すぎる単語だけに文字単位の改行が入り、通常の単語・空白はそのまま残ること。
     /// 改行を除けば元の文字列に戻り、絵文字（サロゲートペア）が途中で割れないこと。
     #[test]
     fn break_long_words_breaks_only_overlong_words_and_keeps_pairs_intact() {
         let _guard = crate::tray::lock_gui_resource_tests();
-        let mut window = TooltipWindow::create().expect("ツールチップのウィンドウを作れる");
-        let hwnd = window.hwnd;
-        let font = window.state().unwrap().font;
         let long_ascii = "A".repeat(200);
         let emoji = "😀".repeat(100);
         let original = format!("short words {long_ascii} tail {emoji}");
         let units: Vec<u16> = original.encode_utf16().collect();
-        let out = unsafe {
-            let hdc = GetDC(Some(hwnd));
-            let old = SelectObject(hdc, HGDIOBJ(font.0));
-            let out = break_long_words(hdc, &units, 100);
-            SelectObject(hdc, old);
-            ReleaseDC(Some(hwnd), hdc);
-            out
-        };
+        let out = break_with_tooltip_font(&units, 100);
         // 孤立サロゲートがあればここでErrになる
         let broken = String::from_utf16(&out).expect("サロゲートペアが途中で割れていない");
         assert!(broken.starts_with("short words "), "通常の単語は折らない: {broken:?}");
@@ -1016,18 +996,8 @@ mod tests {
     #[test]
     fn break_long_words_leaves_text_that_fits_untouched() {
         let _guard = crate::tray::lock_gui_resource_tests();
-        let mut window = TooltipWindow::create().expect("ツールチップのウィンドウを作れる");
-        let hwnd = window.hwnd;
-        let font = window.state().unwrap().font;
         let units: Vec<u16> = "a b\tc\nd  e\r\nf".encode_utf16().collect();
-        let out = unsafe {
-            let hdc = GetDC(Some(hwnd));
-            let old = SelectObject(hdc, HGDIOBJ(font.0));
-            let out = break_long_words(hdc, &units, 480);
-            SelectObject(hdc, old);
-            ReleaseDC(Some(hwnd), hdc);
-            out
-        };
+        let out = break_with_tooltip_font(&units, 480);
         assert_eq!(out, units);
     }
 

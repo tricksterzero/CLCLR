@@ -260,6 +260,7 @@ pub fn fit_size(w: u32, h: u32, max_width: u32, max_height: u32) -> (u32, u32) {
 mod tests {
     use super::*;
     use crate::data::{Entry, Format};
+    use crate::dib::test_support::solid_dib;
     use std::sync::mpsc;
 
     #[test]
@@ -271,26 +272,12 @@ mod tests {
         assert_eq!(fit_size(4000, 1, 32, 32), (32, 1));
     }
 
-    fn dib_32bpp(w: u32, h: u32) -> Vec<u8> {
-        let mut v = Vec::new();
-        v.extend(40u32.to_le_bytes());
-        v.extend((w as i32).to_le_bytes());
-        v.extend((h as i32).to_le_bytes());
-        v.extend(1u16.to_le_bytes());
-        v.extend(32u16.to_le_bytes());
-        v.extend(0u32.to_le_bytes());
-        v.extend((w * h * 4).to_le_bytes());
-        v.extend([0u8; 16]);
-        v.extend(std::iter::repeat_n([10u8, 20, 30, 255], (w * h) as usize).flatten());
-        v
-    }
-
     /// 実際に保存した画像を、サムネイルとプレビューの両方で読み込める。
     #[test]
     fn loader_reads_thumbnail_and_blob_and_fits_them() {
         let dir = crate::test_dir::TempDir::unique("clclr-test");
         let storage = Storage::open(dir.to_path_buf()).unwrap();
-        let entry = Entry::new(vec![Format { format_name: "CF_DIB".into(), format_id: 8, data: dib_32bpp(400, 200) }]);
+        let entry = Entry::new(vec![Format { format_name: "CF_DIB".into(), format_id: 8, data: solid_dib(400, 200) }]);
         let meta = storage.save_entry(&entry).unwrap();
         let thumb = meta.formats[0].thumb.clone().expect("長辺128px超なのでサムネイルがある");
         let blob = meta.formats[0].blob.clone();
@@ -357,7 +344,7 @@ mod tests {
     fn images_over_the_limit_are_not_decoded() {
         let dir = crate::test_dir::TempDir::unique("clclr-test");
         let storage = Storage::open(dir.to_path_buf()).unwrap();
-        let dib = dib_32bpp(400, 200);
+        let dib = solid_dib(400, 200);
         let webp_blob = storage
             .save_entry(&Entry::new(vec![Format { format_name: "CF_DIB".into(), format_id: 8, data: dib.clone() }]))
             .unwrap()
@@ -475,7 +462,7 @@ mod tests {
     fn resident_image_is_read_without_copy() {
         let dir = crate::test_dir::TempDir::unique("clclr-test");
         let storage = Storage::open(dir.to_path_buf()).unwrap();
-        let resident = Arc::new(vec![Format { format_name: "CF_DIB".into(), format_id: 8, data: dib_32bpp(64, 32) }]);
+        let resident = Arc::new(vec![Format { format_name: "CF_DIB".into(), format_id: 8, data: solid_dib(64, 32) }]);
         let loaded = load(&storage, &request(ImageSource::Resident(Arc::clone(&resident)), 16), false).unwrap();
         assert_eq!(pixels(&loaded), (16, 8, 64, 32));
         assert_eq!(Arc::strong_count(&resident), 1, "依頼が終わった後も resident の参照が残っている");
@@ -490,7 +477,7 @@ mod tests {
         let storage = Storage::open(dir.to_path_buf()).unwrap();
         let save = || {
             let entry =
-                Entry::new(vec![Format { format_name: "CF_DIB".into(), format_id: 8, data: dib_32bpp(400, 200) }]);
+                Entry::new(vec![Format { format_name: "CF_DIB".into(), format_id: 8, data: solid_dib(400, 200) }]);
             storage.save_entry(&entry).unwrap()
         };
         let (kept, dropped) = (save(), save());

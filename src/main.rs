@@ -14,6 +14,8 @@ mod hdrop;
 mod hotkey;
 mod icons;
 mod menu_draw;
+#[cfg(test)]
+mod menu_test;
 mod menu_tooltip;
 mod native;
 mod ops;
