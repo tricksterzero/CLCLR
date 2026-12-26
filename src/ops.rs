@@ -750,16 +750,10 @@ impl Core {
         self.check_closing()?;
         let pinned = item_metas(&pinned);
         let disk_pinned = item_metas(&disk_pinned);
-        let mut scan = DataScan {
-            report: DataReport::default(),
-            consistent: false,
-            history,
-            pinned,
-            pending: ops.pending_removals.clone(),
-            disk_history,
-            disk_pinned,
-        };
-        let referenced = scan.references();
+        // 走査の時点で参照されている名前（メモリ・ディスクのインデックス・消し直し待ちのすべて）
+        let referenced = reference_keys(
+            history.iter().chain(&pinned).chain(&disk_history).chain(&disk_pinned).chain(&ops.pending_removals),
+        );
 
         let mut report = DataReport::default();
         for file in storage.blob_files()? {
@@ -786,7 +780,7 @@ impl Core {
             report.ignored.push("config.toml.tmp".to_string());
         }
         // (b) 参照している blob（サムネイルは除く）が無い項目。ファイルがあるかは実際に調べる
-        let items = scan.history.iter().map(|m| (m, false)).chain(scan.pinned.iter().map(|m| (m, true)));
+        let items = history.iter().map(|m| (m, false)).chain(pinned.iter().map(|m| (m, true)));
         for (meta, pinned) in items {
             self.check_closing()?;
             let mut missing = false;
@@ -801,12 +795,11 @@ impl Core {
             }
         }
         // ディスクの項目がすべてメモリ（履歴は消し直し待ちも）にあるか（無ければ削除はしない）
-        let memory_history: HashSet<Uuid> = scan.history.iter().chain(&scan.pending).map(|m| m.id).collect();
-        let memory_pinned: HashSet<Uuid> = scan.pinned.iter().map(|m| m.id).collect();
-        scan.consistent = scan.disk_history.iter().all(|m| memory_history.contains(&m.id))
-            && scan.disk_pinned.iter().all(|m| memory_pinned.contains(&m.id));
-        scan.report = report;
-        Ok(scan)
+        let memory_history: HashSet<Uuid> = history.iter().chain(&ops.pending_removals).map(|m| m.id).collect();
+        let memory_pinned: HashSet<Uuid> = pinned.iter().map(|m| m.id).collect();
+        let consistent = disk_history.iter().all(|m| memory_history.contains(&m.id))
+            && disk_pinned.iter().all(|m| memory_pinned.contains(&m.id));
+        Ok(DataScan { report, consistent, disk_history, disk_pinned })
     }
 
     // --- 終了 ---
@@ -923,32 +916,14 @@ fn remove_item_blobs(storage: &Storage, metas: &[EntryMeta]) {
     }
 }
 
-/// データのチェックの走査の結果と、消すときに使う参照のコピー。
+/// データのチェックの走査の結果と、消すときに使うディスクのインデックスのコピー。
 struct DataScan {
     report: DataReport,
     /// ディスクの history.toml・pinned.toml の項目がすべてメモリにある（外から書き戻されていない）
     consistent: bool,
-    history: Vec<EntryMeta>,
-    /// ピン留めのアイテム（フォルダの中も）
-    pinned: Vec<EntryMeta>,
-    pending: Vec<EntryMeta>,
     disk_history: Vec<EntryMeta>,
+    /// ピン留めのアイテム（フォルダの中も）
     disk_pinned: Vec<EntryMeta>,
-}
-
-impl DataScan {
-    /// 走査の時点で参照されている blob・サムネイルの名前（比べるための小文字。メモリ・ディスクのインデックス・
-    /// 消し直し待ちのすべて）。
-    fn references(&self) -> HashSet<String> {
-        reference_keys(
-            self.history
-                .iter()
-                .chain(&self.pinned)
-                .chain(&self.disk_history)
-                .chain(&self.disk_pinned)
-                .chain(&self.pending),
-        )
-    }
 }
 
 /// 項目が参照する blob・サムネイルの名前（比べるための小文字）。
@@ -1009,8 +984,7 @@ pub(crate) mod tests {
 
     /// CF_UNICODETEXT だけの項目（UTF-16LE + NUL 終端。実際の CF_UNICODETEXT と同じ形）。
     pub(crate) fn text_entry(text: &str) -> Entry {
-        let mut data: Vec<u8> = text.encode_utf16().flat_map(|u| u.to_le_bytes()).collect();
-        data.extend_from_slice(&[0, 0]);
+        let data = crate::data::utf16_bytes(text);
         Entry::new(vec![Format { format_name: "CF_UNICODETEXT".to_string(), format_id: 13, data }])
     }
 
@@ -1037,6 +1011,16 @@ pub(crate) mod tests {
         core.read(|s| s.history().front().unwrap().meta.id).unwrap()
     }
 
+    /// 履歴の先頭の項目のメタデータ。
+    fn front_meta(core: &Core) -> EntryMeta {
+        core.read(|s| s.history().front().unwrap().meta.clone()).unwrap()
+    }
+
+    /// 履歴・ピン留めの変更番号。
+    fn revision_of(core: &Core) -> u64 {
+        core.read(|s| s.revision()).unwrap()
+    }
+
     pub(crate) fn blob_path(dir: &std::path::Path, meta: &EntryMeta) -> std::path::PathBuf {
         dir.join("blobs").join(&meta.formats[0].blob)
     }
@@ -1055,6 +1039,7 @@ pub(crate) mod tests {
         std::fs::remove_dir_all(dir.join(format!("{name}.tmp"))).unwrap();
     }
 
+    use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::mpsc;
 
     /// 取り込みを `capture:prepare`（変換の直前、操作用のロックを持った状態）で止める仕掛け。
@@ -1071,6 +1056,15 @@ pub(crate) mod tests {
             }
         });
         (entered_rx, release_tx)
+    }
+
+    /// 終了処理が受け付けを閉じるまで待つ。
+    fn wait_until_closing(core: &Core) {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !core.closing() {
+            assert!(Instant::now() < deadline, "受け付けが閉じない");
+            std::thread::sleep(Duration::from_millis(5));
+        }
     }
 
     fn blob_names(dir: &std::path::Path) -> std::collections::BTreeSet<std::ffi::OsString> {
@@ -1098,13 +1092,7 @@ pub(crate) mod tests {
             let a = a.clone();
             std::thread::spawn(move || a.shutdown(None))
         };
-        // 受け付けが閉じるまで待つ（閉じる前に取れた登録はすぐ外す）
-        let deadline = Instant::now() + Duration::from_secs(5);
-        while let Ok(probe) = a.admit() {
-            drop(probe);
-            assert!(Instant::now() < deadline, "受け付けが閉じない");
-            std::thread::sleep(Duration::from_millis(5));
-        }
+        wait_until_closing(&a);
         let entry = a.load_for_send_admitted(&ticket, id, false).unwrap();
         assert_eq!(entry.formats.len(), 1);
         std::thread::sleep(Duration::from_millis(50));
@@ -1117,17 +1105,16 @@ pub(crate) mod tests {
     #[test]
     fn revision_changes_on_every_mutation() {
         let (_dir, core) = temp_core(Config::default());
-        let revision = || core.read(|s| s.revision()).unwrap();
-        let last = std::cell::Cell::new(revision());
+        let last = std::cell::Cell::new(revision_of(&core));
         let changed = |what: &str| {
-            assert_ne!(revision(), last.get(), "{what} で変更番号が変わっていない");
-            last.set(revision());
+            assert_ne!(revision_of(&core), last.get(), "{what} で変更番号が変わっていない");
+            last.set(revision_of(&core));
         };
         core.capture(text_entry("一件目")).unwrap();
         changed("取り込み");
         let id = front_id(&core);
         core.load_for_send(id, false).unwrap();
-        assert_eq!(revision(), last.get(), "読むだけで変わった");
+        assert_eq!(revision_of(&core), last.get(), "読むだけで変わった");
         core.pin(id, None).unwrap();
         changed("ピン留め");
         let pinned_id = pinned_item(&core, 0).id;
@@ -1163,15 +1150,15 @@ pub(crate) mod tests {
         config.history.save_on_change = true;
         let (dir, core) = temp_core(config);
         core.capture(text_entry("残る")).unwrap();
-        let kept = core.read(|s| s.history().front().unwrap().meta.clone()).unwrap();
+        let kept = front_meta(&core);
         core.capture(text_entry("欠ける")).unwrap();
-        let broken = core.read(|s| s.history().front().unwrap().meta.clone()).unwrap();
+        let broken = front_meta(&core);
         core.create_folder(None, "棚").unwrap();
         core.pin(kept.id, Some(folder_id(&core, "棚"))).unwrap();
         let pinned = core.read(|s| item_metas(s.pinned())[0].clone()).unwrap();
         // 消し直し待ち（インデックスを書けずに履歴から除いた項目。blob は残る）
         core.capture(text_entry("消し直し待ち")).unwrap();
-        let pending = core.read(|s| s.history().front().unwrap().meta.clone()).unwrap();
+        let pending = front_meta(&core);
         block_write(&dir, "history.toml");
         assert!(matches!(core.delete_history(pending.id), Err(OpError::IndexNotSaved(_))));
         std::fs::remove_file(blob_path(&dir, &broken)).unwrap();
@@ -1225,9 +1212,9 @@ pub(crate) mod tests {
     fn clean_data_removes_only_planned_findings_that_still_exist() {
         let (dir, core) = temp_core(Config::default());
         core.capture(text_entry("残る")).unwrap();
-        let kept = core.read(|s| s.history().front().unwrap().meta.clone()).unwrap();
+        let kept = front_meta(&core);
         core.capture(text_entry("欠ける")).unwrap();
-        let broken = core.read(|s| s.history().front().unwrap().meta.clone()).unwrap();
+        let broken = front_meta(&core);
         core.pin(kept.id, None).unwrap();
         let pinned = pinned_item(&core, 0);
         std::fs::remove_file(blob_path(&dir, &broken)).unwrap();
@@ -1265,17 +1252,8 @@ pub(crate) mod tests {
         let storage = Storage::open(dir.to_path_buf()).unwrap();
         let (shared, gone) = (format!("{}_0.bin", Uuid::new_v4()), format!("{}_1.bin", Uuid::new_v4()));
         write_blob(&dir, &shared, b"shared");
-        let format = |blob: &str| crate::storage::FormatMeta {
-            format_name: "CF_HDROP".into(),
-            format_id: 15,
-            blob: blob.to_string(),
-            size: 0,
-            thumb: None,
-        };
-        let meta =
-            |formats| EntryMeta { id: Uuid::new_v4(), title: None, modified: 0.0, hash: 0, preview: None, formats };
-        let broken = meta(vec![format(&shared), format(&gone)]);
-        let other = meta(vec![format(&shared)]);
+        let broken = meta_with_blobs(Uuid::new_v4(), &[&shared, &gone]);
+        let other = meta_with_blobs(Uuid::new_v4(), &[&shared]);
         storage.save_history_index(&[broken.clone(), other.clone()]).unwrap();
         let core = reopen(&dir, Config::default());
         let plan = core.check_data().unwrap();
@@ -1298,23 +1276,8 @@ pub(crate) mod tests {
             let storage = Storage::open(dir.to_path_buf()).unwrap();
             let shared = format!("{}_0.bin", Uuid::new_v4());
             write_blob(&dir, &shared, b"shared");
-            let format = |blob: String| crate::storage::FormatMeta {
-                format_name: "CF_HDROP".into(),
-                format_id: 15,
-                blob,
-                size: 0,
-                thumb: None,
-            };
-            let meta = |gone: String| EntryMeta {
-                id: Uuid::new_v4(),
-                title: None,
-                modified: 0.0,
-                hash: 0,
-                preview: None,
-                formats: vec![format(shared.clone()), format(gone)],
-            };
-            let history = meta(format!("{}_1.bin", Uuid::new_v4()));
-            let pinned = meta(format!("{}_1.bin", Uuid::new_v4()));
+            let history = meta_with_blobs(Uuid::new_v4(), &[&shared, &format!("{}_1.bin", Uuid::new_v4())]);
+            let pinned = meta_with_blobs(Uuid::new_v4(), &[&shared, &format!("{}_1.bin", Uuid::new_v4())]);
             storage.save_history_index(std::slice::from_ref(&history)).unwrap();
             storage.save_pinned(&[PinnedNode::Item(pinned.clone())]).unwrap();
             let mut config = Config::default();
@@ -1345,51 +1308,15 @@ pub(crate) mod tests {
         let mut broken = Vec::new();
         for text in ["一", "二"] {
             core.capture(text_entry(text)).unwrap();
-            let meta = core.read(|s| s.history().front().unwrap().meta.clone()).unwrap();
+            let meta = front_meta(&core);
             std::fs::remove_file(blob_path(&dir, &meta)).unwrap();
             broken.push(meta.id);
         }
         let plan = core.check_data().unwrap();
         assert_eq!(plan.missing.len(), 2);
-        let calls = Arc::new(Mutex::new(0usize));
-        let (closed_tx, closed_rx) = mpsc::channel::<()>();
-        let (entered_tx, entered_rx) = mpsc::channel::<()>();
-        {
-            let calls = Arc::clone(&calls);
-            let (closed_rx, entered_tx) = (Mutex::new(closed_rx), Mutex::new(entered_tx));
-            core.set_hook(move |point| {
-                if point == "clean:item" {
-                    let n = {
-                        let mut calls = calls.lock().unwrap();
-                        *calls += 1;
-                        *calls
-                    };
-                    if n == 2 {
-                        let _ = entered_tx.lock().unwrap().send(());
-                        let _ = closed_rx.lock().unwrap().recv_timeout(Duration::from_secs(10));
-                    }
-                }
-            });
-        }
-        let cleaner = {
-            let (core, plan) = (core.clone(), plan.clone());
-            std::thread::spawn(move || core.clean_data(&plan))
-        };
-        entered_rx.recv_timeout(Duration::from_secs(5)).unwrap();
-        let shutdown = {
-            let core = core.clone();
-            std::thread::spawn(move || core.shutdown(None))
-        };
-        let deadline = Instant::now() + Duration::from_secs(5);
-        while !core.closing() {
-            assert!(Instant::now() < deadline, "受け付けが閉じない");
-            std::thread::sleep(Duration::from_millis(5));
-        }
-        closed_tx.send(()).unwrap();
-        let result = cleaner.join().unwrap().unwrap();
+        let result = run_until_closed_at(&core, "clean:item", 2, move |core| core.clean_data(&plan)).unwrap();
         assert!(result.interrupted);
         assert_eq!(result.items_removed, 1);
-        shutdown.join().unwrap().unwrap();
         let remaining =
             core.read(|s| broken.iter().filter(|id| s.history().get_by_id(**id).is_some()).count()).unwrap();
         assert_eq!(remaining, 1);
@@ -1400,13 +1327,12 @@ pub(crate) mod tests {
     fn clean_data_refuses_when_disk_index_has_unknown_items() {
         let (dir, core) = temp_core(Config::default());
         core.capture(text_entry("欠ける")).unwrap();
-        let broken = core.read(|s| s.history().front().unwrap().meta.clone()).unwrap();
+        let broken = front_meta(&core);
         std::fs::remove_file(blob_path(&dir, &broken)).unwrap();
         let orphan = format!("{}_0.bin", Uuid::new_v4());
         write_blob(&dir, &orphan, b"abc");
         let plan = core.check_data().unwrap();
-        let outside =
-            EntryMeta { id: Uuid::new_v4(), title: None, modified: 0.0, hash: 0, preview: None, formats: vec![] };
+        let outside = meta_with_blobs(Uuid::new_v4(), &[]);
         core.storage().save_history_index(&[broken.clone(), outside]).unwrap();
         assert!(matches!(core.clean_data(&plan), Err(OpError::DataChanged)));
         assert!(dir.join("blobs").join(&orphan).exists());
@@ -1417,32 +1343,8 @@ pub(crate) mod tests {
     #[test]
     fn check_data_stops_when_admission_closes() {
         let (_dir, core) = temp_core(Config::default());
-        let (entered_tx, entered_rx) = mpsc::channel();
-        let (release_tx, release_rx) = mpsc::channel::<()>();
-        let (entered_tx, release_rx) = (Mutex::new(entered_tx), Mutex::new(release_rx));
-        core.set_hook(move |point| {
-            if point == "check:scan" {
-                let _ = entered_tx.lock().unwrap().send(());
-                let _ = release_rx.lock().unwrap().recv_timeout(Duration::from_secs(10));
-            }
-        });
-        let checker = {
-            let core = core.clone();
-            std::thread::spawn(move || core.check_data())
-        };
-        entered_rx.recv_timeout(Duration::from_secs(5)).unwrap();
-        let shutdown = {
-            let core = core.clone();
-            std::thread::spawn(move || core.shutdown(None))
-        };
-        let deadline = Instant::now() + Duration::from_secs(5);
-        while !core.closing() {
-            assert!(Instant::now() < deadline, "受け付けが閉じない");
-            std::thread::sleep(Duration::from_millis(5));
-        }
-        release_tx.send(()).unwrap();
-        assert!(matches!(checker.join().unwrap(), Err(OpError::Closing)));
-        shutdown.join().unwrap().unwrap();
+        let result = run_until_closed_at(&core, "check:scan", 1, |core| core.check_data());
+        assert!(matches!(result, Err(OpError::Closing)), "{result:?}");
     }
 
     /// 形式ごとの blob の名前を指定した項目のメタデータ（手で編集したインデックスを作る）。
@@ -1460,21 +1362,21 @@ pub(crate) mod tests {
         EntryMeta { id, title: None, modified: 0.0, hash: 0, preview: None, formats }
     }
 
-    /// `run` を別のスレッドで始め、`point` の差し込み点に1回目に来たところで受け付けを閉じ（終了処理）、それから
-    /// 続けさせる。`run` の結果を返す。
+    /// `run` を別のスレッドで始め、`point` の差し込み点に `nth` 回目（1から数える）に来たところで受け付けを閉じ
+    /// （終了処理）、それから続けさせる。`run` の結果を返す。
     fn run_until_closed_at<T: Send + 'static>(
         core: &Core,
         point: &'static str,
+        nth: usize,
         run: impl FnOnce(Core) -> T + Send + 'static,
     ) -> T {
         let (entered_tx, entered_rx) = mpsc::channel::<()>();
         let (release_tx, release_rx) = mpsc::channel::<()>();
-        let (entered_tx, release_rx) = (Mutex::new(Some(entered_tx)), Mutex::new(release_rx));
+        let (entered_tx, release_rx) = (Mutex::new(entered_tx), Mutex::new(release_rx));
+        let visits = AtomicUsize::new(0);
         core.set_hook(move |p| {
-            if p == point
-                && let Some(tx) = entered_tx.lock().unwrap().take()
-            {
-                let _ = tx.send(());
+            if p == point && visits.fetch_add(1, Ordering::Relaxed) + 1 == nth {
+                let _ = entered_tx.lock().unwrap().send(());
                 let _ = release_rx.lock().unwrap().recv_timeout(Duration::from_secs(10));
             }
         });
@@ -1487,11 +1389,7 @@ pub(crate) mod tests {
             let core = core.clone();
             std::thread::spawn(move || core.shutdown(None))
         };
-        let deadline = Instant::now() + Duration::from_secs(5);
-        while !core.closing() {
-            assert!(Instant::now() < deadline, "受け付けが閉じない");
-            std::thread::sleep(Duration::from_millis(5));
-        }
+        wait_until_closing(core);
         release_tx.send(()).unwrap();
         let result = worker.join().unwrap();
         shutdown.join().unwrap().unwrap();
@@ -1505,7 +1403,7 @@ pub(crate) mod tests {
         for _ in 0..3 {
             write_blob(&dir, &format!("{}_0.bin", Uuid::new_v4()), b"x");
         }
-        let result = run_until_closed_at(&core, "check:file", |core| core.check_data());
+        let result = run_until_closed_at(&core, "check:file", 1, |core| core.check_data());
         assert!(matches!(result, Err(OpError::Closing)), "{result:?}");
     }
 
@@ -1522,7 +1420,7 @@ pub(crate) mod tests {
         let core = reopen(&dir, Config::default());
         let plan = core.check_data().unwrap();
         assert_eq!(plan.missing.len(), 1);
-        let result = run_until_closed_at(&core, "clean:blob", move |core| core.clean_data(&plan)).unwrap();
+        let result = run_until_closed_at(&core, "clean:blob", 1, move |core| core.clean_data(&plan)).unwrap();
         assert!(result.interrupted && result.items_removed == 1, "{result:?}");
         assert!(core.read(|s| s.history().get_by_id(broken.id).is_none()).unwrap());
         assert!(dir.join("blobs").join(&present).exists(), "終了の要求の後に blob を消した");
@@ -1559,9 +1457,9 @@ pub(crate) mod tests {
 
         core.rename_pinned_item(text_id, "  名前  ").unwrap();
         assert_eq!(find(text_id).title.as_deref(), Some("名前"));
-        let revision = core.read(|s| s.revision()).unwrap();
+        let revision = revision_of(&core);
         core.rename_pinned_item(text_id, "名前").unwrap();
-        assert_eq!(core.read(|s| s.revision()).unwrap(), revision, "同じ名前で保存した");
+        assert_eq!(revision_of(&core), revision, "同じ名前で保存した");
         drop(core);
         let core = reopen(&dir, Config::default());
         let find = |id: Uuid| core.read(|s| store::find_item(s.pinned(), id).cloned()).flatten().unwrap();
@@ -1614,11 +1512,11 @@ pub(crate) mod tests {
         let (dir, core) = temp_core(Config::default());
         core.capture(text_entry("追加の失敗")).unwrap();
         let id = front_id(&core);
-        let (before_blobs, before_revision) = (blob_names(&dir), core.read(|s| s.revision()).unwrap());
+        let (before_blobs, before_revision) = (blob_names(&dir), revision_of(&core));
         block_write(&dir, "pinned.toml");
         assert!(matches!(core.pin(id, None), Err(OpError::Storage(_))));
         assert!(core.read(|s| s.pinned().is_empty()).unwrap());
-        assert_eq!(core.read(|s| s.revision()).unwrap(), before_revision, "取り消した途中の状態を公開した");
+        assert_eq!(revision_of(&core), before_revision, "取り消した途中の状態を公開した");
         assert_eq!(blob_names(&dir), before_blobs, "書いた blob が孤児として残った");
     }
 
@@ -1629,11 +1527,11 @@ pub(crate) mod tests {
         core.capture(text_entry("削除の失敗")).unwrap();
         core.pin(front_id(&core), None).unwrap();
         let meta = pinned_item(&core, 0);
-        let before_revision = core.read(|s| s.revision()).unwrap();
+        let before_revision = revision_of(&core);
         block_write(&dir, "pinned.toml");
         assert!(core.delete_pinned(meta.id).is_err());
         assert_eq!(core.read(|s| s.pinned().len()), Some(1));
-        assert_eq!(core.read(|s| s.revision()).unwrap(), before_revision);
+        assert_eq!(revision_of(&core), before_revision);
         assert!(blob_path(&dir, &meta).exists());
     }
 
@@ -1677,11 +1575,11 @@ pub(crate) mod tests {
         assert_eq!(folder_names(&core, None), ["仕事", "遊び"]);
         assert_eq!(folder_names(&core, Some(work)), ["中"]);
 
-        let revision = core.read(|s| s.revision()).unwrap();
+        let revision = revision_of(&core);
         assert!(matches!(core.create_folder(None, " \u{3000} "), Err(OpError::InvalidName)));
         assert!(matches!(core.create_folder(None, "仕事 "), Err(OpError::DuplicateName)));
         assert!(matches!(core.create_folder(Some(Uuid::new_v4()), "新"), Err(OpError::TargetNotFound)));
-        assert_eq!(core.read(|s| s.revision()).unwrap(), revision, "断ったのに変わった");
+        assert_eq!(revision_of(&core), revision, "断ったのに変わった");
         core.create_folder(None, "しごと").unwrap();
         core.create_folder(Some(work), "仕事").unwrap(); // 親が違えば同じ名前でよい
         drop(core);
@@ -1707,9 +1605,9 @@ pub(crate) mod tests {
         assert!(matches!(core.rename_folder(Uuid::new_v4(), "X"), Err(OpError::NotFound)));
         assert!(matches!(core.rename_folder(a, "  "), Err(OpError::InvalidName)));
         assert!(matches!(core.rename_folder(a, " B "), Err(OpError::DuplicateName)));
-        let revision = core.read(|s| s.revision()).unwrap();
+        let revision = revision_of(&core);
         core.rename_folder(a, " A ").unwrap();
-        assert_eq!(core.read(|s| s.revision()).unwrap(), revision, "同じ名前なのに保存した");
+        assert_eq!(revision_of(&core), revision, "同じ名前なのに保存した");
         core.rename_folder(a, " 新しい名前 ").unwrap();
         assert_eq!(folder_names(&core, None), ["新しい名前", "B"]);
 
@@ -1737,10 +1635,10 @@ pub(crate) mod tests {
         core.pin(id, Some(folder)).unwrap();
         assert_eq!(core.read(|s| store::find_children(s.pinned(), Some(folder)).unwrap().len()), Some(1));
 
-        let (before_blobs, revision) = (blob_names(&dir), core.read(|s| s.revision()).unwrap());
+        let (before_blobs, revision) = (blob_names(&dir), revision_of(&core));
         assert!(matches!(core.pin(id, Some(Uuid::new_v4())), Err(OpError::TargetNotFound)));
         assert_eq!(blob_names(&dir), before_blobs, "入れる先が無いのに blob を残した");
-        assert_eq!(core.read(|s| s.revision()).unwrap(), revision);
+        assert_eq!(revision_of(&core), revision);
         assert!(matches!(core.pin(Uuid::new_v4(), Some(Uuid::new_v4())), Err(OpError::NotFound)));
     }
 
@@ -1758,10 +1656,10 @@ pub(crate) mod tests {
         let blob = blob_path(&dir, &meta);
         let root = |core: &Core| core.read(|s| s.pinned().iter().map(PinnedNode::id).collect::<Vec<_>>()).unwrap();
 
-        let revision = core.read(|s| s.revision()).unwrap();
+        let revision = revision_of(&core);
         core.move_pinned(meta.id, None, Some(folder)).unwrap();
         core.move_pinned(folder, None, None).unwrap();
-        assert_eq!(core.read(|s| s.revision()).unwrap(), revision, "今と同じ位置へ移して保存した");
+        assert_eq!(revision_of(&core), revision, "今と同じ位置へ移して保存した");
         assert!(matches!(core.move_pinned(Uuid::new_v4(), Some(folder), None), Err(OpError::NotFound)));
         assert!(matches!(core.move_pinned(Uuid::new_v4(), Some(Uuid::new_v4()), None), Err(OpError::NotFound)));
         assert!(matches!(core.move_pinned(meta.id, Some(Uuid::new_v4()), None), Err(OpError::TargetNotFound)));
@@ -1798,14 +1696,14 @@ pub(crate) mod tests {
         core.create_folder(Some(folder), "小").unwrap();
         let inner = core.read(|s| store::find_children(s.pinned(), Some(folder)).unwrap()[1].id()).unwrap();
 
-        let revision = core.read(|s| s.revision()).unwrap();
+        let revision = revision_of(&core);
         assert!(matches!(core.move_pinned(folder, Some(folder), None), Err(OpError::IntoItself)));
         assert!(matches!(core.move_pinned(folder, Some(inner), None), Err(OpError::IntoItself)));
         core.create_folder(Some(outer), "箱").unwrap();
-        let revision_with_twin = core.read(|s| s.revision()).unwrap();
+        let revision_with_twin = revision_of(&core);
         assert_ne!(revision, revision_with_twin);
         assert!(matches!(core.move_pinned(folder, Some(outer), None), Err(OpError::DuplicateName)));
-        assert_eq!(core.read(|s| s.revision()).unwrap(), revision_with_twin, "断ったのに保存した");
+        assert_eq!(revision_of(&core), revision_with_twin, "断ったのに保存した");
 
         core.rename_folder(folder, "箱2").unwrap();
         core.move_pinned(folder, Some(outer), None).unwrap();
@@ -1831,10 +1729,10 @@ pub(crate) mod tests {
         let order = |core: &Core| core.read(|s| s.pinned().iter().map(PinnedNode::id).collect::<Vec<_>>()).unwrap();
         assert_eq!(order(&core), [item, folder]);
 
-        let revision = core.read(|s| s.revision()).unwrap();
+        let revision = revision_of(&core);
         core.reorder_pinned(item, Up).unwrap();
         core.reorder_pinned(folder, Down).unwrap();
-        assert_eq!(core.read(|s| s.revision()).unwrap(), revision, "端で保存した");
+        assert_eq!(revision_of(&core), revision, "端で保存した");
         assert!(matches!(core.reorder_pinned(Uuid::new_v4(), Up), Err(OpError::NotFound)));
 
         block_write(&dir, "pinned.toml");
@@ -1878,7 +1776,7 @@ pub(crate) mod tests {
         let core = Core::open_at(dir.to_path_buf(), Arc::clone(&config)).unwrap();
         *config.write().unwrap() = memory_only_config();
         core.capture(text_entry("保存で起動")).unwrap();
-        let meta = core.read(|s| s.history().front().unwrap().meta.clone()).unwrap();
+        let meta = front_meta(&core);
         assert!(!meta.formats.is_empty() && blob_path(&dir, &meta).exists(), "起動時の値に反して blob を書いていない");
         core.shutdown(None).unwrap();
         assert!(index_text(&dir).contains("保存で起動"), "起動時の値に反してインデックスを書いていない");
@@ -1889,7 +1787,7 @@ pub(crate) mod tests {
         let core = Core::open_at(dir.to_path_buf(), Arc::clone(&config)).unwrap();
         *config.write().unwrap() = Config::default();
         core.capture(text_entry("メモリで起動")).unwrap();
-        let meta = core.read(|s| s.history().front().unwrap().meta.clone()).unwrap();
+        let meta = front_meta(&core);
         assert!(meta.formats.is_empty(), "起動時の値に反して blob を書いた");
         core.shutdown(None).unwrap();
         assert!(!index_text(&dir).contains("メモリで起動"), "中身の無い項目をインデックスへ書いた");
@@ -1947,7 +1845,7 @@ pub(crate) mod tests {
     fn failed_index_update_keeps_blob_and_is_retried_later() {
         let (dir, core) = temp_core(Config::default());
         core.capture(text_entry("孤児化テスト")).unwrap();
-        let meta = core.read(|s| s.history().front().unwrap().meta.clone()).unwrap();
+        let meta = front_meta(&core);
         core.shutdown(None).unwrap();
         drop(core);
         let core = reopen(&dir, Config::default());
@@ -1972,7 +1870,7 @@ pub(crate) mod tests {
         config.history.grouping.enabled = false;
         let (dir, core) = temp_core(config.clone());
         core.capture(text_entry("古い項目")).unwrap();
-        let old = core.read(|s| s.history().front().unwrap().meta.clone()).unwrap();
+        let old = front_meta(&core);
         core.pin(old.id, None).unwrap();
         let p = pinned_item(&core, 0);
         core.delete_pinned(p.id).unwrap();
@@ -2016,7 +1914,7 @@ pub(crate) mod tests {
     fn shutdown_cleans_pending_after_full_save_succeeds() {
         let (dir, core) = temp_core(Config::default());
         core.capture(text_entry("消し直し待ち")).unwrap();
-        let meta = core.read(|s| s.history().front().unwrap().meta.clone()).unwrap();
+        let meta = front_meta(&core);
         core.shutdown(None).unwrap();
         drop(core);
         let core = reopen(&dir, Config::default());
@@ -2071,7 +1969,7 @@ pub(crate) mod tests {
         let (dir, core) = temp_core(Config::default());
         core.capture(text_entry("クリア1")).unwrap();
         core.capture(text_entry("クリア2")).unwrap();
-        let meta = core.read(|s| s.history().front().unwrap().meta.clone()).unwrap();
+        let meta = front_meta(&core);
         core.clear_history().unwrap();
         assert!(core.read(|s| s.history().is_empty()).unwrap());
         assert!(!blob_path(&dir, &meta).exists());
@@ -2097,7 +1995,7 @@ pub(crate) mod tests {
     fn load_for_send_and_pin_fail_when_a_blob_is_missing() {
         let (dir, core) = temp_core(Config::default());
         core.capture(text_entry("欠ける項目")).unwrap();
-        let meta = core.read(|s| s.history().front().unwrap().meta.clone()).unwrap();
+        let meta = front_meta(&core);
         std::fs::remove_file(blob_path(&dir, &meta)).unwrap();
         assert!(matches!(
             core.load_for_send(meta.id, false),

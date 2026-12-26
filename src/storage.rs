@@ -328,28 +328,8 @@ impl Storage {
         self.save_history_index(&entries)
     }
 
-    /// メタデータからEntryを復元する。この時点で該当するblobを実際に読み込む
-    /// （履歴一覧を舐めるだけならこれを呼ばず`EntryMeta`のまま扱ってよい）。
-    ///
-    /// blobは形式ごとの個別ファイルのため一部だけ欠損し得る。読めない形式は
-    /// スキップして残りを復元し、1ファイルの欠損がEntry全体（ひいては
-    /// `load_pinned`のツリー全体）の失敗に波及しないようにする。全形式が
-    /// 読めない場合もformatsが空のEntryとして返し、エントリ自体は保全する
-    /// （エラーで弾くと次回保存時にツリーから静かに消えてしまうため）。
-    /// 送る・ピン留めは厳密な読み込み（`load_entry_data_strict`）を使うので、これはテストだけが使う。
-    #[cfg(test)]
-    pub fn load_entry_data(&self, meta: &EntryMeta) -> Result<Entry> {
-        let formats = meta.formats.iter().filter_map(|fm| self.load_format(fm).ok()).collect();
-        Ok(Entry {
-            id: meta.id,
-            title: meta.title.clone(),
-            modified: timestamp_to_system_time(meta.modified)?,
-            formats,
-        })
-    }
-
-    /// `load_entry_data` を厳しくしたもの。メタデータにある形式が1つでも読めなければエラーにする
-    /// （送る・ピン留めの複製で、一部の形式だけが欠けたものを正常として扱わないため）。
+    /// メタデータから Entry を復元する（該当する blob をここで読む）。メタデータにある形式が1つでも読めなければ
+    /// エラーにする（送る・ピン留めの複製で、一部の形式だけが欠けたものを正常として扱わないため）。
     pub fn load_entry_data_strict(&self, meta: &EntryMeta) -> Result<Entry> {
         let formats = meta.formats.iter().map(|fm| self.load_format(fm)).collect::<Result<Vec<Format>>>()?;
         Ok(Entry {
@@ -933,11 +913,10 @@ pub(crate) mod test_support {
 mod tests {
     use super::test_support::save_image_entry;
     use super::*;
+    use crate::data::utf16_bytes;
 
     fn unicodetext_format(text: &str) -> Format {
-        let mut data: Vec<u8> = text.encode_utf16().flat_map(|u| u.to_le_bytes()).collect();
-        data.extend_from_slice(&0u16.to_le_bytes()); // NUL終端
-        Format { format_name: "CF_UNICODETEXT".to_string(), format_id: 13, data }
+        Format { format_name: "CF_UNICODETEXT".to_string(), format_id: 13, data: utf16_bytes(text) }
     }
 
     #[test]
@@ -948,10 +927,8 @@ mod tests {
 
     #[test]
     fn text_preview_stops_at_nul_terminator() {
-        let mut data: Vec<u8> = "abc".encode_utf16().flat_map(|u| u.to_le_bytes()).collect();
-        data.extend_from_slice(&0u16.to_le_bytes());
-        data.extend_from_slice(&('X' as u16).to_le_bytes()); // NUL終端より後のゴミ
-        let fmt = Format { format_name: "CF_UNICODETEXT".to_string(), format_id: 13, data };
+        let mut fmt = unicodetext_format("abc");
+        fmt.data.extend_from_slice(&('X' as u16).to_le_bytes()); // NUL終端より後のゴミ
         assert_eq!(text_preview(std::iter::once(&fmt)).unwrap(), "abc");
     }
 
@@ -979,8 +956,7 @@ mod tests {
 
     #[test]
     fn remove_from_history_index_is_no_op_for_empty_ids() {
-        let dir = crate::test_dir::TempDir::unique("clclr-test");
-        let storage = Storage::open(dir.to_path_buf()).unwrap();
+        let (dir, storage) = temp_storage();
         storage.save_history_index(&[meta_with_id(Uuid::new_v4())]).unwrap();
         let path = dir.join("history.toml");
         let before = fs::read_to_string(&path).unwrap();
@@ -994,8 +970,7 @@ mod tests {
 
     #[test]
     fn remove_from_history_index_skips_write_when_no_id_matches() {
-        let dir = crate::test_dir::TempDir::unique("clclr-test");
-        let storage = Storage::open(dir.to_path_buf()).unwrap();
+        let (dir, storage) = temp_storage();
         storage.save_history_index(&[meta_with_id(Uuid::new_v4())]).unwrap();
         let path = dir.join("history.toml");
         let before = fs::read_to_string(&path).unwrap();
@@ -1009,8 +984,7 @@ mod tests {
 
     #[test]
     fn remove_from_history_index_removes_only_matching_entries() {
-        let dir = crate::test_dir::TempDir::unique("clclr-test");
-        let storage = Storage::open(dir.to_path_buf()).unwrap();
+        let (_dir, storage) = temp_storage();
         let keep = Uuid::new_v4();
         let remove = Uuid::new_v4();
         storage.save_history_index(&[meta_with_id(keep), meta_with_id(remove)]).unwrap();
@@ -1033,8 +1007,7 @@ mod tests {
 
     #[test]
     fn pinned_meta_tree_roundtrips() {
-        let dir = crate::test_dir::TempDir::unique("clclr-test");
-        let storage = Storage::open(dir.to_path_buf()).unwrap();
+        let (_dir, storage) = temp_storage();
 
         let item = |title: &str| {
             PinnedNode::Item(EntryMeta {
@@ -1077,8 +1050,7 @@ mod tests {
 
     #[test]
     fn save_replaces_files_and_leaves_no_temp() {
-        let dir = crate::test_dir::TempDir::unique("clclr-test");
-        let storage = Storage::open(dir.to_path_buf()).unwrap();
+        let (dir, storage) = temp_storage();
 
         let entry = Entry::new(vec![Format {
             format_name: "CF_UNICODETEXT".to_string(),
@@ -1102,7 +1074,7 @@ mod tests {
             panic!("expected PinnedNode::Item");
         };
         assert_eq!(loaded_meta.id, entry_id);
-        let loaded_entry = storage.load_entry_data(loaded_meta).unwrap();
+        let loaded_entry = storage.load_entry_data_strict(loaded_meta).unwrap();
         assert_eq!(loaded_entry.formats[0].data, b"first");
 
         // .tmpファイルが残っていないこと
@@ -1121,8 +1093,7 @@ mod tests {
         // 2番目の形式のblobは`{id}_1.bin`→書き込み時は一時ファイル
         // `{id}_1.bin.tmp`(write_atomic参照)。そこに同名のディレクトリを
         // 事前に作っておくことで、write_atomicの`File::create`を確実に失敗させる。
-        let dir = crate::test_dir::TempDir::unique("clclr-test");
-        let storage = Storage::open(dir.to_path_buf()).unwrap();
+        let (dir, storage) = temp_storage();
 
         let entry = Entry::new(vec![
             Format { format_name: "CF_UNICODETEXT".to_string(), format_id: 13, data: b"first".to_vec() },
@@ -1144,8 +1115,7 @@ mod tests {
 
     #[test]
     fn dib_format_is_stored_as_webp_and_restored() {
-        let dir = crate::test_dir::TempDir::unique("clclr-test");
-        let storage = Storage::open(dir.to_path_buf()).unwrap();
+        let (dir, storage) = temp_storage();
 
         // 2x2 32bpp BI_RGB ボトムアップの正規形DIB（dib.rsのテストと同じ構成）
         let mut dib_data = Vec::new();
@@ -1176,21 +1146,21 @@ mod tests {
         assert_eq!(meta.formats[0].size, dib_data.len() as u64);
 
         // 読み戻すと元のDIBがバイト同一で復元されること（正規形入力のため）
-        let loaded = storage.load_entry_data(&meta).unwrap();
+        let loaded = storage.load_entry_data_strict(&meta).unwrap();
         assert_eq!(loaded.formats[0].data, dib_data);
         assert_eq!(loaded.formats[1].data, b"text");
 
-        // 破損したwebpはその形式だけスキップされること（縮退動作）
+        // 壊れたwebpは、欠けたblobと同じく断ること
         fs::write(dir.join("blobs").join(&meta.formats[0].blob), b"broken").unwrap();
-        let degraded = storage.load_entry_data(&meta).unwrap();
-        assert_eq!(degraded.formats.len(), 1);
-        assert_eq!(degraded.formats[0].format_name, "CF_UNICODETEXT");
+        assert!(matches!(
+            storage.load_entry_data_strict(&meta),
+            Err(StorageError::MissingFormat { format_name }) if format_name == "CF_DIB"
+        ));
     }
 
     #[test]
     fn dib_thumbnail_is_saved_and_removed_with_blobs() {
-        let dir = crate::test_dir::TempDir::unique("clclr-test");
-        let storage = Storage::open(dir.to_path_buf()).unwrap();
+        let (dir, storage) = temp_storage();
 
         // 200x50（長辺200 > 128 なのでサムネイル対象）
         let meta = save_image_entry(&storage, 200, 50);
@@ -1295,8 +1265,7 @@ mod tests {
     #[test]
     fn history_index_roundtrips_large_hash() {
         // i64::MAXを超えるハッシュ（FNV-1aで普通に出る）がTOML経由で往復できること
-        let dir = crate::test_dir::TempDir::unique("clclr-test");
-        let storage = Storage::open(dir.to_path_buf()).unwrap();
+        let (_dir, storage) = temp_storage();
 
         let meta = EntryMeta {
             id: Uuid::new_v4(),
@@ -1313,8 +1282,7 @@ mod tests {
 
     #[test]
     fn load_blob_prefix_reads_only_the_requested_head() {
-        let dir = crate::test_dir::TempDir::unique("clclr-test");
-        let storage = Storage::open(dir.to_path_buf()).unwrap();
+        let (dir, storage) = temp_storage();
         fs::write(dir.join("blobs").join("x.bin"), b"0123456789").unwrap();
 
         assert_eq!(storage.load_blob_prefix("x.bin", 4).unwrap(), b"0123");
@@ -1497,17 +1465,9 @@ size = 4
 
     #[test]
     fn saved_meta_has_hash_and_preview() {
-        let dir = crate::test_dir::TempDir::unique("clclr-test");
-        let storage = Storage::open(dir.to_path_buf()).unwrap();
+        let (_dir, storage) = temp_storage();
 
-        // "あA" のUTF-16LE + NUL終端
-        let mut utf16: Vec<u8> = Vec::new();
-        for u in "あA".encode_utf16() {
-            utf16.extend_from_slice(&u.to_le_bytes());
-        }
-        utf16.extend_from_slice(&[0, 0]);
-
-        let entry = Entry::new(vec![Format { format_name: "CF_UNICODETEXT".to_string(), format_id: 13, data: utf16 }]);
+        let entry = Entry::new(vec![unicodetext_format("あA")]);
         let expected_hash = entry.content_hash();
         let meta = storage.save_entry(&entry).unwrap();
 
@@ -1580,20 +1540,13 @@ size = 4
         }
     }
 
-    fn temp_dir() -> crate::test_dir::TempDir {
-        let dir = crate::test_dir::TempDir::unique("clclr-storage-test");
-        fs::create_dir_all(&dir).unwrap();
-        dir
-    }
-
     /// blob・サムネイルの名前はファイル名だけを受け付ける。`..`・区切り文字・ドライブを含む名前の
     /// history.toml・pinned.toml は、読むときに書式の誤りとして断る（blobs の外のファイルを読む・消すのを防ぐ）。
     #[test]
     fn blob_names_outside_blobs_are_rejected() {
         let id = Uuid::new_v4();
         for bad in ["../config.toml", "..\\config.toml", "C:x.bin", "..", "sub/x.bin", ""] {
-            let dir = temp_dir();
-            let storage = Storage::open(dir.to_path_buf()).unwrap();
+            let (dir, storage) = temp_storage();
             let history = format!(
                 "[[entries]]\nid = \"{id}\"\nmodified = 0.0\n\n[[entries.formats]]\nformat_name = \"CF_TEXT\"\nformat_id = 1\nblob = {bad:?}\nsize = 1\n"
             );
@@ -1632,8 +1585,7 @@ size = 4
     /// 欠けたものとして断る。
     #[test]
     fn strict_load_rejects_raw_blob_with_different_size() {
-        let dir = temp_dir();
-        let storage = Storage::open(dir.to_path_buf()).unwrap();
+        let (dir, storage) = temp_storage();
         let entry = Entry::new(vec![Format { format_name: "CF_TEXT".into(), format_id: 1, data: b"abcdef".to_vec() }]);
         let meta = storage.save_entry(&entry).unwrap();
         assert_eq!(storage.load_entry_data_strict(&meta).unwrap().formats[0].data, b"abcdef");
@@ -1645,8 +1597,7 @@ size = 4
     /// 分ける）。上限までは戻す。
     #[test]
     fn strict_load_rejects_webp_over_restore_limit() {
-        let dir = temp_dir();
-        let storage = Storage::open(dir.to_path_buf()).unwrap();
+        let (dir, storage) = temp_storage();
         let rgb = vec![3u8; 8 * 4 * 3];
         let entry = Entry::new(vec![Format {
             format_name: "CF_DIB".into(),
@@ -1684,12 +1635,11 @@ size = 4
     #[test]
     fn text_preview_reads_only_head_but_keeps_limit_with_surrogates() {
         let text = "😀".repeat(PREVIEW_MAX_CHARS + 50);
-        let fmt = Format { format_name: "CF_UNICODETEXT".into(), format_id: 13, data: crate::data::utf16_bytes(&text) };
+        let fmt = unicodetext_format(&text);
         let preview = text_preview(std::iter::once(&fmt)).unwrap();
         assert_eq!(preview, "😀".repeat(PREVIEW_MAX_CHARS));
         let mixed = format!("a{}", "😀".repeat(PREVIEW_MAX_CHARS));
-        let fmt =
-            Format { format_name: "CF_UNICODETEXT".into(), format_id: 13, data: crate::data::utf16_bytes(&mixed) };
+        let fmt = unicodetext_format(&mixed);
         assert_eq!(
             text_preview(std::iter::once(&fmt)).unwrap(),
             mixed.chars().take(PREVIEW_MAX_CHARS).collect::<String>()
