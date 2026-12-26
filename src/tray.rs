@@ -281,7 +281,7 @@ fn show_tray_menu(hwnd: HWND, ctx: &TrayContext) {
         let mut pos = POINT::default();
         let _ = GetCursorPos(&mut pos);
         // メニューを出す位置（カーソル）のモニターの DPI で描く
-        let dpi = crate::menu_tooltip::dpi_at_point(pos.x, pos.y);
+        let dpi = crate::dpi::dpi_at_point(pos.x, pos.y);
         let Some(popup) = build_tray_menu(dpi, ctx.watch_state.load(Ordering::SeqCst)) else {
             return;
         };

@@ -31,18 +31,18 @@ use windows::Win32::Graphics::Gdi::{
     SetBrushOrgEx, SetStretchBltMode, SetTextColor, StretchBlt, TRANSPARENT,
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
-use windows::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI, SystemParametersInfoForDpi};
 use windows::Win32::UI::WindowsAndMessaging::{
     CS_DROPSHADOW, CreateWindowExW, DefWindowProcW, DestroyWindow, GWLP_USERDATA, GetMenuItemCount, GetMenuItemID,
     GetMenuItemRect, GetWindowLongPtrW, HMENU, HTTRANSPARENT, HWND_TOPMOST, KillTimer, MA_NOACTIVATE, MF_POPUP,
-    MF_SEPARATOR, NONCLIENTMETRICSW, RegisterClassW, SPI_GETNONCLIENTMETRICS, SW_HIDE, SWP_NOACTIVATE, SWP_SHOWWINDOW,
-    SetTimer, SetWindowLongPtrW, SetWindowPos, ShowWindow, WM_MOUSEACTIVATE, WM_NCDESTROY, WM_NCHITTEST, WM_PAINT,
-    WNDCLASSW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
+    MF_SEPARATOR, RegisterClassW, SW_HIDE, SWP_NOACTIVATE, SWP_SHOWWINDOW, SetTimer, SetWindowLongPtrW, SetWindowPos,
+    ShowWindow, WM_MOUSEACTIVATE, WM_NCDESTROY, WM_NCHITTEST, WM_PAINT, WNDCLASSW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
+    WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
 };
 use windows::core::{PCWSTR, w};
 
 use crate::config::MenuTooltipConfig;
 use crate::data::{CF_DIB_NAME, CF_HDROP_NAME, CF_UNICODETEXT_NAME};
+use crate::dpi::{dpi_at_point, nonclient_metrics, scale_for_dpi};
 use crate::ops::Core;
 use crate::service::HistoryService;
 use crate::store;
@@ -58,40 +58,6 @@ const GAP: i32 = 6;
 const MAX_TEXT_WIDTH: i32 = 480;
 /// 項目の右（左）に空ける隙間（96 DPI 基準の px）
 const ANCHOR_GAP: i32 = 4;
-
-/// 96 DPI 基準の長さを `dpi` に合わせる（四捨五入）。
-pub(crate) fn scale_for_dpi(v: i32, dpi: u32) -> i32 {
-    ((i64::from(v) * i64::from(dpi) + 48) / 96) as i32
-}
-
-/// 画面上の点があるモニターの DPI（取れなければ 96）。プロセスは PerMonitorV2 なので、
-/// メニューやツールチップを出す位置のモニターに合わせて大きさを決める。
-pub(crate) fn dpi_at_point(x: i32, y: i32) -> u32 {
-    unsafe {
-        let monitor = MonitorFromPoint(POINT { x, y }, MONITOR_DEFAULTTONEAREST);
-        let (mut dx, mut dy) = (0u32, 0u32);
-        match GetDpiForMonitor(monitor, MDT_EFFECTIVE_DPI, &mut dx, &mut dy) {
-            Ok(()) if dx > 0 => dx,
-            _ => 96,
-        }
-    }
-}
-
-/// `dpi` に合わせたシステムのメトリクス（メニュー・ステータスバー・メッセージのフォントなど）。読めなければ None。
-pub(crate) fn nonclient_metrics(dpi: u32) -> Option<NONCLIENTMETRICSW> {
-    let mut ncm = NONCLIENTMETRICSW { cbSize: std::mem::size_of::<NONCLIENTMETRICSW>() as u32, ..Default::default() };
-    let ok = unsafe {
-        SystemParametersInfoForDpi(
-            SPI_GETNONCLIENTMETRICS.0,
-            ncm.cbSize,
-            Some((&mut ncm as *mut NONCLIENTMETRICSW).cast::<c_void>()),
-            0,
-            dpi,
-        )
-    }
-    .is_ok();
-    ok.then_some(ncm)
-}
 
 /// ファイル一覧で出すファイル数の上限（C版`TOOLTIP_MAX`）
 const MAX_FILES: usize = 100;
@@ -1078,15 +1044,6 @@ mod tests {
         let (w, h) = TooltipWindow::measure_text(hwnd, st);
         assert!(w > 0 && h > 0);
         assert!(w <= MAX_TEXT_WIDTH, "計測幅{w}が折り返し幅{MAX_TEXT_WIDTH}を超えた");
-    }
-
-    #[test]
-    fn scale_for_dpi_rounds_to_nearest_pixel() {
-        assert_eq!(scale_for_dpi(PAD, 96), 6);
-        assert_eq!(scale_for_dpi(PAD, 120), 8); // 125%: 7.5 → 8
-        assert_eq!(scale_for_dpi(PAD, 144), 9); // 150%
-        assert_eq!(scale_for_dpi(MAX_TEXT_WIDTH, 192), 960); // 200%
-        assert_eq!(scale_for_dpi(ANCHOR_GAP, 168), 7); // 175%
     }
 
     #[test]

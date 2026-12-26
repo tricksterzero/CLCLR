@@ -85,10 +85,10 @@ use uuid::Uuid;
 
 use crate::busy::BusyGuard;
 use crate::datacheck::{CleanResult, DataReport, TempPlace};
+use crate::dpi;
 use crate::folder_security::{Concern, FolderReport, Unverified};
 use crate::icons;
 use crate::menu_draw::{self, MenuBar, PopupMenu};
-use crate::menu_tooltip;
 use crate::native::drag_image;
 use crate::native::images::{
     ImageContent, ImageRequest, ImageSource, LoadedImage, Purpose, WantedPreview, WantedThumbs,
@@ -238,8 +238,8 @@ struct Metrics {
 impl Metrics {
     fn new(hwnd: HWND, dpi: u32) -> Self {
         let (font, bold_font, stock_font) = create_fonts(dpi);
-        let icon_size = menu_tooltip::scale_for_dpi(ICON_SIZE, dpi);
-        let pad = menu_tooltip::scale_for_dpi(ROW_PAD, dpi);
+        let icon_size = dpi::scale_for_dpi(ICON_SIZE, dpi);
+        let pad = dpi::scale_for_dpi(ROW_PAD, dpi);
         Self {
             font,
             bold_font,
@@ -248,7 +248,7 @@ impl Metrics {
             pad,
             row_height: row_height(hwnd, font, bold_font, icon_size, pad),
             search_height: search_height(hwnd, font, pad),
-            tree_images: create_tree_images(menu_tooltip::scale_for_dpi(TREE_ICON_SIZE, dpi)),
+            tree_images: create_tree_images(dpi::scale_for_dpi(TREE_ICON_SIZE, dpi)),
             window_icons: [SM_CXSMICON, SM_CXICON]
                 .map(|metric| load_app_icon(unsafe { GetSystemMetricsForDpi(metric, dpi) })),
         }
@@ -1259,7 +1259,7 @@ fn set_tree_images(hwnd: HWND) {
 /// クライアント領域を `logical`（96 DPI 基準の px）にするためのウィンドウの大きさ（`dpi` で換算し、
 /// 枠・タイトルバー・1行のメニューバーを足す）。
 fn window_size_for_client(logical: (u32, u32), dpi: u32) -> (i32, i32) {
-    let scale = |v: u32| menu_tooltip::scale_for_dpi(v as i32, dpi);
+    let scale = |v: u32| dpi::scale_for_dpi(v as i32, dpi);
     let mut rc = RECT { left: 0, top: 0, right: scale(logical.0), bottom: scale(logical.1) };
     unsafe {
         let _ = AdjustWindowRectExForDpi(&mut rc, VIEWER_STYLE, true, WINDOW_EX_STYLE::default(), dpi);
@@ -1851,7 +1851,7 @@ fn register_class() -> WinResult<()> {
 /// GUI フォント（3つ目が true。解放しない）。
 fn create_fonts(dpi: u32) -> (HFONT, HFONT, bool) {
     unsafe {
-        let Some(ncm) = menu_tooltip::nonclient_metrics(dpi) else {
+        let Some(ncm) = dpi::nonclient_metrics(dpi) else {
             let f = HFONT(GetStockObject(DEFAULT_GUI_FONT).0);
             return (f, f, true);
         };
@@ -2183,7 +2183,7 @@ unsafe fn draw_row_contents(ctx: &WindowCtx, dis: &DRAWITEMSTRUCT) -> Option<(Uu
         draw_text(hdc, &row.detail(crate::native::model::unix_now()), &mut detail_rc, flags);
         SelectObject(hdc, old);
         if insert_line {
-            let thick = menu_tooltip::scale_for_dpi(2, GetDpiForWindow(dis.hwndItem)).max(1);
+            let thick = dpi::scale_for_dpi(2, GetDpiForWindow(dis.hwndItem)).max(1);
             let top = if matches!(mark, Some(DropMark::Before(None))) { rc.bottom - thick } else { rc.top };
             let line = RECT { left: rc.left, top, right: rc.right, bottom: top + thick };
             FillRect(hdc, &line, GetSysColorBrush(COLOR_WINDOWTEXT));
@@ -3915,7 +3915,7 @@ mod tests {
             );
         }
         let m = ctx.metrics.borrow();
-        assert_eq!(m.icon_size, menu_tooltip::scale_for_dpi(ICON_SIZE, dpi));
+        assert_eq!(m.icon_size, dpi::scale_for_dpi(ICON_SIZE, dpi));
         assert!(m.row_height > before_row && m.search_height > before_search);
         assert_eq!(item_height(list(&window)), m.row_height, "一覧の行の高さが変わっていない");
         assert!(ctx.view.borrow().thumbs.is_empty());
@@ -7343,7 +7343,7 @@ mod tests {
         };
 
         // 覚える値は 96 DPI 基準の整数なので、100% 以外では境目の位置がその丸めの分だけずれる
-        let quantized = |px: i32| menu_tooltip::scale_for_dpi(unscale(px, dpi) as i32, dpi);
+        let quantized = |px: i32| dpi::scale_for_dpi(unscale(px, dpi) as i32, dpi);
         let before = current_layout(hwnd).unwrap();
         let bar = before.vertical_bar;
         drag((bar.left + 1, 50), (bar.left + 1 + 40, 50));

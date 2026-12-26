@@ -8,6 +8,7 @@ mod config;
 mod data;
 mod datacheck;
 mod dib;
+mod dpi;
 mod folder_security;
 mod hdrop;
 mod hotkey;

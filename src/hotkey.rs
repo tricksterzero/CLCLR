@@ -42,6 +42,7 @@ use crate::busy::BusyGuard;
 use crate::clipboard::ClipboardPort;
 use crate::config::{Config, DoublePressAction, Hotkey, MenuPosition};
 use crate::data::{CF_DIB_NAME, CF_HDROP_NAME, EntryKind};
+use crate::dpi;
 use crate::icons;
 use crate::menu_draw::{self, MenuImage, PopupMenu, escape_menu_text};
 use crate::menu_tooltip;
@@ -724,8 +725,8 @@ fn show_popup_menu(hwnd: HWND, ctx: &HotkeyContext, use_caret: bool, content: Me
     // 行のサムネイルの大きさを、表示する位置のモニターの DPI に合わせるため、位置を先に決める
     let (x, y) = menu_point(ctx, &config, &focus, use_caret);
     // メニュー全体（子メニューを含む）を、表示する位置のモニターの DPI で描く
-    let dpi = menu_tooltip::dpi_at_point(x, y);
-    let thumb_size = menu_tooltip::scale_for_dpi(MENU_THUMB_SIZE as i32, dpi) as u32;
+    let dpi = dpi::dpi_at_point(x, y);
+    let thumb_size = dpi::scale_for_dpi(MENU_THUMB_SIZE as i32, dpi) as u32;
     load_menu_thumbnails(&mut layout, &ctx.core.storage(), thumb_size, config.general.memory_for_speed);
     let has_thumbnails = layout.rows.iter().any(|r| r.thumbnail.is_some());
 

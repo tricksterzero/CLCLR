@@ -55,7 +55,7 @@ const MNC_SELECT: u32 = 3;
 const ROP_DSPDXAX: ROP_CODE = ROP_CODE(0x00E2_0746);
 
 fn scale(v: i32, dpi: u32) -> i32 {
-    crate::menu_tooltip::scale_for_dpi(v, dpi)
+    crate::dpi::scale_for_dpi(v, dpi)
 }
 
 /// 1つのメニュー（子メニューを含む）で共有する、変わらない描画の材料。
@@ -90,7 +90,7 @@ impl Drop for MenuResources {
 
 fn menu_font(dpi: u32) -> (HFONT, bool) {
     unsafe {
-        if let Some(ncm) = crate::menu_tooltip::nonclient_metrics(dpi) {
+        if let Some(ncm) = crate::dpi::nonclient_metrics(dpi) {
             let font = CreateFontIndirectW(&ncm.lfMenuFont);
             if !font.is_invalid() {
                 return (font, false);

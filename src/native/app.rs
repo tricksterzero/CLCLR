@@ -1449,7 +1449,7 @@ mod tests {
         assert!(Config::load(&path).unwrap().general.viewer_always_on_top);
 
         let dpi = unsafe { GetDpiForWindow(hwnd) };
-        let px = |v: i32| crate::menu_tooltip::scale_for_dpi(v, dpi) as isize;
+        let px = |v: i32| crate::dpi::scale_for_dpi(v, dpi) as isize;
         unsafe {
             SendMessageW(hwnd, WM_SIZE, Some(WPARAM(SIZE_RESTORED as usize)), Some(LPARAM(px(600) << 16 | px(800))));
         }

@@ -47,7 +47,7 @@ pub(super) fn clamp_low_first(v: i32, lo: i32, hi: i32) -> i32 {
 /// ツリーの幅（px）。`tree_width` はドラッグで決めた幅（96 DPI 基準）で、None ならクライアント領域の幅の 1/4
 /// （既定の配置）。最小値で制限し、右側の最小の幅を残す。
 pub(super) fn tree_width_px(w: i32, dpi: u32, tree_width: Option<u32>) -> i32 {
-    let s = |v: i32| menu_tooltip::scale_for_dpi(v, dpi);
+    let s = |v: i32| dpi::scale_for_dpi(v, dpi);
     let desired = tree_width.map_or(w / 4, |v| s(v as i32));
     clamp_low_first(desired, s(TREE_MIN_WIDTH), w - s(SPLITTER_SIZE) - s(RIGHT_MIN_WIDTH))
 }
@@ -55,7 +55,7 @@ pub(super) fn tree_width_px(w: i32, dpi: u32, tree_width: Option<u32>) -> i32 {
 /// プレビューの高さ（px）。`preview_height` はドラッグで決めた高さ（96 DPI 基準）で、None なら既定の配置
 /// （一覧の下端がクライアント領域の高さの 6 割）。最小値で制限し、一覧の最小の高さを残す。
 pub(super) fn preview_height_px(h: i32, search_h: i32, dpi: u32, preview_height: Option<u32>) -> i32 {
-    let s = |v: i32| menu_tooltip::scale_for_dpi(v, dpi);
+    let s = |v: i32| dpi::scale_for_dpi(v, dpi);
     let bar = s(SPLITTER_SIZE);
     let desired = preview_height.map_or(h - (h * 6 / 10).max(search_h) - bar, |v| s(v as i32));
     clamp_low_first(desired, s(PANE_MIN_HEIGHT), h - search_h - bar - s(PANE_MIN_HEIGHT))
@@ -71,7 +71,7 @@ pub(super) fn compute_layout(
     tree_width: Option<u32>,
     preview_height: Option<u32>,
 ) -> PaneLayout {
-    let bar = menu_tooltip::scale_for_dpi(SPLITTER_SIZE, dpi);
+    let bar = dpi::scale_for_dpi(SPLITTER_SIZE, dpi);
     let rect = |left: i32, top: i32, width: i32, height: i32| RECT {
         left,
         top,
@@ -132,7 +132,7 @@ pub(super) fn drag_to(hwnd: HWND, ctx: &WindowCtx, drag: Drag, x: i32, y: i32) {
             ctx.tree_width.set(Some(unscale(px, dpi)));
         }
         Splitter::Horizontal => {
-            let bar = menu_tooltip::scale_for_dpi(SPLITTER_SIZE, dpi);
+            let bar = dpi::scale_for_dpi(SPLITTER_SIZE, dpi);
             let search_h = ctx.metrics.borrow().search_height;
             // 境目の上端が (y - offset) になるプレビューの高さ
             let desired = rc.bottom - (y - drag.offset) - bar;
