@@ -132,6 +132,26 @@ pub(super) fn track_menu(hwnd: HWND, ctx: &WindowCtx, menu: &PopupMenu, point: P
         as usize
 }
 
+/// `WM_CONTEXTMENU` を出したコントロール `from` に合う右クリックメニュー（一覧は `show_row_menu`、ツリーは
+/// `show_tree_menu`）を出す。処理したら true、ほかのコントロールのもの（既定の処理へ渡す）なら false。
+pub(super) unsafe fn show_context_menu(hwnd: HWND, ctx: &WindowCtx, from: HWND, lparam: LPARAM) -> bool {
+    unsafe {
+        if GetDlgItem(Some(hwnd), ID_LIST).is_ok_and(|list| from == list) {
+            // ツリーで押したまま一覧の上で離した分がここへ来たら（ツリーがマウスを捕まえ
+            // 損ねた場合）、一覧の右クリックとして扱わない。キーボード（-1, -1）は扱う
+            if lparam.0 as u32 == u32::MAX || ctx.tree_rpress.take().is_none() {
+                show_row_menu(hwnd, ctx, from, lparam);
+            }
+            return true;
+        }
+        if GetDlgItem(Some(hwnd), ID_TREE).is_ok_and(|tree| from == tree) {
+            show_tree_menu(hwnd, ctx, from, lparam);
+            return true;
+        }
+        false
+    }
+}
+
 /// 一覧の `WM_CONTEXTMENU`（右クリック・Shift+F10・アプリケーションキー）で、行の右クリック
 /// メニューを出す。マウスなら右クリックした行を先に選び、行の無い所ならメニューを
 /// 出さない。キーボード（座標が -1, -1）なら選んでいる先頭の行の位置に出す。
@@ -151,8 +171,7 @@ pub(super) unsafe fn show_row_menu(hwnd: HWND, ctx: &WindowCtx, list: HWND, lpar
                 return;
             };
             SendMessageW(list, LVM_ENSUREVISIBLE, Some(WPARAM(index)), Some(LPARAM(0)));
-            let mut rc = RECT { left: LVIR_BOUNDS as i32, ..Default::default() };
-            SendMessageW(list, LVM_GETITEMRECT, Some(WPARAM(index)), Some(LPARAM(&mut rc as *mut _ as isize)));
+            let rc = list_item_rect(list, index);
             let pad = ctx.metrics.borrow().pad;
             let mut point = POINT { x: rc.left + pad, y: rc.bottom };
             let _ = ClientToScreen(list, &mut point);
@@ -185,7 +204,7 @@ pub(super) unsafe fn show_row_menu(hwnd: HWND, ctx: &WindowCtx, list: HWND, lpar
         // メニュー（子メニューごと）を破棄してから、項目の描画の材料を解放する
         drop(menu);
         // メニューの表示中に保留した処理（失敗の通知など）を、閉じた後の起床で行わせる
-        let _ = PostMessageW(Some(hwnd), WM_APP_WAKE, WPARAM(0), LPARAM(0));
+        post_wake(hwnd);
         match row_command(command, &spec) {
             // 名前はメニューが閉じた後にダイアログで聞く（`menu_open` は下りている）
             Some(RowCommand::Rename) => rename_pinned_row(hwnd, ctx, target),
@@ -289,17 +308,17 @@ pub(super) unsafe fn show_tree_menu(hwnd: HWND, ctx: &WindowCtx, tree: HWND, lpa
         if by_mouse {
             // メニューの間にツリーが作り直されたら、`set_tree` がこの表示対象の新しい項目へ付け直す
             ctx.tree_hilite.set(Some(source));
-            SendMessageW(tree, TVM_SELECTITEM, Some(WPARAM(TVGN_DROPHILITE as usize)), Some(LPARAM(item.0)));
+            select_tree_item(tree, TVGN_DROPHILITE, item);
         }
         let command = track_menu(hwnd, ctx, &menu, point);
         // 強調を外す（今の項目がどれでも、外すだけなので古いハンドルは使わない）
         if by_mouse {
             ctx.tree_hilite.set(None);
-            SendMessageW(tree, TVM_SELECTITEM, Some(WPARAM(TVGN_DROPHILITE as usize)), Some(LPARAM(0)));
+            select_tree_item(tree, TVGN_DROPHILITE, HTREEITEM(0));
         }
         drop(menu);
         // メニューの表示中に保留した処理（失敗の通知など）を、閉じた後の起床で行わせる
-        let _ = PostMessageW(Some(hwnd), WM_APP_WAKE, WPARAM(0), LPARAM(0));
+        post_wake(hwnd);
         match (command, &spec) {
             (TREE_MENU_CLEAR_HISTORY, TreeMenu::History) => {
                 if confirm_clear_history(hwnd, ctx) {

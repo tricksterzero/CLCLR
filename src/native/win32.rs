@@ -29,3 +29,8 @@ pub(super) fn command_id_and_code(wparam: WPARAM) -> (i32, u32) {
 pub(super) fn mouse_point(lparam: LPARAM) -> (i32, i32) {
     ((lparam.0 & 0xFFFF) as u16 as i16 as i32, ((lparam.0 >> 16) & 0xFFFF) as u16 as i16 as i32)
 }
+
+/// 座標を lParam に詰める（`mouse_point` の逆。x が下位、y が上位の 16 ビット）。
+pub(super) fn point_lparam(x: i32, y: i32) -> LPARAM {
+    LPARAM(((y as u16 as u32) << 16 | x as u16 as u32) as isize)
+}

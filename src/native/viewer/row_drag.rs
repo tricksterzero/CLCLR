@@ -142,8 +142,7 @@ pub(super) unsafe fn drop_mark_at(hwnd: HWND, ctx: &WindowCtx, drag: &RowDrag, p
             let index = SendMessageW(list, LVM_HITTEST, Some(WPARAM(0)), Some(LPARAM(&mut hit as *mut _ as isize))).0;
             let hit = match usize::try_from(index) {
                 Ok(index) => {
-                    let mut rc = RECT { left: LVIR_BOUNDS as i32, ..Default::default() };
-                    SendMessageW(list, LVM_GETITEMRECT, Some(WPARAM(index)), Some(LPARAM(&mut rc as *mut _ as isize)));
+                    let rc = list_item_rect(list, index);
                     Some((index, p.y - rc.top, (rc.bottom - rc.top).max(1)))
                 }
                 Err(_) => None,
@@ -205,8 +204,8 @@ pub(super) unsafe fn refresh_drop_mark(hwnd: HWND, ctx: &WindowCtx, mark: Option
                 let Ok(tree) = GetDlgItem(Some(hwnd), ID_TREE) else {
                     return;
                 };
-                let item = if on { find_tree_item(ctx, tree, Source::Pinned(folder)).map_or(0, |i| i.0) } else { 0 };
-                SendMessageW(tree, TVM_SELECTITEM, Some(WPARAM(TVGN_DROPHILITE as usize)), Some(LPARAM(item)));
+                let item = if on { find_tree_item(ctx, tree, Source::Pinned(folder)) } else { None };
+                select_tree_item(tree, TVGN_DROPHILITE, item.unwrap_or(HTREEITEM(0)));
             }
         }
     }

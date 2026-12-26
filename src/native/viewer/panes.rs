@@ -118,6 +118,26 @@ pub(super) fn current_layout(hwnd: HWND) -> Option<PaneLayout> {
     Some(compute_layout(rc.right, rc.bottom, search_h, dpi, tree_width, preview_height))
 }
 
+/// クライアント座標の点が境目の上なら、そのドラッグを始める（ウィンドウがマウスを捕まえる）。始めたかを返す。
+pub(super) fn begin_splitter_drag(hwnd: HWND, ctx: &WindowCtx, x: i32, y: i32) -> bool {
+    let Some(pane) = current_layout(hwnd) else {
+        return false;
+    };
+    let Some(splitter) = splitter_at(&pane, x, y) else {
+        return false;
+    };
+    let offset = match splitter {
+        Splitter::Vertical => x - pane.vertical_bar.left,
+        Splitter::Horizontal => y - pane.horizontal_bar.top,
+    };
+    ctx.drag.set(Some(Drag { splitter, offset }));
+    unsafe {
+        SetCapture(hwnd);
+    }
+    set_splitter_cursor(splitter);
+    true
+}
+
 /// ドラッグ中の境目を、マウスの位置（クライアント座標）に合わせて動かす。動かした境目の大きさは、
 /// 最小値で制限したものを 96 DPI 基準で覚える（ウィンドウを狭めて表示の上で縮めた分は覚えない）。
 pub(super) fn drag_to(hwnd: HWND, ctx: &WindowCtx, drag: Drag, x: i32, y: i32) {

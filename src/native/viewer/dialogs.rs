@@ -19,9 +19,7 @@ pub(super) unsafe extern "system" fn confirm_callback(
             ctx.dialog.set(dialog.0 as isize);
             ctx.dialog_opening.set(false);
             if ctx.dialog_cancel.replace(false) {
-                unsafe {
-                    SendMessageW(dialog, TDM_CLICK_BUTTON.0 as u32, Some(WPARAM(IDCANCEL.0 as usize)), Some(LPARAM(0)));
-                }
+                unsafe { cancel_dialog(dialog, DialogKind::Task) };
             }
         }
         TDN_DESTROYED => ctx.dialog.set(0),
@@ -75,9 +73,7 @@ fn track_dialog<R>(hwnd: HWND, ctx: &WindowCtx, kind: DialogKind, open: impl FnO
     ctx.dialog_opening.set(false);
     ctx.dialog_cancel.set(false);
     ctx.dialog.set(0);
-    unsafe {
-        let _ = PostMessageW(Some(hwnd), WM_APP_WAKE, WPARAM(0), LPARAM(0));
-    }
+    post_wake(hwnd);
     result
 }
 
@@ -125,12 +121,11 @@ pub(super) fn show_about(hwnd: HWND, ctx: &WindowCtx) {
     let name = HSTRING::from(crate::APP_DISPLAY_NAME);
     let content = HSTRING::from(about_content());
     let config = TASKDIALOGCONFIG {
-        // アイコンは exe のリソースのアプリのアイコン（`res/app.rc` の ID 1）を、TaskDialog が DPI に合わせて読む
+        // アイコンは exe のリソースのアプリのアイコンを、TaskDialog が DPI に合わせて読む
         hInstance: unsafe { GetModuleHandleW(None) }.map(Into::into).unwrap_or_default(),
         dwCommonButtons: TDCBF_CLOSE_BUTTON,
         pszWindowTitle: w!("バージョン情報"),
-        // リソースの ID 1（MAKEINTRESOURCE(1)。指す先の無い整数のアドレス）
-        Anonymous1: TASKDIALOGCONFIG_0 { pszMainIcon: PCWSTR(std::ptr::without_provenance(1)) },
+        Anonymous1: TASKDIALOGCONFIG_0 { pszMainIcon: APP_ICON_RESOURCE },
         pszMainInstruction: PCWSTR(name.as_ptr()),
         pszContent: PCWSTR(content.as_ptr()),
         // 1行では TaskDialog の幅に入らず途中で折り返すので、区切りのよいところで2行に分ける（実機で確認）

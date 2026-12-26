@@ -97,7 +97,7 @@ use crate::native::model::{
     EntryKind, HISTORY_LABEL, Row, RowCommand, RowMenu, RowTarget, Source, ToolCommand, TreeCommand, TreeMenu,
     TreeNode, delete_folder_message, index_of, readable_bytes,
 };
-use crate::native::win32::{command_id_and_code, mouse_point, wide, window_text};
+use crate::native::win32::{command_id_and_code, mouse_point, point_lparam, wide, window_text};
 use crate::store::Direction;
 use crate::tools::text::TextTransform;
 
@@ -114,8 +114,8 @@ use self::menus::*;
 use self::panes::*;
 use self::row_drag::*;
 
-/// 他スレッドからの起床要求。受けたら `ViewerHandler::on_wake` を呼ぶ。
-pub const WM_APP_WAKE: u32 = WM_APP + 1;
+/// 起床の要求（`post_wake`）。受けたら `ViewerHandler::on_wake` を呼ぶ。
+const WM_APP_WAKE: u32 = WM_APP + 1;
 /// 二重起動した側のプロセスからの表示要求（`request_show_existing`）。
 pub const WM_APP_SHOW_REQUEST: u32 = WM_APP + 2;
 /// 画像の読み込みスレッドから結果が届いた（`ViewerWindow::image_notifier`）。
@@ -160,6 +160,9 @@ const IMAGE_CLASS_NAME: PCWSTR = w!("CLCLR_ImagePreview");
 /// ビューアのウィンドウのクラス名。二重起動時に既存のウィンドウを探すのにも使う（タイトルで探すと、
 /// 同じ名前のフォルダを開いているエクスプローラーのウィンドウに当たるため、クラス名で探す）。
 pub const CLASS_NAME: PCWSTR = w!("CLCLR_Viewer");
+
+/// アプリのアイコンのリソース（`res/app.rc` の ID 1。MAKEINTRESOURCE(1) と同じで、指す先の無い整数のアドレス）。
+const APP_ICON_RESOURCE: PCWSTR = PCWSTR(std::ptr::without_provenance(1));
 
 const ID_TREE: i32 = 100;
 const ID_LIST: i32 = 101;
@@ -309,9 +312,7 @@ fn load_app_icon(size: i32) -> HICON {
         let Ok(module) = GetModuleHandleW(None) else {
             return HICON::default();
         };
-        // リソースの ID 1（MAKEINTRESOURCE(1)。指す先の無い整数のアドレス）
-        LoadIconWithScaleDown(Some(module.into()), PCWSTR(std::ptr::without_provenance(1)), size, size)
-            .unwrap_or_default()
+        LoadIconWithScaleDown(Some(module.into()), APP_ICON_RESOURCE, size, size).unwrap_or_default()
     }
 }
 
@@ -411,9 +412,14 @@ pub struct Waker(isize);
 
 impl Waker {
     pub fn wake(&self) {
-        unsafe {
-            let _ = PostMessageW(Some(HWND(self.0 as *mut _)), WM_APP_WAKE, WPARAM(0), LPARAM(0));
-        }
+        post_wake(HWND(self.0 as *mut _));
+    }
+}
+
+/// ビューアのウィンドウを起こす（`WM_APP_WAKE` を投げる。`ViewerHandler::on_wake` は、今の処理から戻った後に呼ばれる）。
+pub fn post_wake(hwnd: HWND) {
+    unsafe {
+        let _ = PostMessageW(Some(hwnd), WM_APP_WAKE, WPARAM(0), LPARAM(0));
     }
 }
 
@@ -1468,10 +1474,10 @@ fn rebuild_tree_now(ctx: &WindowCtx, tree: HWND, nodes: &[TreeNode], selected: S
         SendMessageW(tree, TVM_DELETEITEM, Some(WPARAM(0)), Some(LPARAM(TVI_ROOT.0)));
         insert_tree_nodes(&mut insert, TVI_ROOT, nodes);
         if let Some(item) = insert.to_select {
-            SendMessageW(tree, TVM_SELECTITEM, Some(WPARAM(TVGN_CARET as usize)), Some(LPARAM(item.0)));
+            select_tree_item(tree, TVGN_CARET, item);
         }
         if let Some(item) = insert.to_hilite {
-            SendMessageW(tree, TVM_SELECTITEM, Some(WPARAM(TVGN_DROPHILITE as usize)), Some(LPARAM(item.0)));
+            select_tree_item(tree, TVGN_DROPHILITE, item);
         }
     }
     ctx.history_item.set(insert.history_item.map_or(0, |item| item.0));
@@ -1480,6 +1486,33 @@ fn rebuild_tree_now(ctx: &WindowCtx, tree: HWND, nodes: &[TreeNode], selected: S
 /// ツリーの `from` から `flag`（`TVGN_*`）で辿った項目（無ければ 0）。`TVGN_ROOT`・`TVGN_CARET` では `from` を使わない。
 unsafe fn tree_next_item(tree: HWND, flag: u32, from: HTREEITEM) -> HTREEITEM {
     HTREEITEM(unsafe { SendMessageW(tree, TVM_GETNEXTITEM, Some(WPARAM(flag as usize)), Some(LPARAM(from.0))).0 })
+}
+
+/// ツリーの `item` を選ぶ（`flag` が `TVGN_CARET`）・強調する（`TVGN_DROPHILITE`。0 なら強調を外す）。
+unsafe fn select_tree_item(tree: HWND, flag: u32, item: HTREEITEM) {
+    unsafe {
+        SendMessageW(tree, TVM_SELECTITEM, Some(WPARAM(flag as usize)), Some(LPARAM(item.0)));
+    }
+}
+
+/// ツリーの `parent` の子の末尾に項目を挿入し、その項目を返す（失敗したら 0）。
+unsafe fn insert_tree_item(tree: HWND, parent: HTREEITEM, text: &str, image: i32, lparam: usize) -> HTREEITEM {
+    let mut text = wide(text);
+    let insert = TVINSERTSTRUCTW {
+        hParent: parent,
+        hInsertAfter: TVI_LAST,
+        Anonymous: TVINSERTSTRUCTW_0 {
+            item: TVITEMW {
+                mask: TVIF_TEXT | TVIF_PARAM | TVIF_IMAGE | TVIF_SELECTEDIMAGE,
+                pszText: PWSTR(text.as_mut_ptr()),
+                iImage: image,
+                iSelectedImage: image,
+                lParam: LPARAM(lparam as isize),
+                ..Default::default()
+            },
+        },
+    };
+    HTREEITEM(unsafe { SendMessageW(tree, TVM_INSERTITEMW, None, Some(LPARAM(&insert as *const _ as isize))).0 })
 }
 
 /// ツリーの `source` の項目（今のツリーを深さ優先で探す）。
@@ -1546,25 +1579,8 @@ unsafe fn begin_edit(hwnd: HWND, ctx: &WindowCtx, target: EditTarget) {
             EditTarget::Rename { id } => find_tree_item(ctx, tree, Source::Pinned(Some(id))),
             EditTarget::Create { parent } => {
                 find_tree_item(ctx, tree, Source::Pinned(parent)).and_then(|parent_item| {
-                    let mut text = wide(NEW_FOLDER_LABEL);
                     let image = tree_image(Source::Pinned(Some(Uuid::nil())));
-                    let insert = TVINSERTSTRUCTW {
-                        hParent: parent_item,
-                        hInsertAfter: TVI_LAST,
-                        Anonymous: TVINSERTSTRUCTW_0 {
-                            item: TVITEMW {
-                                mask: TVIF_TEXT | TVIF_PARAM | TVIF_IMAGE | TVIF_SELECTEDIMAGE,
-                                pszText: PWSTR(text.as_mut_ptr()),
-                                iImage: image,
-                                iSelectedImage: image,
-                                lParam: LPARAM(TEMP_TOKEN as isize),
-                                ..Default::default()
-                            },
-                        },
-                    };
-                    let temp = HTREEITEM(
-                        SendMessageW(tree, TVM_INSERTITEMW, None, Some(LPARAM(&insert as *const _ as isize))).0,
-                    );
+                    let temp = insert_tree_item(tree, parent_item, NEW_FOLDER_LABEL, image, TEMP_TOKEN);
                     if temp.0 == 0 {
                         return None;
                     }
@@ -1690,7 +1706,7 @@ unsafe fn complete_edit(hwnd: HWND, ctx: &WindowCtx) {
             Some((nodes, _)) => rebuild_tree_now(ctx, tree, nodes, chosen),
             None => {
                 if let Some(item) = find_tree_item(ctx, tree, chosen) {
-                    SendMessageW(tree, TVM_SELECTITEM, Some(WPARAM(TVGN_CARET as usize)), Some(LPARAM(item.0)));
+                    select_tree_item(tree, TVGN_CARET, item);
                 }
             }
         }
@@ -1710,7 +1726,7 @@ unsafe fn complete_edit(hwnd: HWND, ctx: &WindowCtx) {
                 handler.on_tree_command(hwnd, command);
             }
         }
-        let _ = PostMessageW(Some(hwnd), WM_APP_WAKE, WPARAM(0), LPARAM(0));
+        post_wake(hwnd);
     }
 }
 
@@ -1746,26 +1762,9 @@ struct TreeInsert {
 /// `collect_tokens` と同じ順（深さ優先）で挿入し、lParam にその順の添字を置く。
 unsafe fn insert_tree_nodes(state: &mut TreeInsert, parent: HTREEITEM, nodes: &[TreeNode]) {
     for node in nodes {
-        let mut text = wide(tree_label(node, state.history_count));
-        let image = tree_image(node.source);
-        let insert = TVINSERTSTRUCTW {
-            hParent: parent,
-            hInsertAfter: TVI_LAST,
-            Anonymous: TVINSERTSTRUCTW_0 {
-                item: TVITEMW {
-                    mask: TVIF_TEXT | TVIF_PARAM | TVIF_IMAGE | TVIF_SELECTEDIMAGE,
-                    pszText: PWSTR(text.as_mut_ptr()),
-                    iImage: image,
-                    iSelectedImage: image,
-                    lParam: LPARAM(state.next_token as isize),
-                    ..Default::default()
-                },
-            },
-        };
+        let text = tree_label(node, state.history_count);
+        let item = unsafe { insert_tree_item(state.tree, parent, &text, tree_image(node.source), state.next_token) };
         state.next_token += 1;
-        let item = unsafe {
-            HTREEITEM(SendMessageW(state.tree, TVM_INSERTITEMW, None, Some(LPARAM(&insert as *const _ as isize))).0)
-        };
         if node.source == state.selected {
             state.to_select = Some(item);
         }
@@ -1777,7 +1776,7 @@ unsafe fn insert_tree_nodes(state: &mut TreeInsert, parent: HTREEITEM, nodes: &[
         }
         unsafe {
             insert_tree_nodes(state, item, &node.children);
-            SendMessageW(state.tree, TVM_EXPAND, Some(WPARAM(TVE_EXPAND.0 as usize)), Some(LPARAM(item.0 as isize)));
+            SendMessageW(state.tree, TVM_EXPAND, Some(WPARAM(TVE_EXPAND.0 as usize)), Some(LPARAM(item.0)));
         }
     }
 }
@@ -1787,6 +1786,15 @@ fn selected_index(list: HWND) -> Option<usize> {
         SendMessageW(list, LVM_GETNEXTITEM, Some(WPARAM(usize::MAX)), Some(LPARAM(LVNI_SELECTED as isize))).0
     };
     (i >= 0).then_some(i as usize)
+}
+
+/// 一覧の `index` の行全体の矩形（一覧のクライアント座標）。
+fn list_item_rect(list: HWND, index: usize) -> RECT {
+    let mut rc = RECT { left: LVIR_BOUNDS as i32, ..Default::default() };
+    unsafe {
+        SendMessageW(list, LVM_GETITEMRECT, Some(WPARAM(index)), Some(LPARAM(&mut rc as *mut _ as isize)));
+    }
+    rc
 }
 
 /// `index` = -1 は全項目。
@@ -2062,9 +2070,9 @@ unsafe extern "system" fn tree_subclass_proc(
                     if pressed.is_some_and(|source| source.is_some() && source == released) {
                         let mut screen = POINT { x, y };
                         let _ = ClientToScreen(hwnd, &mut screen);
-                        let at = ((screen.y as u16 as u32) << 16 | screen.x as u16 as u32) as isize;
+                        let at = point_lparam(screen.x, screen.y);
                         if let Ok(parent) = GetParent(hwnd) {
-                            SendMessageW(parent, WM_CONTEXTMENU, Some(WPARAM(hwnd.0 as usize)), Some(LPARAM(at)));
+                            SendMessageW(parent, WM_CONTEXTMENU, Some(WPARAM(hwnd.0 as usize)), Some(at));
                         }
                     }
                 }
@@ -2437,7 +2445,7 @@ fn open_folder(hwnd: HWND, ctx: &WindowCtx, id: Uuid) {
     };
     unsafe {
         if let Some(item) = find_tree_item(ctx, tree, Source::Pinned(Some(id))) {
-            SendMessageW(tree, TVM_SELECTITEM, Some(WPARAM(TVGN_CARET as usize)), Some(LPARAM(item.0)));
+            select_tree_item(tree, TVGN_CARET, item);
             SendMessageW(tree, TVM_ENSUREVISIBLE, None, Some(LPARAM(item.0)));
         }
     }
@@ -2628,20 +2636,16 @@ unsafe fn on_command(hwnd: HWND, wparam: WPARAM, lparam: LPARAM) -> Option<LRESU
             && code <= 1
             && let Some(ctx) = ctx_ref(hwnd)
         {
-            let tool = match id as u16 {
-                CMD_FIND => {
-                    focus_search(hwnd);
-                    return Some(LRESULT(0));
-                }
-                CMD_MOVE_UP | CMD_MOVE_DOWN => {
-                    let direction = if id as u16 == CMD_MOVE_UP { Direction::Up } else { Direction::Down };
-                    reorder_selected_row(hwnd, ctx, direction);
-                    return Some(LRESULT(0));
-                }
-                CMD_ABOUT => {
-                    show_about(hwnd, ctx);
-                    return Some(LRESULT(0));
-                }
+            let report = |tool: ToolCommand| {
+                let handler = Rc::clone(&ctx.handler);
+                handler.on_tool_command(hwnd, tool);
+            };
+            let mut handled = true;
+            match id as u16 {
+                CMD_FIND => focus_search(hwnd),
+                CMD_MOVE_UP => reorder_selected_row(hwnd, ctx, Direction::Up),
+                CMD_MOVE_DOWN => reorder_selected_row(hwnd, ctx, Direction::Down),
+                CMD_ABOUT => show_about(hwnd, ctx),
                 CMD_SETTINGS => {
                     // メニュー・ダイアログの表示中は開かない（設定画面はモードレスで、ほかのモーダルの
                     // 中から開くと、そのモーダルの間も操作できてしまうため）
@@ -2649,20 +2653,18 @@ unsafe fn on_command(hwnd: HWND, wparam: WPARAM, lparam: LPARAM) -> Option<LRESU
                         let handler = Rc::clone(&ctx.handler);
                         handler.on_open_settings(hwnd);
                     }
-                    return Some(LRESULT(0));
                 }
-                CMD_CLEAR_HISTORY => confirm_clear_history(hwnd, ctx).then_some(ToolCommand::ClearHistory),
-                CMD_CLEAR_CLIPBOARD => Some(ToolCommand::ClearClipboard),
-                CMD_CHECK_DATA => Some(ToolCommand::CheckData),
-                CMD_TOPMOST => Some(ToolCommand::ToggleTopmost),
-                _ => None,
-            };
-            if let Some(tool) = tool {
-                let handler = Rc::clone(&ctx.handler);
-                handler.on_tool_command(hwnd, tool);
-                return Some(LRESULT(0));
+                CMD_CLEAR_HISTORY => {
+                    if confirm_clear_history(hwnd, ctx) {
+                        report(ToolCommand::ClearHistory);
+                    }
+                }
+                CMD_CLEAR_CLIPBOARD => report(ToolCommand::ClearClipboard),
+                CMD_CHECK_DATA => report(ToolCommand::CheckData),
+                CMD_TOPMOST => report(ToolCommand::ToggleTopmost),
+                _ => handled = false,
             }
-            if id as u16 == CMD_CLEAR_HISTORY {
+            if handled {
                 return Some(LRESULT(0));
             }
         }
@@ -2716,6 +2718,52 @@ unsafe fn on_command(hwnd: HWND, wparam: WPARAM, lparam: LPARAM) -> Option<LRESU
     }
 }
 
+/// `WM_ACTIVATE`: 非アクティブになるときにフォーカスのあった子コントロールを覚え、アクティブに戻ったときに戻す
+/// （Alt+Tab などで戻ったとき、キー操作がそのまま続けられるように）。フォーカスを戻したら true を返し、
+/// 既定の処理へは渡さない。最小化からの復元中（HIWORD が 0 でない）は既定の処理に任せる。
+fn keep_focus_across_activation(hwnd: HWND, ctx: &WindowCtx, wparam: WPARAM) -> bool {
+    unsafe {
+        if (wparam.0 & 0xFFFF) as u32 == WA_INACTIVE {
+            let focus = GetFocus();
+            if !focus.is_invalid() && IsChild(hwnd, focus).as_bool() {
+                ctx.last_focus.set(focus.0 as isize);
+            }
+        } else if (wparam.0 >> 16) & 0xFFFF == 0 && ctx.last_focus.get() != 0 {
+            let saved = HWND(ctx.last_focus.get() as *mut _);
+            if IsWindow(Some(saved)).as_bool() && IsChild(hwnd, saved).as_bool() {
+                let _ = SetFocus(Some(saved));
+                return true;
+            }
+        }
+        false
+    }
+}
+
+/// `WM_DPICHANGED`（別のモニターへの移動・表示倍率の変更）: フォントと寸法を `dpi` で作り直し、Windows が勧める
+/// 位置と大きさ（`suggested`）へ動かす（Microsoft Learn の WM_DPICHANGED の説明どおり）。
+fn on_dpi_changed(hwnd: HWND, ctx: &WindowCtx, dpi: u32, suggested: &RECT) {
+    unsafe {
+        // ドラッグ中なら終える（押した位置のずれは古い DPI の px のため）
+        if ctx.drag.take().is_some() {
+            let _ = ReleaseCapture();
+        }
+        apply_dpi(hwnd, ctx, dpi);
+        // メニューバーのドロップダウンも新しい DPI で作り直す（表示中なら閉じた後に）
+        rebuild_menu_bar(hwnd, ctx, dpi);
+        let _ = SetWindowPos(
+            hwnd,
+            None,
+            suggested.left,
+            suggested.top,
+            suggested.right - suggested.left,
+            suggested.bottom - suggested.top,
+            SWP_NOZORDER | SWP_NOACTIVATE,
+        );
+    }
+    let handler = Rc::clone(&ctx.handler);
+    handler.on_metrics_changed(hwnd);
+}
+
 unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     unsafe {
         // 終了の後片付け中（`begin_teardown`）は、アプリの処理を呼ばない。`WM_CLOSE` は既定の処理が
@@ -2766,22 +2814,8 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
             // 境目を押したらマウスを捕まえてドラッグを始める（子コントロールの上の押下はここへ来ない）
             WM_LBUTTONDOWN => {
                 let (x, y) = mouse_point(lparam);
-                if let (Some(ctx), Some(pane)) = (ctx_ref(hwnd), current_layout(hwnd)) {
-                    let drag = match splitter_at(&pane, x, y) {
-                        Some(Splitter::Vertical) => {
-                            Some(Drag { splitter: Splitter::Vertical, offset: x - pane.vertical_bar.left })
-                        }
-                        Some(Splitter::Horizontal) => {
-                            Some(Drag { splitter: Splitter::Horizontal, offset: y - pane.horizontal_bar.top })
-                        }
-                        None => None,
-                    };
-                    if let Some(drag) = drag {
-                        ctx.drag.set(Some(drag));
-                        SetCapture(hwnd);
-                        set_splitter_cursor(drag.splitter);
-                        return LRESULT(0);
-                    }
+                if ctx_ref(hwnd).is_some_and(|ctx| begin_splitter_drag(hwnd, ctx, x, y)) {
+                    return LRESULT(0);
                 }
                 DefWindowProcW(hwnd, msg, wparam, lparam)
             }
@@ -2862,7 +2896,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
                 if let Some(ctx) = ctx_ref(hwnd) {
                     ctx.menu_open.set(false);
                     // メニューの表示中に保留した処理（失敗の通知など）を、閉じた後の起床で行わせる
-                    let _ = PostMessageW(Some(hwnd), WM_APP_WAKE, WPARAM(0), LPARAM(0));
+                    post_wake(hwnd);
                 }
                 LRESULT(0)
             }
@@ -2922,23 +2956,9 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
                 }
                 DefWindowProcW(hwnd, msg, wparam, lparam)
             }
-            // 非アクティブになるときにフォーカスのあった子コントロールを覚え、アクティブに戻った
-            // ときに戻す（Alt+Tab などで戻ったとき、キー操作がそのまま続けられるように）。
-            // 最小化からの復元中（HIWORD が 0 でない）は既定の処理に任せる
             WM_ACTIVATE => {
-                if let Some(ctx) = ctx_ref(hwnd) {
-                    if (wparam.0 & 0xFFFF) as u32 == WA_INACTIVE {
-                        let focus = GetFocus();
-                        if !focus.is_invalid() && IsChild(hwnd, focus).as_bool() {
-                            ctx.last_focus.set(focus.0 as isize);
-                        }
-                    } else if (wparam.0 >> 16) & 0xFFFF == 0 && ctx.last_focus.get() != 0 {
-                        let saved = HWND(ctx.last_focus.get() as *mut _);
-                        if IsWindow(Some(saved)).as_bool() && IsChild(hwnd, saved).as_bool() {
-                            let _ = SetFocus(Some(saved));
-                            return LRESULT(0);
-                        }
-                    }
+                if ctx_ref(hwnd).is_some_and(|ctx| keep_focus_across_activation(hwnd, ctx, wparam)) {
+                    return LRESULT(0);
                 }
                 DefWindowProcW(hwnd, msg, wparam, lparam)
             }
@@ -3023,20 +3043,8 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
             // 一覧・ツリーの右クリック・Shift+F10・アプリケーションキー（コントロールの既定の処理が親へ回す）
             WM_CONTEXTMENU => {
                 let from = HWND(wparam.0 as *mut _);
-                if let Some(ctx) = ctx_ref(hwnd) {
-                    if GetDlgItem(Some(hwnd), ID_LIST).is_ok_and(|list| from == list) {
-                        // ツリーで押したまま一覧の上で離した分がここへ来たら（ツリーがマウスを捕まえ
-                        // 損ねた場合）、一覧の右クリックとして扱わない。キーボード（-1, -1）は扱う
-                        if lparam.0 as u32 != u32::MAX && ctx.tree_rpress.take().is_some() {
-                            return LRESULT(0);
-                        }
-                        show_row_menu(hwnd, ctx, from, lparam);
-                        return LRESULT(0);
-                    }
-                    if GetDlgItem(Some(hwnd), ID_TREE).is_ok_and(|tree| from == tree) {
-                        show_tree_menu(hwnd, ctx, from, lparam);
-                        return LRESULT(0);
-                    }
+                if ctx_ref(hwnd).is_some_and(|ctx| show_context_menu(hwnd, ctx, from, lparam)) {
+                    return LRESULT(0);
                 }
                 DefWindowProcW(hwnd, msg, wparam, lparam)
             }
@@ -3085,30 +3093,9 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
                 }
                 DefWindowProcW(hwnd, msg, wparam, lparam)
             }
-            // 別のモニターへの移動・表示倍率の変更。フォントと寸法を作り直し、Windows が勧める
-            // 位置と大きさへ動かす（Microsoft Learn の WM_DPICHANGED の説明どおり）
             WM_DPICHANGED => {
                 if let Some(ctx) = ctx_ref(hwnd) {
-                    // ドラッグ中なら終える（押した位置のずれは古い DPI の px のため）
-                    if ctx.drag.take().is_some() {
-                        let _ = ReleaseCapture();
-                    }
-                    let dpi = (wparam.0 & 0xFFFF) as u32;
-                    apply_dpi(hwnd, ctx, dpi);
-                    // メニューバーのドロップダウンも新しい DPI で作り直す（表示中なら閉じた後に）
-                    rebuild_menu_bar(hwnd, ctx, dpi);
-                    let rc = &*(lparam.0 as *const RECT);
-                    let _ = SetWindowPos(
-                        hwnd,
-                        None,
-                        rc.left,
-                        rc.top,
-                        rc.right - rc.left,
-                        rc.bottom - rc.top,
-                        SWP_NOZORDER | SWP_NOACTIVATE,
-                    );
-                    let handler = Rc::clone(&ctx.handler);
-                    handler.on_metrics_changed(hwnd);
+                    on_dpi_changed(hwnd, ctx, (wparam.0 & 0xFFFF) as u32, &*(lparam.0 as *const RECT));
                 }
                 LRESULT(0)
             }
@@ -5864,7 +5851,7 @@ mod tests {
         // ダブルクリックも同じ（ツリーの選択は済んでいるので、選び直しでは伝わらない。一度「ピン留め」へ戻す）
         unsafe {
             if let Some(item) = find_tree_item(ctx, tree, Source::Pinned(None)) {
-                SendMessageW(tree, TVM_SELECTITEM, Some(WPARAM(TVGN_CARET as usize)), Some(LPARAM(item.0)));
+                select_tree_item(tree, TVGN_CARET, item);
             }
         }
         recorder.selected.borrow_mut().clear();
@@ -6394,7 +6381,7 @@ mod tests {
             window_with_folder_tree();
         let hwnd = window.hwnd();
         let select = |item: HTREEITEM| unsafe {
-            SendMessageW(tree, TVM_SELECTITEM, Some(WPARAM(TVGN_CARET as usize)), Some(LPARAM(item.0)));
+            select_tree_item(tree, TVGN_CARET, item);
         };
         let on_list = list_row_point(&window, 2, 0.9);
         let to_h = tree_item_point(&window, tree, h_item);
@@ -6486,7 +6473,7 @@ mod tests {
         // ツリーの F2 が名前の編集を始められるよう、ツリーではフォルダを選んでおく
         unsafe {
             let item = find_tree_item(ctx, tree, Source::Pinned(Some(folder))).unwrap();
-            SendMessageW(tree, TVM_SELECTITEM, Some(WPARAM(TVGN_CARET as usize)), Some(LPARAM(item.0)));
+            select_tree_item(tree, TVGN_CARET, item);
         }
         recorder.selected.borrow_mut().clear();
         let press = |target: HWND, vk: u16| unsafe {
@@ -6549,7 +6536,7 @@ mod tests {
         let ctx = unsafe { ctx_ref(hwnd) }.unwrap();
         let select_tree = |source: Source| unsafe {
             let item = find_tree_item(ctx, tree, source).unwrap();
-            SendMessageW(tree, TVM_SELECTITEM, Some(WPARAM(TVGN_CARET as usize)), Some(LPARAM(item.0)));
+            select_tree_item(tree, TVGN_CARET, item);
         };
         // フォルダの行の中央（落とせればそのフォルダの中）
         let on_folder_row = list_row_point(&window, 0, 0.5);

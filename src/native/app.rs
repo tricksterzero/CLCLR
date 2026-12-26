@@ -23,8 +23,8 @@ use std::sync::{Arc, RwLock};
 use std::time::Duration;
 
 use uuid::Uuid;
-use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
-use windows::Win32::UI::WindowsAndMessaging::{MB_ICONWARNING, MB_OK, MessageBoxW, PostMessageW, PostQuitMessage};
+use windows::Win32::Foundation::HWND;
+use windows::Win32::UI::WindowsAndMessaging::{MB_ICONWARNING, MB_OK, MessageBoxW, PostQuitMessage};
 use windows::core::HSTRING;
 
 use crate::busy::BusyGuard;
@@ -489,9 +489,7 @@ impl App {
         }
         self.queue_settings_failure(messages.join("\n"));
         // 反映は設定画面の OK の中で呼ばれる。メッセージボックスはそこでは出さず、次の起床で出す
-        unsafe {
-            let _ = PostMessageW(Some(hwnd), viewer::WM_APP_WAKE, WPARAM(0), LPARAM(0));
-        }
+        viewer::post_wake(hwnd);
     }
 
     /// 設定の反映・保存の失敗を、通知の列の最後に積む（出すのは `show_pending_failures`）。
@@ -1195,9 +1193,7 @@ impl ViewerHandler for App {
         }
         // 隠している間に残した通知を出す（ここは `WM_SHOWWINDOW` の中なので、モーダルは起きた後に出す）
         if !self.notifier.borrow().pending.is_empty() {
-            unsafe {
-                let _ = PostMessageW(Some(hwnd), viewer::WM_APP_WAKE, WPARAM(0), LPARAM(0));
-            }
+            viewer::post_wake(hwnd);
         }
         // ビューアと一緒に隠した設定画面を戻す（編集中の内容のまま。終了の要求の後は出さない）
         if let Some(window) = self.settings.borrow().as_ref() {
@@ -3042,6 +3038,7 @@ mod tests {
     ///   `close_settings` で破棄する
     #[test]
     fn reentry_during_settings_ok_keeps_settings_window_safe() {
+        use windows::Win32::Foundation::{LPARAM, WPARAM};
         use windows::Win32::UI::WindowsAndMessaging::{
             BM_SETCHECK, GetDlgItem, IDCANCEL, IDOK, IsWindow, IsWindowVisible, SendMessageW, WM_COMMAND,
         };
