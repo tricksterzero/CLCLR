@@ -459,11 +459,16 @@ pub(super) const DWLP_USER: WINDOW_LONG_PTR_INDEX = WINDOW_LONG_PTR_INDEX((2 * s
 /// メニューに出すのは先頭の 50 文字まで。
 pub(super) const NAME_MAX_LEN: usize = 256;
 
+/// 名前の変更のダイアログの、フォルダのときの説明（項目のときの説明は `res/rename.rc` にある）。
+pub(super) const FOLDER_NAME_NOTE: &str = "空にすると、名前は変わりません。";
+
 /// 名前の変更のダイアログの状態（`DialogBoxParamW` の `dwInitParam` で渡し、`DWLP_USER` に置く。モーダルの
 /// 呼び出しが戻るまで生きている）。
 pub(super) struct NameDialog<'a> {
     ctx: &'a WindowCtx,
     initial: &'a str,
+    /// 空にしたときの動きの説明（`None` ならリソースにある項目用の説明のまま）
+    note: Option<&'a str>,
     /// 「OK」で閉じたときの入力
     result: Option<String>,
 }
@@ -481,7 +486,7 @@ pub(super) fn rename_pinned_row(hwnd: HWND, ctx: &WindowCtx, target: RowTarget) 
         let Some(TreeMenu::PinnedFolder { title, .. }) = handler.tree_menu(Source::Pinned(Some(target.id))) else {
             return;
         };
-        if let Some(name) = ask_name(hwnd, ctx, &title) {
+        if let Some(name) = ask_name(hwnd, ctx, &title, Some(FOLDER_NAME_NOTE)) {
             let title = name.trim().to_string();
             if !title.is_empty() {
                 handler.on_tree_command(hwnd, TreeCommand::RenameFolder { id: target.id, title });
@@ -492,16 +497,17 @@ pub(super) fn rename_pinned_row(hwnd: HWND, ctx: &WindowCtx, target: RowTarget) 
     let Some(current) = handler.pinned_title(target.id) else {
         return;
     };
-    if let Some(name) = ask_name(hwnd, ctx, current.as_deref().unwrap_or("")) {
+    if let Some(name) = ask_name(hwnd, ctx, current.as_deref().unwrap_or(""), None) {
         handler.on_rename_pinned(hwnd, target.id, name);
     }
 }
 
 /// 名前を聞くダイアログ（`IDD_RENAME`）を出し、「OK」で閉じたら入力を返す。表示中の追跡は TaskDialog と同じ
 /// （`track_dialog`）: 呼んでから `WM_INITDIALOG` までを開きかけとし、閉じる要求はキャンセルにする
-/// （`cancel_modal`）。閉じた後に追跡を解いて自分を起こす。
-pub(super) fn ask_name(hwnd: HWND, ctx: &WindowCtx, initial: &str) -> Option<String> {
-    let mut state = NameDialog { ctx, initial, result: None };
+/// （`cancel_modal`）。閉じた後に追跡を解いて自分を起こす。`initial` は入力欄に初めに入れる名前、`note` は空にしたときの
+/// 動きの説明（`NameDialog::note`）。
+pub(super) fn ask_name(hwnd: HWND, ctx: &WindowCtx, initial: &str, note: Option<&str>) -> Option<String> {
+    let mut state = NameDialog { ctx, initial, note, result: None };
     let pressed = track_dialog(hwnd, ctx, DialogKind::Input, || unsafe {
         DialogBoxParamW(
             GetModuleHandleW(None).ok().map(Into::into),
@@ -539,6 +545,9 @@ pub(super) unsafe extern "system" fn name_dialog_proc(dialog: HWND, msg: u32, wp
                     SendMessageW(edit, EM_LIMITTEXT, Some(WPARAM(NAME_MAX_LEN)), Some(LPARAM(0)));
                     let _ = SetWindowTextW(edit, &HSTRING::from(state.initial));
                     SendMessageW(edit, EM_SETSEL, Some(WPARAM(0)), Some(LPARAM(-1)));
+                }
+                if let Some(note) = state.note {
+                    let _ = SetDlgItemTextW(dialog, crate::native::settings::IDC_RENAME_NOTE, &HSTRING::from(note));
                 }
                 if ctx.dialog_cancel.replace(false) {
                     let _ = EndDialog(dialog, IDCANCEL.0 as isize);

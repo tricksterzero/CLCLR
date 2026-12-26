@@ -2004,6 +2004,11 @@ fn name_edit(hwnd: HWND) -> HWND {
     unsafe { GetDlgItem(Some(shown_dialog(hwnd)), crate::native::settings::IDC_RENAME_NAME).unwrap() }
 }
 
+/// 名前の変更のダイアログの説明（空にしたときの動き）。
+fn name_note(hwnd: HWND) -> String {
+    window_text(unsafe { GetDlgItem(Some(shown_dialog(hwnd)), crate::native::settings::IDC_RENAME_NOTE) }.unwrap())
+}
+
 /// 名前の変更のダイアログを、入力欄を `text` にして「OK」で閉じる。
 fn answer_name(hwnd: HWND, text: &str) {
     unsafe {
@@ -2022,16 +2027,16 @@ fn rename_dialog_reports_name_only_on_ok() {
     let hwnd = window.hwnd();
     *recorder.pinned_title.borrow_mut() = Some(Some("旧名".into()));
 
-    let seen = Rc::new(RefCell::new(String::new()));
+    let seen: Rc<RefCell<[String; 2]>> = Rc::default();
     let seen_in = Rc::clone(&seen);
     during_dialog(hwnd, move || {
         assert!(modal_is_open(hwnd), "名前の変更の表示中になっていない");
-        *seen_in.borrow_mut() = window_text(name_edit(hwnd));
+        *seen_in.borrow_mut() = [window_text(name_edit(hwnd)), name_note(hwnd)];
         answer_name(hwnd, "新名");
     });
     press_f2(&window);
     assert!(!finish_menu_test(), "「OK」で閉じなかった");
-    assert_eq!(seen.borrow().as_str(), "旧名");
+    assert_eq!(*seen.borrow(), ["旧名", "空にすると自動の名前（テキストの1行目）に戻ります。"]);
     assert_eq!(recorder.renamed.borrow().as_slice(), [(id, "新名".to_string())]);
     assert!(!modal_is_open(hwnd));
     let before = recorder.wakes.get();
@@ -2617,21 +2622,22 @@ fn deleting_folder_row_asks_for_confirmation() {
 }
 
 /// フォルダの行の F2 はフォルダの名前を聞き、前後の空白を除いて空でなければ名前の変更（`on_tree_command`）を
-/// 伝える。空なら伝えない。アイテムの名前の変更（`on_rename_pinned`）には来ない。
+/// 伝える。空なら伝えない。説明も、空にすると名前が変わらないことを書く。アイテムの名前の変更（`on_rename_pinned`）には
+/// 来ない。
 #[test]
 fn renaming_folder_row_reports_trimmed_name() {
     let _gui = crate::tray::lock_gui_resource_tests();
     let (window, recorder, [folder, ..]) = window_with_folder_row();
     let hwnd = window.hwnd();
-    let seen = Rc::new(RefCell::new(String::new()));
+    let seen: Rc<RefCell<[String; 2]>> = Rc::default();
     let seen_in = Rc::clone(&seen);
     during_dialog(hwnd, move || {
-        *seen_in.borrow_mut() = window_text(name_edit(hwnd));
+        *seen_in.borrow_mut() = [window_text(name_edit(hwnd)), name_note(hwnd)];
         answer_name(hwnd, " 新しい ");
     });
     press_f2(&window);
     assert!(!finish_menu_test(), "「OK」で閉じなかった");
-    assert_eq!(seen.borrow().as_str(), "f", "今の名前を入れていない");
+    assert_eq!(*seen.borrow(), ["f", FOLDER_NAME_NOTE], "今の名前か、フォルダ用の説明を入れていない");
     during_dialog(hwnd, move || answer_name(hwnd, "  "));
     press_f2(&window);
     assert!(!finish_menu_test());

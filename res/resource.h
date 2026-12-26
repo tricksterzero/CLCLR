@@ -102,3 +102,4 @@
 // ピン留めの名前の変更（ビューア）
 #define IDD_RENAME          300
 #define IDC_RENAME_NAME     3000
+#define IDC_RENAME_NOTE     3001
