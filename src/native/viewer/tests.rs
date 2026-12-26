@@ -1387,8 +1387,7 @@ fn menu_bar_dropdown_is_owner_drawn_and_mnemonics_resolve() {
 }
 
 /// DPI が変わるとメニューバーを作り直して付け替え、古いメニューバーは破棄する。「最前面に表示」の
-/// チェックは引き継ぐ。メニューの表示中は作り直さずに保留し、閉じた後の起床で行う。ウィンドウの破棄では、
-/// メニューバーを外してから破棄する。
+/// チェックは引き継ぐ。ウィンドウの破棄では、メニューバーを外してから破棄する。
 #[test]
 fn menu_bar_is_rebuilt_on_dpi_change_and_released_with_window() {
     use windows::Win32::UI::WindowsAndMessaging::{GetMenuState, GetSubMenu, IsMenu};
@@ -2274,7 +2273,7 @@ fn tree_menu_targets_clicked_item_without_changing_selection() {
     assert!(!finish_menu_test(), "キーボードから開いたメニューが閉じなかった");
     assert_eq!(recorder.tree_menu_requests.borrow().last(), Some(&Source::History));
 
-    // ハンドラが None を返す項目（階層表示のフォルダ・ピン留めの根）ではメニューを出さない
+    // ハンドラが None を返す項目（階層表示のフォルダ）ではメニューを出さない
     *recorder.tree_menu.borrow_mut() = None;
     assert_no_menu(hwnd, || tree_context_menu(hwnd, tree, on_folder.x, on_folder.y), "None なのにメニューを出した");
     assert_eq!(recorder.tree_menu_requests.borrow().len(), 3);

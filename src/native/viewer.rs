@@ -4,8 +4,8 @@
 //! `Waker` で `WM_APP_WAKE` を投げてこのウィンドウを起こすだけで、実際の処理は `ViewerHandler`
 //! （`native::app::App`）がメインスレッド上で行う。
 //!
-//! 子コントロールは、ツリー（`SysTreeView32`、表示対象の選択）・一覧（`SysListView32`、
-//! OwnerData + OwnerDrawFixed の仮想一覧）・プレビュー（EDIT）。
+//! 子コントロールは、ツリー（`SysTreeView32`、表示対象の選択）・検索欄（EDIT）・一覧（`SysListView32`、
+//! OwnerData + OwnerDrawFixed の仮想一覧）・プレビュー（テキストは EDIT、画像は自前の子ウィンドウで、どちらかを出す）。
 //! 一覧はウィンドウが持つ行のコピー（`ViewState::rows`）だけを読んで描く（描画中にサービスの
 //! ロックや blob の読み込みをしない）。
 //!
@@ -160,7 +160,8 @@ const CMD_CHECK_DATA: u16 = 206;
 const CMD_MOVE_UP: u16 = 207;
 const CMD_MOVE_DOWN: u16 = 208;
 
-/// 履歴のクリアの確認の「削除」ボタンの ID（`IDCANCEL` などの共通ボタンと重ならない値）。
+/// 確認（履歴のクリア・ピン留めのフォルダの削除）とデータのチェックの結果の「削除」ボタンの ID（`IDCANCEL` などの
+/// 共通ボタンと重ならない値）。
 const CONFIRM_DELETE: i32 = 1000;
 /// 保存先のフォルダの権限の警告の「このまま使う」「今後は確かめない」ボタンの ID。
 const FOLDER_CONTINUE: i32 = 1001;
@@ -561,10 +562,11 @@ struct WindowCtx {
     dialog: Cell<isize>,
     /// 表示中（または開きかけ）のダイアログの種類。開く前に立てる
     dialog_kind: Cell<DialogKind>,
-    /// TaskDialog を呼んでから `TDN_CREATED`（`dialog` が立つ）までの間。この間もモーダルの表示中として扱う
+    /// ダイアログを呼んでから、ウィンドウができて `dialog` が立つ（TaskDialog は `TDN_CREATED`、入力ダイアログは
+    /// `WM_INITDIALOG`）までの間。この間もモーダルの表示中として扱う
     /// （`modal_is_open`。終了の要求の後の閉じるやり直しのタイマーを張らせる）
     dialog_opening: Cell<bool>,
-    /// 開きかけの TaskDialog に閉じる要求が来たフラグ。`TDN_CREATED` で立っていれば、すぐにキャンセルで閉じる
+    /// 開きかけのダイアログに閉じる要求が来たフラグ。ウィンドウができたときに立っていれば、すぐにキャンセルで閉じる
     dialog_cancel: Cell<bool>,
     /// DPI に合わせたフォントと寸法（`WM_DPICHANGED` で差し替える。借用は描画・配置の間だけ）
     metrics: RefCell<Metrics>,
@@ -1007,7 +1009,7 @@ pub fn normal_position(hwnd: HWND) -> Option<(i32, i32)> {
     unsafe { ctx_ref(hwnd) }.map(|ctx| ctx.normal_position.get())
 }
 
-/// ビューアのウィンドウ（とその子コントロール）宛てのキー操作をアクセラレータ（Ctrl+F）で変換する。
+/// ビューアのウィンドウ（とその子コントロール）宛てのキー操作をアクセラレータ（Ctrl+F・Alt+↑・Alt+↓）で変換する。
 /// 変換したら true（メインのメッセージループは、そのメッセージをほかへ渡さない）。
 pub fn translate_accelerator(hwnd: HWND, msg: &MSG) -> bool {
     let Some(ctx) = (unsafe { ctx_ref(hwnd) }) else {
@@ -1115,7 +1117,7 @@ pub fn set_rows(hwnd: HWND, rows: Vec<Row>, select_first_if_missing: bool) -> Op
     let selected = new_index.map(|i| rows[i].id);
     let count = rows.len();
     {
-        // 一覧から消えた項目のサムネイルは捨てる（GDI オブジェクトを増やし続けないため）
+        // 一覧から消えた項目のサムネイルは捨てる（GDI オブジェクトを増やし続けないため）。
         // 読み込みを待っているサムネイルも同じく絞る（読み込みスレッドは一覧から消えた行の
         // 依頼を読まずに捨てる）
         let ids: std::collections::HashSet<Uuid> = rows.iter().map(|r| r.id).collect();
@@ -2635,7 +2637,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
                 LRESULT(0)
             }
             // メニューバー・ウィンドウメニュー（Alt+Space）のモーダルループ（wParam が FALSE。TrackPopupMenu の
-            // ときは TRUE で、その間は `show_row_menu` が `menu_open` を立てている。Microsoft Learn の
+            // ときは TRUE で、その間は `track_menu` が `menu_open` を立てている。Microsoft Learn の
             // WM_ENTERMENULOOP の説明）。この間も隠す・終了の要求で閉じられるようにする
             WM_ENTERMENULOOP if wparam.0 == 0 => {
                 if let Some(ctx) = ctx_ref(hwnd) {
