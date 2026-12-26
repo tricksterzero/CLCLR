@@ -36,8 +36,8 @@ use crate::data::{CF_DIB_NAME, CF_HDROP_NAME, CF_UNICODETEXT_NAME, Entry, Format
 #[derive(Debug)]
 pub enum ClipboardError {
     Win32(WinError),
-    /// `set_clipboard`に非空の`formats`を渡したのに1形式も書き込めなかった
-    /// （`formats`が最初から空の場合はこれに含めない。意図的な空クリップボード化と区別するため）
+    /// 非空の`formats`を渡したのに1形式も用意できず、空にする前にやめた（元の中身は残っている）。
+    /// `formats`が最初から空の場合はこれに含めない（意図的な空クリップボード化と区別するため）
     AllFormatsFailed,
     /// 空にした後の `SetClipboardData` がすべて失敗した（元の中身は消えている。コピーを取って戻すことは
     /// しない）
@@ -498,8 +498,8 @@ pub fn is_clipboard_empty() -> bool {
 /// 自分の書き込みを履歴に入れない（`delete_on_send`設定と対）場合は、これを直接呼ばず
 /// `set_clipboard_suppressed`を使う。
 ///
-/// `formats`が非空なのに1形式も書き込めなかった場合は`ClipboardError::AllFormatsFailed`を
-/// 返す（クリップボードが空になったのに呼び出し側へ失敗が伝わらない問題の修正）。
+/// `formats`が非空なのに1形式も書き込めなかった場合は、空にする前なら`ClipboardError::AllFormatsFailed`
+/// （元の中身は残る）、空にした後なら`AllFormatsFailedAfterEmpty`（元の中身は消えている）を返す。
 /// `formats`が最初から空の場合は意図的な空クリップボード化として`Ok`のまま扱う。
 pub fn set_clipboard(port: &ClipboardPort, formats: &[Format]) -> Result<()> {
     write_marked(port, false, |guard| write_formats(guard, formats))
