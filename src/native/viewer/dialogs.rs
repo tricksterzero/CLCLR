@@ -31,7 +31,7 @@ pub(super) unsafe extern "system" fn confirm_callback(
 /// 確認ダイアログ・バージョン情報・右クリックメニューを開いてよいか（メニュー・ダイアログの表示中、ツリーの名前の
 /// 編集中は開かない。編集中に開くと、ダイアログ・メニューの中で編集の後始末が進む）。
 pub(super) fn can_open_dialog(ctx: &WindowCtx) -> bool {
-    !ctx.menu_open.get() && !dialog_active(ctx) && ctx.edit.get() == EditState::None
+    !ctx.menu_open.get() && !dialog_active(ctx) && !ctx.edit.is_active()
 }
 
 /// TaskDialog を出す。どのダイアログにも共通の `cbSize`・`hwndParent`（`hwnd`）・`dwFlags`（Esc・×で閉じられる、
