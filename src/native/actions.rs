@@ -46,8 +46,8 @@ use crate::service::ImageData;
 use crate::store::Direction;
 use crate::tools::text::{DateText, TextTransform, convert_entry_date};
 
-/// 同時に起動中にできる「関連付けで開く」の数（ダイアログを閉じずに開き続けても、Shell
-/// スレッドが増え続けないようにする）。
+/// 同時に起動中にできる Shell の起動（関連付けで開く・書き出してフォルダで表示の合計）の数（ダイアログを閉じずに
+/// 開き続けても、Shell スレッドが増え続けないようにする）。
 const MAX_SHELL_LAUNCHES: usize = 4;
 
 /// ビューアからの操作の依頼。`pinned` は、対象がピン留めの項目・フォルダか（偽なら履歴の項目）。行の保管先で
@@ -114,7 +114,7 @@ impl Action {
     }
 }
 
-/// 同時に起動中の「関連付けで開く」の数。
+/// 同時に起動中の Shell の起動（関連付けで開く・書き出してフォルダで表示の合計）の数。
 #[derive(Default)]
 struct ShellSlots {
     in_use: AtomicUsize,
@@ -287,7 +287,7 @@ fn reveal_in_folder(path: &Path) -> Result<(), String> {
     result
 }
 
-/// 「関連付けで開く」の一時フォルダ（`%TEMP%\CLCLR`）。
+/// 関連付けで開く・書き出してフォルダで表示で、画像を書き出す一時フォルダ（`%TEMP%\CLCLR`）。
 pub fn external_open_dir() -> PathBuf {
     std::env::temp_dir().join("CLCLR")
 }
