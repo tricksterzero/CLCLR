@@ -453,20 +453,6 @@ impl Storage {
         })
     }
 
-    /// entryが参照するblobファイルのみを削除する。history.toml側のインデックスから
-    /// エントリ自体を取り除くのは呼び出し側の責務（この関数は行わない）。
-    /// サムネイルの縮小画像のキャッシュからは、ファイルを消せたかに関わらず消す。
-    pub fn remove_entry_blobs(&self, meta: &EntryMeta) -> Result<()> {
-        for name in meta.formats.iter().flat_map(|f| f.file_names()) {
-            self.thumbs.remove(name);
-            let path = self.blob_path(name);
-            if path.exists() {
-                fs::remove_file(path)?;
-            }
-        }
-        Ok(())
-    }
-
     /// サムネイルWebPをファイル名で読む（無ければNone）。一覧描画用。
     /// FormatMeta.thumbの値だけを受け付ける（.thumb.webp以外は読まない）。
     pub fn load_thumbnail(&self, name: &str, max_rgba: u64) -> Option<LoadedWebp> {
@@ -1170,8 +1156,10 @@ mod tests {
         let thumb_path = dir.join("blobs").join(&thumb_name);
         assert!(thumb_path.exists());
 
-        // remove_entry_blobsで本体・サムネイルとも消えること
-        storage.remove_entry_blobs(&meta).unwrap();
+        // 形式が参照する名前（file_names）を消すと、本体・サムネイルとも消えること
+        for name in meta.formats[0].file_names() {
+            storage.remove_blob(name).unwrap();
+        }
         assert!(!thumb_path.exists());
         assert!(!dir.join("blobs").join(&meta.formats[0].blob).exists());
     }
@@ -1223,8 +1211,8 @@ mod tests {
         assert!(storage.scaled_thumbnail(&b, 32, true).is_none());
     }
 
-    /// blob を消すと（`remove_entry_blobs`・`remove_blob`）、その名前の縮めたサムネイルをすべての長辺の分だけ
-    /// キャッシュから消す。別の複製で消しても消える。ファイルがもう無くても消す。ほかの名前のものは残る。
+    /// blob を消すと（`remove_blob`）、その名前の縮めたサムネイルをすべての長辺の分だけキャッシュから消す。別の複製で
+    /// 消しても消える。ファイルがもう無くても消す。ほかの名前のものは残る。
     #[test]
     fn removing_blobs_drops_cached_thumbnails() {
         let (dir, storage) = temp_storage();
@@ -1240,12 +1228,12 @@ mod tests {
             }
         }
         let other = storage.clone();
-        other.remove_entry_blobs(&a).unwrap();
+        other.remove_blob(&names[0]).unwrap();
         fs::remove_file(dir.join("blobs").join(&names[1])).unwrap();
         other.remove_blob(&names[1]).unwrap();
         for edge in [32, 48] {
-            assert!(storage.thumbs.get(&names[0], edge).is_none(), "remove_entry_blobs で消える");
-            assert!(storage.thumbs.get(&names[1], edge).is_none(), "remove_blob で消える（ファイルが無くても）");
+            assert!(storage.thumbs.get(&names[0], edge).is_none(), "消した名前は消える");
+            assert!(storage.thumbs.get(&names[1], edge).is_none(), "ファイルがもう無くても消える");
             assert!(storage.thumbs.get(&names[2], edge).is_some(), "ほかの名前は残る");
         }
     }

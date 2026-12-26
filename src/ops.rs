@@ -377,12 +377,12 @@ impl Core {
         let mut nodes = self.with_service(|s| s.pinned().to_vec())?;
         // 入れる先は上で確かめた（操作用のロックの中なので、コピーにもある）
         let Some(children) = store::children_mut(&mut nodes, to) else {
-            remove_blobs(&self.inner.storage, &meta);
+            remove_item_blobs(&self.inner.storage, std::slice::from_ref(&meta));
             return Err(OpError::TargetNotFound);
         };
         children.push(PinnedNode::Item(meta.clone()));
         if let Err(e) = self.inner.storage.save_pinned(&nodes) {
-            remove_blobs(&self.inner.storage, &meta);
+            remove_item_blobs(&self.inner.storage, std::slice::from_ref(&meta));
             return Err(e.into());
         }
         // 操作用のロックで順に並ぶので、コピーを取ってからここまでの間にピン留めは変わらない
@@ -906,8 +906,8 @@ fn retry_pending(inner: &Inner, ops: &mut OpState) {
     }
 }
 
-/// 除いた項目の blob・サムネイルを消す（blob の名前は項目の ID から作るので、ほかの項目は参照しない）。1つ消せなくても
-/// 残りを消す。
+/// 除いた項目・ピン留めに足せなかった項目の blob・サムネイルを消す（blob の名前は項目の ID から作るので、ほかの項目は
+/// 参照しない）。1つ消せなくても残りを消す。
 fn remove_item_blobs(storage: &Storage, metas: &[EntryMeta]) {
     for name in metas.iter().flat_map(|m| &m.formats).flat_map(|f| f.file_names()) {
         if let Err(e) = storage.remove_blob(name) {
@@ -960,13 +960,6 @@ fn item_label(meta: &EntryMeta) -> String {
 fn auto_title(preview: &str) -> Option<String> {
     let title: String = preview.lines().next().unwrap_or("").chars().take(60).collect();
     (!title.is_empty()).then_some(title)
-}
-
-/// 作ったばかりの項目の blob を消す（ピン留めに足せなかったときの片付け。新しい名前なので、ほかの項目は参照しない）。
-fn remove_blobs(storage: &Storage, meta: &EntryMeta) {
-    if let Err(e) = storage.remove_entry_blobs(meta) {
-        eprintln!("blobの削除に失敗: {e}");
-    }
 }
 
 /// 履歴の永続化（blob書き込み）が有効か。save_on_exitのみの構成でも
