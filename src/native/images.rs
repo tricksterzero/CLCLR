@@ -263,6 +263,18 @@ mod tests {
     use crate::dib::test_support::solid_dib;
     use std::sync::mpsc;
 
+    /// 一時フォルダの `Storage`（フォルダは返した `TempDir` の破棄で消える）。
+    fn temp_storage() -> (crate::test_dir::TempDir, Storage) {
+        let dir = crate::test_dir::TempDir::unique("clclr-test");
+        let storage = Storage::open(dir.to_path_buf()).unwrap();
+        (dir, storage)
+    }
+
+    /// DIB のバイト列を持つ CF_DIB の形式。
+    fn dib_format(data: Vec<u8>) -> Format {
+        Format { format_name: "CF_DIB".into(), format_id: 8, data }
+    }
+
     #[test]
     fn fit_size_keeps_aspect_and_never_enlarges() {
         assert_eq!(fit_size(1920, 1080, 480, 480), (480, 270));
@@ -275,9 +287,8 @@ mod tests {
     /// 実際に保存した画像を、サムネイルとプレビューの両方で読み込める。
     #[test]
     fn loader_reads_thumbnail_and_blob_and_fits_them() {
-        let dir = crate::test_dir::TempDir::unique("clclr-test");
-        let storage = Storage::open(dir.to_path_buf()).unwrap();
-        let entry = Entry::new(vec![Format { format_name: "CF_DIB".into(), format_id: 8, data: solid_dib(400, 200) }]);
+        let (_dir, storage) = temp_storage();
+        let entry = Entry::new(vec![dib_format(solid_dib(400, 200))]);
         let meta = storage.save_entry(&entry).unwrap();
         let thumb = meta.formats[0].thumb.clone().expect("長辺128px超なのでサムネイルがある");
         let blob = meta.formats[0].blob.clone();
@@ -342,18 +353,12 @@ mod tests {
     /// どれも展開せず、元の大きさだけを返す。上限ちょうどなら展開する。
     #[test]
     fn images_over_the_limit_are_not_decoded() {
-        let dir = crate::test_dir::TempDir::unique("clclr-test");
-        let storage = Storage::open(dir.to_path_buf()).unwrap();
+        let (dir, storage) = temp_storage();
         let dib = solid_dib(400, 200);
-        let webp_blob = storage
-            .save_entry(&Entry::new(vec![Format { format_name: "CF_DIB".into(), format_id: 8, data: dib.clone() }]))
-            .unwrap()
-            .formats[0]
-            .blob
-            .clone();
+        let webp_blob = storage.save_entry(&Entry::new(vec![dib_format(dib.clone())])).unwrap().formats[0].blob.clone();
         assert!(webp_blob.ends_with(".webp"));
         std::fs::write(dir.join("blobs").join("raw.bin"), &dib).unwrap();
-        let resident = Arc::new(vec![Format { format_name: "CF_DIB".into(), format_id: 8, data: dib }]);
+        let resident = Arc::new(vec![dib_format(dib)]);
         let exact = 400 * 200 * 4;
         for source in
             [ImageSource::Blob(webp_blob), ImageSource::Blob("raw.bin".into()), ImageSource::Resident(resident)]
@@ -424,8 +429,7 @@ mod tests {
     /// 今までの読み方（`fitted_webp`）と同じ大きさ・同じ画素になる（境界: 枠 1px、サムネイルより大きい枠、横長・縦長）。
     #[test]
     fn list_thumbnail_matches_fitting_the_thumbnail_webp() {
-        let dir = crate::test_dir::TempDir::unique("clclr-test");
-        let storage = Storage::open(dir.to_path_buf()).unwrap();
+        let (dir, storage) = temp_storage();
         for (w, h) in [(400, 200), (150, 300)] {
             // 画素は場所ごとに色とアルファを変える（`save_image_entry`。縮小の平均とアルファの掛け算が結果に出るように）
             let meta = crate::storage::test_support::save_image_entry(&storage, w, h);
@@ -460,9 +464,8 @@ mod tests {
     /// メモリだけに持つ画像は、履歴の resident をコピーせずに共有したまま読む。
     #[test]
     fn resident_image_is_read_without_copy() {
-        let dir = crate::test_dir::TempDir::unique("clclr-test");
-        let storage = Storage::open(dir.to_path_buf()).unwrap();
-        let resident = Arc::new(vec![Format { format_name: "CF_DIB".into(), format_id: 8, data: solid_dib(64, 32) }]);
+        let (_dir, storage) = temp_storage();
+        let resident = Arc::new(vec![dib_format(solid_dib(64, 32))]);
         let loaded = load(&storage, &request(ImageSource::Resident(Arc::clone(&resident)), 16), false).unwrap();
         assert_eq!(pixels(&loaded), (16, 8, 64, 32));
         assert_eq!(Arc::strong_count(&resident), 1, "依頼が終わった後も resident の参照が残っている");
@@ -473,11 +476,9 @@ mod tests {
     /// （別の項目を選んだ・頼み直した後の古い依頼）は読まずに捨てる。
     #[test]
     fn loader_skips_thumbnails_and_previews_no_longer_wanted() {
-        let dir = crate::test_dir::TempDir::unique("clclr-test");
-        let storage = Storage::open(dir.to_path_buf()).unwrap();
+        let (_dir, storage) = temp_storage();
         let save = || {
-            let entry =
-                Entry::new(vec![Format { format_name: "CF_DIB".into(), format_id: 8, data: solid_dib(400, 200) }]);
+            let entry = Entry::new(vec![dib_format(solid_dib(400, 200))]);
             storage.save_entry(&entry).unwrap()
         };
         let (kept, dropped) = (save(), save());

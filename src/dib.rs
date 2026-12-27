@@ -688,6 +688,11 @@ mod tests {
         build_dib_32bpp(2, 2, &rgb, false)
     }
 
+    /// `width`×`height` の、R・G・B がすべて `value` の 32bpp の DIB（アルファ無し扱い、予約=0）。
+    fn gray_dib(width: u32, height: u32, value: u8) -> Vec<u8> {
+        build_dib_32bpp(width, height, &vec![value; (width * height * 3) as usize], false)
+    }
+
     #[test]
     fn bmp_file_prepends_header_for_32bpp() {
         let dib = canonical_32bpp_dib();
@@ -789,8 +794,7 @@ mod tests {
     #[test]
     fn thumbnail_downscales_long_edge_to_128() {
         // 256x64 の単色画像 → 128x32 のサムネイルになること
-        let rgb = vec![100u8; 256 * 64 * 3];
-        let dib = build_dib_32bpp(256, 64, &rgb, false);
+        let dib = gray_dib(256, 64, 100);
         let thumb = dib_to_thumbnail_webp(&dib).unwrap().unwrap();
 
         let mut decoder = WebPDecoder::new(Cursor::new(&thumb[..])).unwrap();
@@ -821,16 +825,14 @@ mod tests {
 
     #[test]
     fn thumbnail_skipped_for_small_images() {
-        let rgb = vec![50u8; 128 * 64 * 3];
-        let dib = build_dib_32bpp(128, 64, &rgb, false);
+        let dib = gray_dib(128, 64, 50);
         assert!(dib_to_thumbnail_webp(&dib).unwrap().is_none());
     }
 
     #[test]
     fn webp_to_rgba_scaled_downscales_long_edge() {
         // 128x64のWebP → メニュー用32px指定で32x16に縮む
-        let rgb = vec![80u8; 128 * 64 * 3];
-        let dib = build_dib_32bpp(128, 64, &rgb, false);
+        let dib = gray_dib(128, 64, 80);
         let webp = dib_to_webp(&dib).unwrap();
 
         let (w, h, rgba) = webp_to_rgba_scaled(&webp, 32).unwrap();
@@ -858,8 +860,7 @@ mod tests {
 
     #[test]
     fn webp_to_rgba_scaled_leaves_small_images_unchanged() {
-        let rgb = vec![80u8; 20 * 10 * 3];
-        let dib = build_dib_32bpp(20, 10, &rgb, false);
+        let dib = gray_dib(20, 10, 80);
         let webp = dib_to_webp(&dib).unwrap();
 
         let (w, h, rgba) = webp_to_rgba_scaled(&webp, 32).unwrap();
@@ -892,14 +893,14 @@ mod tests {
     #[test]
     fn dib_over_webp_edge_limit_is_rejected_before_conversion() {
         for (w, h) in [(WEBP_MAX_EDGE + 1, 1), (1, WEBP_MAX_EDGE + 1)] {
-            let dib = build_dib_32bpp(w, h, &vec![7u8; (w * h * 3) as usize], false);
+            let dib = gray_dib(w, h, 7);
             match dib_to_webp(&dib) {
                 Err(DibError::Unsupported(reason)) => assert!(reason.contains("16384"), "{reason}"),
                 other => panic!("{w}x{h}: {other:?}"),
             }
         }
         for (w, h) in [(WEBP_MAX_EDGE, 1), (1, WEBP_MAX_EDGE)] {
-            let dib = build_dib_32bpp(w, h, &vec![7u8; (w * h * 3) as usize], false);
+            let dib = gray_dib(w, h, 7);
             let webp = dib_to_webp(&dib).unwrap();
             assert_eq!(webp_dimensions(&webp).unwrap(), (w, h));
             assert_eq!(webp_to_dib(&webp).unwrap(), dib, "{w}x{h}");
@@ -910,7 +911,7 @@ mod tests {
     /// ほかの形（VP8X・VP8 を含むもの、後ろにチャンクがあるもの、長さの合わないもの、短いもの）は、展開の前に断る。
     #[test]
     fn only_clclr_webp_form_is_read() {
-        let dib = build_dib_32bpp(300, 200, &vec![9u8; 300 * 200 * 3], false);
+        let dib = gray_dib(300, 200, 9);
         let webp = dib_to_webp(&dib).unwrap();
         let thumb = dib_to_thumbnail_webp(&dib).unwrap().unwrap();
         assert_eq!(webp_dimensions(&webp).unwrap(), (300, 200));
