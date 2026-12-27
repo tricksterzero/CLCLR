@@ -60,7 +60,7 @@ function Stop-OrWarn([string]$message) {
     }
 }
 
-# ネイティブのコマンドを実行し、終了コードが 0 でなければ止める（出力はそのまま画面に出す）
+# ネイティブのコマンドを実行し、終了コードが 0 でなければ止める（標準出力は呼び出し元へ返す。受け取らなければ画面に出る）
 function Invoke-Checked([string]$label, [scriptblock]$command) {
     & $command
     if ($LASTEXITCODE -ne 0) {
@@ -115,46 +115,56 @@ function Test-X64Exe([string]$path) {
     return ($signature -eq 0x00004550 -and $machine -eq 0x8664)
 }
 
-# exe（x64 の PE。PE32+）に Control Flow Guard のフラグがあるか（オプションヘッダーの DllCharacteristics の
-# IMAGE_DLLCHARACTERISTICS_GUARD_CF = 0x4000。PE32+ ではオプションヘッダーの先頭から 70 バイト目）
-function Test-GuardCf([string]$path) {
+# exe（PE32+）のヘッダーを読み、中身のバイト列、オプションヘッダーの位置、セクションの表を返す
+function Read-PeImage([string]$path) {
     $bytes = [System.IO.File]::ReadAllBytes($path)
-    $optional = [System.BitConverter]::ToInt32($bytes, 0x3C) + 24
+    $pe = [System.BitConverter]::ToInt32($bytes, 0x3C)
+    $optional = $pe + 24
     if ([System.BitConverter]::ToUInt16($bytes, $optional) -ne 0x20B) {
         throw "$path が PE32+ の実行ファイルではありません"
     }
-    return (([System.BitConverter]::ToUInt16($bytes, $optional + 70) -band 0x4000) -ne 0)
+    $sectionCount = [System.BitConverter]::ToUInt16($bytes, $pe + 6)
+    $optionalSize = [System.BitConverter]::ToUInt16($bytes, $pe + 20)
+    $sections = @(for ($i = 0; $i -lt $sectionCount; $i++) {
+        $s = $optional + $optionalSize + $i * 40
+        [pscustomobject]@{
+            Va   = [uint64][System.BitConverter]::ToUInt32($bytes, $s + 12)
+            Size = [uint64][Math]::Max([System.BitConverter]::ToUInt32($bytes, $s + 8), [System.BitConverter]::ToUInt32($bytes, $s + 16))
+            Raw  = [uint64][System.BitConverter]::ToUInt32($bytes, $s + 20)
+        }
+    })
+    return [pscustomobject]@{ Path = $path; Bytes = $bytes; Optional = $optional; Sections = $sections }
+}
+
+# RVA（メモリに読み込んだときの位置）を、ファイルの中の位置に変える（$image は Read-PeImage の結果）
+function ConvertTo-FileOffset([pscustomobject]$image, [uint64]$rva) {
+    foreach ($section in $image.Sections) {
+        if ($rva -ge $section.Va -and $rva -lt $section.Va + $section.Size) {
+            return [int]($section.Raw + $rva - $section.Va)
+        }
+    }
+    throw ('RVA 0x{0:X} がどのセクションにもありません（{1}）' -f $rva, $image.Path)
+}
+
+# exe（x64 の PE。PE32+）に Control Flow Guard のフラグがあるか（オプションヘッダーの DllCharacteristics の
+# IMAGE_DLLCHARACTERISTICS_GUARD_CF = 0x4000。PE32+ ではオプションヘッダーの先頭から 70 バイト目）
+function Test-GuardCf([string]$path) {
+    $image = Read-PeImage $path
+    return (([System.BitConverter]::ToUInt16($image.Bytes, $image.Optional + 70) -band 0x4000) -ne 0)
 }
 
 # exe（x64 の PE。PE32+）に CET シャドウスタック互換のフラグがあるか（デバッグのディレクトリの、種類 20 =
 # IMAGE_DEBUG_TYPE_EX_DLLCHARACTERISTICS の項目が指す値の、ビット 0 = IMAGE_DLLCHARACTERISTICS_EX_CET_COMPAT）
 function Test-CetCompat([string]$path) {
-    $bytes = [System.IO.File]::ReadAllBytes($path)
-    $pe = [System.BitConverter]::ToInt32($bytes, 0x3C)
-    $sectionCount = [System.BitConverter]::ToUInt16($bytes, $pe + 6)
-    $optionalSize = [System.BitConverter]::ToUInt16($bytes, $pe + 20)
-    $optional = $pe + 24
-    if ([System.BitConverter]::ToUInt16($bytes, $optional) -ne 0x20B) {
-        throw "$path が PE32+ の実行ファイルではありません"
-    }
+    $image = Read-PeImage $path
+    $bytes = $image.Bytes
     # データディレクトリの7つ目（デバッグ）。項目は 28 バイトずつ
-    $debugRva = [uint64][System.BitConverter]::ToUInt32($bytes, $optional + 112 + 8 * 6)
-    $debugSize = [System.BitConverter]::ToUInt32($bytes, $optional + 112 + 8 * 6 + 4)
+    $debugRva = [System.BitConverter]::ToUInt32($bytes, $image.Optional + 112 + 8 * 6)
+    $debugSize = [System.BitConverter]::ToUInt32($bytes, $image.Optional + 112 + 8 * 6 + 4)
     if ($debugRva -eq 0) {
         return $false
     }
-    $directory = $null
-    for ($i = 0; $i -lt $sectionCount; $i++) {
-        $s = $optional + $optionalSize + $i * 40
-        $va = [uint64][System.BitConverter]::ToUInt32($bytes, $s + 12)
-        $size = [uint64][Math]::Max([System.BitConverter]::ToUInt32($bytes, $s + 8), [System.BitConverter]::ToUInt32($bytes, $s + 16))
-        if ($debugRva -ge $va -and $debugRva -lt $va + $size) {
-            $directory = [int]([System.BitConverter]::ToUInt32($bytes, $s + 20) + $debugRva - $va)
-        }
-    }
-    if ($null -eq $directory) {
-        throw "デバッグのディレクトリがどのセクションにもありません（$path）"
-    }
+    $directory = ConvertTo-FileOffset $image $debugRva
     for ($entry = $directory; $entry -lt $directory + $debugSize; $entry += 28) {
         if ([System.BitConverter]::ToUInt32($bytes, $entry + 12) -eq 20) {
             # PointerToRawData（ファイルの中の位置）
@@ -167,41 +177,18 @@ function Test-CetCompat([string]$path) {
 
 # exe（x64 の PE。PE32+）が静的に import している DLL の名前（import のディレクトリから読む）
 function Get-ImportedDll([string]$path) {
-    $bytes = [System.IO.File]::ReadAllBytes($path)
-    $pe = [System.BitConverter]::ToInt32($bytes, 0x3C)
-    $sectionCount = [System.BitConverter]::ToUInt16($bytes, $pe + 6)
-    $optionalSize = [System.BitConverter]::ToUInt16($bytes, $pe + 20)
-    $optional = $pe + 24
-    if ([System.BitConverter]::ToUInt16($bytes, $optional) -ne 0x20B) {
-        throw "$path が PE32+ の実行ファイルではありません"
-    }
+    $image = Read-PeImage $path
+    $bytes = $image.Bytes
     # データディレクトリの2つ目（import）。PE32+ ではオプションヘッダーの先頭から 112 バイト目から並ぶ
-    $importRva = [System.BitConverter]::ToUInt32($bytes, $optional + 112 + 8)
-    $sections = @(for ($i = 0; $i -lt $sectionCount; $i++) {
-        $s = $optional + $optionalSize + $i * 40
-        [pscustomobject]@{
-            Va   = [uint64][System.BitConverter]::ToUInt32($bytes, $s + 12)
-            Size = [uint64][Math]::Max([System.BitConverter]::ToUInt32($bytes, $s + 8), [System.BitConverter]::ToUInt32($bytes, $s + 16))
-            Raw  = [uint64][System.BitConverter]::ToUInt32($bytes, $s + 20)
-        }
-    })
-    $toOffset = {
-        param([uint64]$rva)
-        foreach ($section in $sections) {
-            if ($rva -ge $section.Va -and $rva -lt $section.Va + $section.Size) {
-                return [int]($section.Raw + $rva - $section.Va)
-            }
-        }
-        throw ('RVA 0x{0:X} がどのセクションにもありません（{1}）' -f $rva, $path)
-    }
+    $importRva = [System.BitConverter]::ToUInt32($bytes, $image.Optional + 112 + 8)
     $names = @()
-    $descriptor = & $toOffset $importRva
+    $descriptor = ConvertTo-FileOffset $image $importRva
     while ($true) {
         $nameRva = [System.BitConverter]::ToUInt32($bytes, $descriptor + 12)
         if ($nameRva -eq 0) {
             break
         }
-        $start = & $toOffset $nameRva
+        $start = ConvertTo-FileOffset $image $nameRva
         $end = [Array]::IndexOf($bytes, [byte]0, $start)
         $names += [System.Text.Encoding]::ASCII.GetString($bytes, $start, $end - $start)
         $descriptor += 20
@@ -292,6 +279,105 @@ function Get-ChangelogSection([string]$changelog, [string]$version) {
     return [pscustomobject]@{ Date = $date; Body = $body }
 }
 
+# 配布の exe の検査（ファイルバージョン・x64・C ランタイムの import が無いこと・CFG・CET 互換・$localPaths のパスが
+# 残っていないこと）。合わないものがあれば止める
+function Assert-ReleaseExe([string]$exe, [string]$version, [string[]]$localPaths) {
+    $fileVersion = (Get-Item -LiteralPath $exe).VersionInfo.FileVersion
+    if ($fileVersion -ne "$version.0") {
+        throw "CLCLR.exe のファイルバージョン（$fileVersion）が Cargo.toml のバージョン（$version）と合いません"
+    }
+    if (-not (Test-X64Exe $exe)) {
+        throw "CLCLR.exe が x64 の実行ファイルではありません（$exe）"
+    }
+    # CRT を静的にリンクしたので、Visual C++ の実行環境と UCRT の DLL は import していないはず（古い C ランタイムの
+    # msvcrt.dll・msvcr<バージョン>.dll も、混ざっていないことを確かめる）
+    $runtimeImports = @(Get-ImportedDll $exe | Where-Object { $_ -match '^(vcruntime|msvcp|msvcr|ucrtbase|api-ms-win-crt-)' })
+    if ($runtimeImports.Count -gt 0) {
+        throw "CLCLR.exe が C ランタイムの DLL を import しています（$($runtimeImports -join '、')）。CRT の静的リンクが効いていません"
+    }
+    if (-not (Test-GuardCf $exe)) {
+        throw "CLCLR.exe に Control Flow Guard（CFG）のフラグがありません。CFG の指定が効いていません"
+    }
+    # CET シャドウスタック互換のフラグ（build.rs がリンカへ /CETCOMPAT を渡す）
+    if (-not (Test-CetCompat $exe)) {
+        throw "CLCLR.exe に CET シャドウスタック互換のフラグがありません（build.rs の /CETCOMPAT が効いていません）"
+    }
+    $leaks = @(Find-LocalPath $exe $localPaths)
+    if ($leaks.Count -gt 0) {
+        throw "CLCLR.exe にビルドした環境のパスが残っています（$($leaks -join '、')）"
+    }
+}
+
+# $sources（zip の項目の名前と元のファイルのパス）から zip を作り直し、項目と中身が元のファイルと同じことを確かめる。
+# 元のファイルの SHA-256（項目の名前ごと）を返す
+function New-PackageZip([string]$zip, [System.Collections.Specialized.OrderedDictionary]$sources) {
+    if (Test-Path -LiteralPath $zip) {
+        Remove-Item -LiteralPath $zip -Force
+    }
+    # 元のファイルの SHA-256（zip の中身と照らす）
+    $expected = @{}
+    foreach ($entryName in $sources.Keys) {
+        $expected[$entryName] = (Get-FileHash -LiteralPath $sources[$entryName] -Algorithm SHA256).Hash
+    }
+    # Compress-Archive は隠しファイルを黙って飛ばし、-Path はパスの [ ] をワイルドカードとして読むので使わず、
+    # 項目の名前を指定して1つずつ入れる
+    $archive = [System.IO.Compression.ZipFile]::Open($zip, [System.IO.Compression.ZipArchiveMode]::Create)
+    try {
+        foreach ($entryName in $sources.Keys) {
+            [System.IO.Compression.ZipFileExtensions]::CreateEntryFromFile($archive, $sources[$entryName], $entryName, [System.IO.Compression.CompressionLevel]::Optimal) | Out-Null
+        }
+    } finally {
+        $archive.Dispose()
+    }
+
+    # 作った zip の項目が $sources とちょうど同じ（名前は大文字・小文字まで一致）で、中身が元と同じことを確かめる
+    $archive = [System.IO.Compression.ZipFile]::OpenRead($zip)
+    try {
+        $entries = @($archive.Entries)
+        $names = @($entries | ForEach-Object { $_.FullName } | Sort-Object -CaseSensitive)
+        $wanted = @($sources.Keys | Sort-Object -CaseSensitive)
+        if (($names -join '|') -cne ($wanted -join '|')) {
+            throw "zip の項目が想定と違います（$($names -join '・')）"
+        }
+        foreach ($entry in $entries) {
+            if ((Get-ZipEntryHash $entry) -ne $expected[$entry.FullName]) {
+                throw "zip の中の $($entry.FullName) が元のファイルと違います"
+            }
+        }
+    } finally {
+        $archive.Dispose()
+    }
+    return $expected
+}
+
+# リリースのページの文面（$section は Get-ChangelogSection の結果）
+function Format-ReleaseNotes([string]$tag, [string]$zipName, [pscustomobject]$section, [string]$zipHash, [string]$exeHash, [string]$commit, [string]$rustc, [bool]$isDraft) {
+    $draftNote = ''
+    if ($isDraft) {
+        $draftNote = "> ドラフト（scripts\release.ps1 -Draft で作ったもの）。この zip は配らない。`n`n"
+    }
+    return @"
+$draftNote## CLCLR $tag（$($section.Date)）
+
+$($section.Body)
+
+### ダウンロード
+
+``$zipName`` を展開し、``CLCLR.exe`` を書き込みできるフォルダに置いて起動してください。zip には ``CLCLR.exe``・``README.md``・``LICENSE``・``THIRD-PARTY-NOTICES.md`` が入っています。動作環境と使い方は README.md を見てください。
+
+``CLCLR.exe`` にはデジタル署名がありません。初めて起動するとき、Windows の SmartScreen が警告を出すことがあります。
+
+### SHA-256
+
+| ファイル | SHA-256 |
+|---|---|
+| ``$zipName`` | ``$zipHash`` |
+| ``CLCLR.exe`` | ``$exeHash`` |
+
+ビルド: コミット ``$commit``、``$rustc``
+"@
+}
+
 Push-Location -LiteralPath $root
 try {
     Write-Step '作業ツリーと main の状態を確かめる'
@@ -368,10 +454,7 @@ try {
     try {
         # exe の場所は CARGO_TARGET_DIR・CARGO_BUILD_TARGET などで変わるので、決め打ちにせず、このビルドで cargo が
         # 知らせた成果物（compiler-artifact の executable）を使う。診断は人が読む形で stderr に出る
-        $buildMessages = @(& cargo build --release --locked --message-format=json-render-diagnostics)
-        if ($LASTEXITCODE -ne 0) {
-            throw "cargo build --release が失敗しました（終了コード $LASTEXITCODE）"
-        }
+        $buildMessages = @(Invoke-Checked 'cargo build --release' { cargo build --release --locked --message-format=json-render-diagnostics })
     } finally {
         Remove-Item Env:CARGO_ENCODED_RUSTFLAGS -ErrorAction SilentlyContinue
     }
@@ -390,38 +473,12 @@ try {
         throw "$exe ができていません"
     }
     # zip と文面の置き場（出力先の基点の dist）
-    $metadata = @(& cargo metadata --format-version 1 --no-deps)
-    if ($LASTEXITCODE -ne 0) {
-        throw "cargo metadata が失敗しました（終了コード $LASTEXITCODE）"
-    }
+    $metadata = @(Invoke-Checked 'cargo metadata' { cargo metadata --format-version 1 --no-deps })
     $targetDir = ($metadata -join "`n" | ConvertFrom-Json).target_directory
     if (-not $targetDir) {
         throw 'cargo metadata の出力に target_directory がありません'
     }
-    $fileVersion = (Get-Item -LiteralPath $exe).VersionInfo.FileVersion
-    if ($fileVersion -ne "$version.0") {
-        throw "CLCLR.exe のファイルバージョン（$fileVersion）が Cargo.toml のバージョン（$version）と合いません"
-    }
-    if (-not (Test-X64Exe $exe)) {
-        throw "CLCLR.exe が x64 の実行ファイルではありません（$exe）"
-    }
-    # CRT を静的にリンクしたので、Visual C++ の実行環境と UCRT の DLL は import していないはず（古い C ランタイムの
-    # msvcrt.dll・msvcr<バージョン>.dll も、混ざっていないことを確かめる）
-    $runtimeImports = @(Get-ImportedDll $exe | Where-Object { $_ -match '^(vcruntime|msvcp|msvcr|ucrtbase|api-ms-win-crt-)' })
-    if ($runtimeImports.Count -gt 0) {
-        throw "CLCLR.exe が C ランタイムの DLL を import しています（$($runtimeImports -join '、')）。CRT の静的リンクが効いていません"
-    }
-    if (-not (Test-GuardCf $exe)) {
-        throw "CLCLR.exe に Control Flow Guard（CFG）のフラグがありません。CFG の指定が効いていません"
-    }
-    # CET シャドウスタック互換のフラグ（build.rs がリンカへ /CETCOMPAT を渡す）
-    if (-not (Test-CetCompat $exe)) {
-        throw "CLCLR.exe に CET シャドウスタック互換のフラグがありません（build.rs の /CETCOMPAT が効いていません）"
-    }
-    $leaks = @(Find-LocalPath $exe @($userProfile, $cargoHome))
-    if ($leaks.Count -gt 0) {
-        throw "CLCLR.exe にビルドした環境のパスが残っています（$($leaks -join '、')）"
-    }
+    Assert-ReleaseExe $exe $version @($userProfile, $cargoHome)
 
     Write-Step 'zip を作る'
     $name = "CLCLR-$version-x64"
@@ -430,47 +487,13 @@ try {
     if (-not (Test-Path -LiteralPath $dist)) {
         New-Item -ItemType Directory -Path $dist | Out-Null
     }
-    if (Test-Path -LiteralPath $zip) {
-        Remove-Item -LiteralPath $zip -Force
-    }
     # zip の項目の名前と元のファイル
     $sources = [ordered]@{ 'CLCLR.exe' = $exe }
     foreach ($file in $packageFiles) {
         $sources[$file] = Join-Path $root $file
     }
-    # 元のファイルの SHA-256（zip の中身と照らす）
-    $expected = @{}
-    foreach ($entryName in $sources.Keys) {
-        $expected[$entryName] = (Get-FileHash -LiteralPath $sources[$entryName] -Algorithm SHA256).Hash
-    }
-    # Compress-Archive は隠しファイルを黙って飛ばし、-Path はパスの [ ] をワイルドカードとして読むので使わず、
-    # 項目の名前を指定して1つずつ入れる
-    $archive = [System.IO.Compression.ZipFile]::Open($zip, [System.IO.Compression.ZipArchiveMode]::Create)
-    try {
-        foreach ($entryName in $sources.Keys) {
-            [System.IO.Compression.ZipFileExtensions]::CreateEntryFromFile($archive, $sources[$entryName], $entryName, [System.IO.Compression.CompressionLevel]::Optimal) | Out-Null
-        }
-    } finally {
-        $archive.Dispose()
-    }
-
-    # 作った zip の項目がちょうど4つ（名前は大文字・小文字まで一致）で、中身が元と同じことを確かめる
-    $archive = [System.IO.Compression.ZipFile]::OpenRead($zip)
-    try {
-        $entries = @($archive.Entries)
-        $names = @($entries | ForEach-Object { $_.FullName } | Sort-Object -CaseSensitive)
-        $wanted = @($sources.Keys | Sort-Object -CaseSensitive)
-        if (($names -join '|') -cne ($wanted -join '|')) {
-            throw "zip の項目が想定と違います（$($names -join '・')）"
-        }
-        foreach ($entry in $entries) {
-            if ((Get-ZipEntryHash $entry) -ne $expected[$entry.FullName]) {
-                throw "zip の中の $($entry.FullName) が元のファイルと違います"
-            }
-        }
-    } finally {
-        $archive.Dispose()
-    }
+    # zip の中身と同じことを確かめた、元のファイルの SHA-256
+    $hashes = New-PackageZip $zip $sources
 
     # テスト・ビルドの間に作業ツリーやコミットが変わっていないか（変わっていれば zip は $head の成果物と言えない）
     $dirtyAfter = Invoke-Git @('status', '--porcelain')
@@ -481,41 +504,13 @@ try {
 
     Write-Step 'SHA-256 とリリースの文面'
     $zipHash = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash
-    # zip の中の exe と同じことを上で確かめた値
-    $exeHash = $expected['CLCLR.exe']
+    $exeHash = $hashes['CLCLR.exe']
     $commit = Get-GitLine @('rev-parse', '--short', 'HEAD')
     if ($dirty.Count -gt 0) {
         $commit = "$commit（未コミットの変更あり）"
     }
-    $rustc = @(& rustc --version)
-    if ($LASTEXITCODE -ne 0 -or $rustc.Count -eq 0) {
-        throw "rustc --version が失敗しました（終了コード $LASTEXITCODE）"
-    }
-    $rustc = "$($rustc[0])".Trim()
-    $draftNote = ''
-    if ($Draft) {
-        $draftNote = "> ドラフト（scripts\release.ps1 -Draft で作ったもの）。この zip は配らない。`n`n"
-    }
-    $notes = @"
-$draftNote## CLCLR $tag（$($section.Date)）
-
-$($section.Body)
-
-### ダウンロード
-
-``$name.zip`` を展開し、``CLCLR.exe`` を書き込みできるフォルダに置いて起動してください。zip には ``CLCLR.exe``・``README.md``・``LICENSE``・``THIRD-PARTY-NOTICES.md`` が入っています。動作環境と使い方は README.md を見てください。
-
-``CLCLR.exe`` にはデジタル署名がありません。初めて起動するとき、Windows の SmartScreen が警告を出すことがあります。
-
-### SHA-256
-
-| ファイル | SHA-256 |
-|---|---|
-| ``$name.zip`` | ``$zipHash`` |
-| ``CLCLR.exe`` | ``$exeHash`` |
-
-ビルド: コミット ``$commit``、``$rustc``
-"@
+    $rustc = "$(Invoke-Checked 'rustc --version' { rustc --version })".Trim()
+    $notes = Format-ReleaseNotes -tag $tag -zipName "$name.zip" -section $section -zipHash $zipHash -exeHash $exeHash -commit $commit -rustc $rustc -isDraft $Draft
     $notesPath = Join-Path $dist "release-notes-$version.md"
     [System.IO.File]::WriteAllText($notesPath, ($notes -replace "`r`n", "`n"), (New-Object System.Text.UTF8Encoding $false))
 
