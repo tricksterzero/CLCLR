@@ -1,6 +1,7 @@
 //! ビューアのウィンドウのテスト。
 
 use super::*;
+use crate::native::win32::test_support::quit_message_remains;
 use windows::Win32::UI::WindowsAndMessaging::{
     DispatchMessageW, IsWindow, MSG, PM_REMOVE, PeekMessageW, SW_SHOWNOACTIVATE,
 };
@@ -177,23 +178,6 @@ fn change_dpi(hwnd: HWND, dpi: u32, suggested: RECT) {
 
 /// DPI の変更で勧める位置と大きさ（位置と大きさを確かめないテスト用）。
 const SUGGESTED_RECT: RECT = RECT { left: 100, top: 100, right: 700, bottom: 550 };
-
-/// 残っているメッセージを順に処理し、WM_QUIT が来るかを返す（メインのメッセージループが抜けられるか）。
-/// `PostQuitMessage` の WM_QUIT は、ほかの投稿されたメッセージ（閉じた後の起床など）の後に届く。
-fn quit_message_remains() -> bool {
-    use windows::Win32::UI::WindowsAndMessaging::WM_QUIT;
-    for _ in 0..100 {
-        let mut msg = MSG::default();
-        if !unsafe { PeekMessageW(&mut msg, None, 0, 0, PM_REMOVE) }.as_bool() {
-            return false;
-        }
-        if msg.message == WM_QUIT {
-            return true;
-        }
-        unsafe { DispatchMessageW(&msg) };
-    }
-    false
-}
 
 /// 「履歴」と「ピン留め」（子は `pinned_children`）のツリーの構成。
 fn tree_nodes(pinned_children: Vec<TreeNode>) -> Vec<TreeNode> {

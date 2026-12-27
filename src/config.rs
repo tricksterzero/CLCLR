@@ -815,6 +815,10 @@ fn merge_value(base: &toml::Value, draft: &toml::Value, current: &toml::Value) -
 mod tests {
     use super::*;
 
+    fn toml_text(c: &Config) -> String {
+        toml::to_string(c).unwrap()
+    }
+
     /// 設定ファイルの誤り（手で直すときに起きやすい値の型の誤りと、構文の誤り）は、位置を日本語で
     /// 出し、`toml` の説明を1行で続ける。
     #[test]
@@ -899,7 +903,7 @@ mod tests {
         for limit in [0, 1234] {
             let written: Config = toml::from_str(&format!("capture_total_limit = {limit}\n")).unwrap();
             assert_eq!(written.capture_total_limit, limit);
-            let again: Config = toml::from_str(&toml::to_string(&written).unwrap()).unwrap();
+            let again: Config = toml::from_str(&toml_text(&written)).unwrap();
             assert_eq!(again.capture_total_limit, limit);
         }
     }
@@ -934,10 +938,10 @@ mod tests {
         assert!(!config.general.memory_for_speed);
         let mut config: Config = toml::from_str("[general]\nmemory_for_speed = true\n").unwrap();
         assert!(config.general.memory_for_speed);
-        let text = toml::to_string(&config).unwrap();
+        let text = toml_text(&config);
         assert!(toml::from_str::<Config>(&text).unwrap().general.memory_for_speed);
         config.general.memory_for_speed = false;
-        let text = toml::to_string(&config).unwrap();
+        let text = toml_text(&config);
         assert!(!toml::from_str::<Config>(&text).unwrap().general.memory_for_speed);
     }
 
@@ -971,7 +975,7 @@ mod tests {
         assert_eq!(cfg.hotkey.double_press_ctrl, DoublePressAction::MenuPinned);
         assert_eq!(cfg.hotkey.double_press_shift, DoublePressAction::MenuHistory);
         assert_eq!(cfg.hotkey.double_press_alt, DoublePressAction::Viewer);
-        let text = toml::to_string(&cfg).unwrap();
+        let text = toml_text(&cfg);
         assert!(
             text.contains("double_press_ctrl = \"menu_pinned\"")
                 && text.contains("double_press_shift = \"menu_history\""),
@@ -1007,7 +1011,7 @@ mod tests {
         assert!(!cfg.hotkey.menu_pinned_first);
         let cfg: Config = toml::from_str("[hotkey]\nmenu_pinned_first = true\n").unwrap();
         assert!(cfg.hotkey.menu_pinned_first);
-        let back: Config = toml::from_str(&toml::to_string(&cfg).unwrap()).unwrap();
+        let back: Config = toml::from_str(&toml_text(&cfg)).unwrap();
         assert!(back.hotkey.menu_pinned_first);
     }
 
@@ -1023,7 +1027,7 @@ mod tests {
         {
             let mut cfg = Config::default();
             cfg.hotkey.menu_position = value;
-            let text = toml::to_string(&cfg).unwrap();
+            let text = toml_text(&cfg);
             assert!(text.contains(&format!("menu_position = \"{name}\"")), "{text}");
             let back: Config = toml::from_str(&text).unwrap();
             assert_eq!(back.hotkey.menu_position, value);
@@ -1043,7 +1047,7 @@ mod tests {
     fn tooltip_config_round_trips_through_toml() {
         let mut cfg = Config::default();
         cfg.hotkey.tooltip.max_lines = 5;
-        let text = toml::to_string(&cfg).unwrap();
+        let text = toml_text(&cfg);
         let back: Config = toml::from_str(&text).unwrap();
         assert_eq!(back.hotkey.tooltip, cfg.hotkey.tooltip);
     }
@@ -1069,14 +1073,14 @@ mod tests {
         let mut cfg = Config::default();
         cfg.general.viewer_width = 1024;
         cfg.general.viewer_height = 700;
-        let back: Config = toml::from_str(&toml::to_string(&cfg).unwrap()).unwrap();
+        let back: Config = toml::from_str(&toml_text(&cfg)).unwrap();
         assert_eq!(back.general.viewer_size(), [1024.0, 700.0]);
     }
 
     /// 位置は未保存なら鍵を書かず、保存したら負の座標も含めて戻る。位置の保存を足す前の設定ファイルは未保存として読む。
     #[test]
     fn viewer_position_round_trips_through_toml() {
-        let text = toml::to_string(&Config::default()).unwrap();
+        let text = toml_text(&Config::default());
         assert!(!text.contains("viewer_position"), "未保存の位置を書いた: {text}");
         assert_eq!(toml::from_str::<Config>(&text).unwrap().general.viewer_position, None);
         let old: Config = toml::from_str("[general]\nviewer_width = 800\n").unwrap();
@@ -1084,7 +1088,7 @@ mod tests {
 
         let mut cfg = Config::default();
         cfg.general.viewer_position = Some([-1920, -40]);
-        let back: Config = toml::from_str(&toml::to_string(&cfg).unwrap()).unwrap();
+        let back: Config = toml::from_str(&toml_text(&cfg)).unwrap();
         assert_eq!(back.general.viewer_position, Some([-1920, -40]));
     }
 
@@ -1099,7 +1103,7 @@ mod tests {
         let mut cfg = Config::default();
         cfg.general.settings_width = 800;
         cfg.general.settings_height = 900;
-        let back: Config = toml::from_str(&toml::to_string(&cfg).unwrap()).unwrap();
+        let back: Config = toml::from_str(&toml_text(&cfg)).unwrap();
         assert_eq!(size(&back), (800, 900));
     }
 
@@ -1348,10 +1352,6 @@ mod tests {
         assert!(merge_edit(&c, &c, &c).is_err(), "前提: 表せない値は変換できない");
     }
 
-    fn toml_text(c: &Config) -> String {
-        toml::to_string(c).unwrap()
-    }
-
     /// 既定でない値をあちこちに入れた設定。
     fn unusual_config() -> Config {
         let mut c = Config::default();
@@ -1371,12 +1371,7 @@ mod tests {
         c.hotkey.tooltip.max_lines = 3;
         c.tools.text.date_format = "yyyy".to_string();
         c.format_filter_default = FilterAction::Add;
-        c.format_filters.push(FormatFilter {
-            format_name: "X".to_string(),
-            action: FilterAction::Ignore,
-            save: false,
-            limit_size: 99,
-        });
+        c.format_filters.push(format_filter("X", FilterAction::Ignore, false, 99));
         c.window_filters.push(filter("t", "c", true));
         c
     }
@@ -1453,9 +1448,7 @@ mod tests {
         // 画面でも監視を変えていれば、画面の値を使う
         let mut draft2 = base.clone();
         draft2.general.clipboard_watch = !base.general.clipboard_watch;
-        let mut current2 = base.clone();
-        current2.general.clipboard_watch = !base.general.clipboard_watch;
-        current2.general.clipboard_watch = base.general.clipboard_watch; // トレイで2回切り替えて元へ
+        let current2 = base.clone(); // トレイで2回切り替えて元へ
         let merged2 = merge_edit(&base, &draft2, &current2).unwrap();
         assert_eq!(merged2.general.clipboard_watch, draft2.general.clipboard_watch);
     }

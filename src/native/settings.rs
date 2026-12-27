@@ -1758,7 +1758,7 @@ unsafe extern "system" fn page_proc(page: HWND, msg: u32, wparam: WPARAM, lparam
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::config::DoublePressAction;
+    use crate::native::win32::test_support::pump;
 
     #[test]
     fn effects_follow_changed_settings() {
@@ -1806,12 +1806,11 @@ mod tests {
 
     // --- 設定画面のウィンドウ ---
 
-    use std::cell::RefCell;
-    use std::time::{Duration, Instant};
-    use windows::Win32::UI::Input::KeyboardAndMouse::IsWindowEnabled;
+    use windows::Win32::Graphics::Gdi::HDC;
+    use windows::Win32::UI::Input::KeyboardAndMouse::{GetFocus, IsWindowEnabled};
     use windows::Win32::UI::WindowsAndMessaging::{
-        DispatchMessageW, GW_CHILD, GW_HWNDNEXT, GWL_STYLE, GetClassNameW, GetClientRect, GetWindow, GetWindowLongW,
-        IDCANCEL, IDOK, IsWindowVisible, PM_REMOVE, PeekMessageW, TranslateMessage, WS_TABSTOP, WS_VISIBLE,
+        GW_CHILD, GW_HWNDNEXT, GWL_STYLE, GetClassNameW, GetClientRect, GetDlgCtrlID, GetWindow, GetWindowLongW,
+        IsWindowVisible, WS_TABSTOP, WS_VISIBLE,
     };
 
     /// 設定画面の試験台。閉じたとき（`on_closed`）は、`slot` のウィンドウを捨てて数える（`App` と同じ）。
@@ -1879,6 +1878,29 @@ mod tests {
         fn list(&self, page: usize) -> HWND {
             item(self.pages()[page], row_list(page).unwrap().list).unwrap()
         }
+
+        fn command(&self, id: i32) {
+            unsafe {
+                SendMessageW(self.dialog, WM_COMMAND, Some(WPARAM(id as usize)), Some(LPARAM(0)));
+            }
+        }
+
+        fn is_open(&self) -> bool {
+            self.slot.borrow().is_some() && unsafe { IsWindow(Some(self.dialog)) }.as_bool()
+        }
+
+        /// 設定画面を前面に出す（フォーカスを確かめるテスト用）。
+        fn bring_to_front(&self) {
+            unsafe {
+                let _ = SetForegroundWindow(self.dialog);
+            }
+        }
+
+        /// 選んでいるタブの番号。
+        fn current_page(&self) -> usize {
+            let tab = item(self.dialog, IDC_SET_TAB).unwrap();
+            unsafe { SendMessageW(tab, TCM_GETCURSEL, None, None) }.0 as usize
+        }
     }
 
     /// 一覧のセルの文字。
@@ -1911,39 +1933,10 @@ mod tests {
         WindowFilter { title: title.to_string(), class_name: class_name.to_string(), ignore }
     }
 
-    impl Harness {
-        fn command(&self, id: i32) {
-            unsafe {
-                SendMessageW(self.dialog, WM_COMMAND, Some(WPARAM(id as usize)), Some(LPARAM(0)));
-            }
-        }
-
-        fn is_open(&self) -> bool {
-            self.slot.borrow().is_some() && unsafe { IsWindow(Some(self.dialog)) }.as_bool()
-        }
-    }
-
     impl Drop for Harness {
         fn drop(&mut self) {
             let window = self.slot.borrow_mut().take();
             drop(window);
-        }
-    }
-
-    fn pump(ms: u64) {
-        let until = Instant::now() + Duration::from_millis(ms);
-        let mut msg = MSG::default();
-        while Instant::now() < until {
-            unsafe {
-                while PeekMessageW(&mut msg, None, 0, 0, PM_REMOVE).as_bool() {
-                    if is_dialog_message(&msg) {
-                        continue;
-                    }
-                    let _ = TranslateMessage(&msg);
-                    DispatchMessageW(&msg);
-                }
-            }
-            std::thread::sleep(Duration::from_millis(5));
         }
     }
 
@@ -2349,20 +2342,16 @@ mod tests {
     /// `on_ok` は呼ばない。
     #[test]
     fn issue_on_disabled_field_focuses_its_enabler() {
-        use windows::Win32::UI::Input::KeyboardAndMouse::GetFocus;
         let _gui = crate::tray::lock_gui_resource_tests();
         let mut base = Config::default();
         base.history.grouping.enabled = false;
         let h = Harness::open(base, || Ok(()));
-        unsafe {
-            let _ = SetForegroundWindow(h.dialog);
-        }
+        h.bring_to_front();
         let pages = h.pages();
         set_text(pages[PAGE_HISTORY], IDC_HIS_VISIBLE, "");
         h.command(IDOK.0);
         assert!(h.calls.borrow().is_empty(), "読めない入力なのに反映を呼んだ");
-        let tab = item(h.dialog, IDC_SET_TAB).unwrap();
-        assert_eq!(unsafe { SendMessageW(tab, TCM_GETCURSEL, None, None) }.0, PAGE_HISTORY as isize);
+        assert_eq!(h.current_page(), PAGE_HISTORY);
         assert!(unsafe { IsWindowVisible(pages[PAGE_HISTORY]) }.as_bool());
         let focus = unsafe { GetFocus() };
         assert_eq!(
@@ -2377,10 +2366,7 @@ mod tests {
     /// 直し方を添え、残りの件数も付く）でも、誤りの欄（固定の高さ）に収まる。
     #[test]
     fn several_issues_show_first_and_count_and_fit_the_error_area() {
-        use windows::Win32::Graphics::Gdi::{
-            DT_CALCRECT, DT_WORDBREAK, DrawTextW, GetDC, HFONT, ReleaseDC, SelectObject,
-        };
-        use windows::Win32::UI::WindowsAndMessaging::WM_GETFONT;
+        use windows::Win32::Graphics::Gdi::{DT_CALCRECT, DT_WORDBREAK, DrawTextW};
         let _gui = crate::tray::lock_gui_resource_tests();
         let mut base = Config::default();
         base.hotkey.tooltip.enabled = false;
@@ -2408,19 +2394,10 @@ mod tests {
         let text = issue_text(&pages, &longest);
         assert!(text.contains("をオンにすると直せます") && text.contains("ほかに 10 件"), "{text}");
         let area = item(h.dialog, IDC_SET_ERROR).unwrap();
-        let mut client = RECT::default();
-        let mut need = RECT::default();
-        unsafe {
-            let _ = GetClientRect(area, &mut client);
-            need.right = client.right;
-            let font = HFONT(SendMessageW(area, WM_GETFONT, None, None).0 as *mut _);
-            let dc = GetDC(Some(area));
-            let old = SelectObject(dc, font.into());
-            let mut w: Vec<u16> = text.encode_utf16().collect();
-            DrawTextW(dc, &mut w, &mut need, DT_CALCRECT | DT_WORDBREAK);
-            SelectObject(dc, old);
-            ReleaseDC(Some(area), dc);
-        }
+        let client = client_rect(area);
+        let mut need = RECT { right: client.right, ..Default::default() };
+        let mut text: Vec<u16> = text.encode_utf16().collect();
+        with_font_dc(area, |dc| unsafe { DrawTextW(dc, &mut text, &mut need, DT_CALCRECT | DT_WORDBREAK) });
         assert!(need.bottom <= client.bottom, "誤りの欄に収まらない: 要る高さ {} > 欄 {}", need.bottom, client.bottom);
     }
 
@@ -2527,14 +2504,7 @@ mod tests {
         let enabled = |page: usize, id: i32| unsafe { IsWindowEnabled(item(pages[page], id).unwrap()) }.as_bool();
         let click = |page: usize, id: i32, on: bool| {
             set_check(pages[page], id, on);
-            unsafe {
-                SendMessageW(
-                    pages[page],
-                    WM_COMMAND,
-                    Some(WPARAM(((BN_CLICKED as usize) << 16) | id as usize)),
-                    Some(LPARAM(item(pages[page], id).unwrap().0 as isize)),
-                );
-            }
+            h.click(page, id);
         };
         assert!(
             !enabled(PAGE_HISTORY, IDC_HIS_VISIBLE)
@@ -2575,208 +2545,208 @@ mod tests {
         assert_eq!(h.read(&base).unwrap().history.grouping.visible_items, 1000);
     }
 
-    /// はみ出し: 全ページと親のダイアログで、文字の幅（`&` を除く。チェックボックスは箱の分を引く）が枠の幅を超えず、
-    /// 各コントロールの枠が親のクライアント領域の中にある。ページはタブの表示領域の中にある（テストで作るウィンドウは
-    /// そのときのモニターの DPI。ほかの倍率は実機で確かめる）。
-    #[test]
-    fn every_control_fits_without_overflow() {
-        use windows::Win32::Foundation::SIZE;
-        use windows::Win32::Graphics::Gdi::{GetDC, GetTextExtentPoint32W, HFONT, ReleaseDC, SelectObject};
-        use windows::Win32::UI::HiDpi::{GetDpiForWindow, GetSystemMetricsForDpi};
-        use windows::Win32::UI::WindowsAndMessaging::{BS_AUTOCHECKBOX, SM_CXMENUCHECK, WM_GETFONT};
-        let _gui = crate::tray::lock_gui_resource_tests();
-        let h = Harness::open(Config::default(), || Ok(()));
-        let mut problems = Vec::new();
-        let mut parents = vec![h.dialog];
-        parents.extend(h.pages());
-        for parent in parents {
-            let mut client = RECT::default();
-            unsafe {
-                let _ = GetClientRect(parent, &mut client);
-            }
-            for c in children(parent) {
-                let class = class_of(c);
-                if class == "#32770" {
-                    continue; // ページ（下で確かめる）
-                }
-                // 枠が親のクライアント領域の中にある
-                let mut rc = RECT::default();
-                unsafe {
-                    let _ = GetWindowRect(c, &mut rc);
-                }
-                let mut pts = [POINT { x: rc.left, y: rc.top }, POINT { x: rc.right, y: rc.bottom }];
-                unsafe { MapWindowPoints(None, Some(parent), &mut pts) };
-                if pts[0].x < 0 || pts[0].y < 0 || pts[1].x > client.right || pts[1].y > client.bottom {
-                    problems.push(format!(
-                        "{} id={}: 枠が親の外 {:?} / {:?}",
-                        class,
-                        unsafe { windows::Win32::UI::WindowsAndMessaging::GetDlgCtrlID(c) },
-                        pts,
-                        client
-                    ));
-                }
-                // ドロップダウンの一覧の項目は、閉じたときの欄（矢印のボタンを除いた幅）に収まる
-                if class == "ComboBox" {
-                    use windows::Win32::UI::WindowsAndMessaging::{
-                        CB_GETCOUNT, CB_GETLBTEXT, CB_GETLBTEXTLEN, SM_CXVSCROLL,
-                    };
-                    let mut cc = RECT::default();
-                    unsafe {
-                        let _ = GetClientRect(c, &mut cc);
-                    }
-                    let dpi = unsafe { GetDpiForWindow(c) };
-                    let room = cc.right - unsafe { GetSystemMetricsForDpi(SM_CXVSCROLL, dpi) } - 4 * dpi as i32 / 96;
-                    let count = unsafe { SendMessageW(c, CB_GETCOUNT, None, None) }.0;
-                    for i in 0..count.max(0) as usize {
-                        let len = unsafe { SendMessageW(c, CB_GETLBTEXTLEN, Some(WPARAM(i)), None) }.0.max(0) as usize;
-                        let mut buf = vec![0u16; len + 1];
-                        unsafe {
-                            SendMessageW(c, CB_GETLBTEXT, Some(WPARAM(i)), Some(LPARAM(buf.as_mut_ptr() as isize)))
-                        };
-                        let mut size = SIZE::default();
-                        unsafe {
-                            let font = HFONT(SendMessageW(c, WM_GETFONT, None, None).0 as *mut _);
-                            let dc = GetDC(Some(c));
-                            let old = SelectObject(dc, font.into());
-                            let _ = GetTextExtentPoint32W(dc, &buf[..len], &mut size);
-                            SelectObject(dc, old);
-                            ReleaseDC(Some(c), dc);
-                        }
-                        if size.cx > room {
-                            problems.push(format!(
-                                "{:?}: 文字 {} > 欄 {}",
-                                String::from_utf16_lossy(&buf[..len]),
-                                size.cx,
-                                room
-                            ));
-                        }
-                    }
-                    continue;
-                }
-                if class != "Static" && class != "Button" {
-                    continue;
-                }
-                let text = window_text(c).replace('&', "");
-                if text.is_empty() {
-                    continue;
-                }
-                let mut cc = RECT::default();
-                let mut size = SIZE::default();
-                unsafe {
-                    let _ = GetClientRect(c, &mut cc);
-                    let font = HFONT(SendMessageW(c, WM_GETFONT, None, None).0 as *mut _);
-                    let dc = GetDC(Some(c));
-                    let old = SelectObject(dc, font.into());
-                    let w: Vec<u16> = text.encode_utf16().collect();
-                    let _ = GetTextExtentPoint32W(dc, &w, &mut size);
-                    SelectObject(dc, old);
-                    ReleaseDC(Some(c), dc);
-                }
-                let style = unsafe { GetWindowLongW(c, GWL_STYLE) } as u32;
-                let is_check = class == "Button" && (style & 0xF) == BS_AUTOCHECKBOX as u32;
-                let dpi = unsafe { GetDpiForWindow(c) };
-                let box_w = if is_check {
-                    (unsafe { GetSystemMetricsForDpi(SM_CXMENUCHECK, dpi) }) + 4 * dpi as i32 / 96
-                } else {
-                    0
-                };
-                if size.cx > cc.right - box_w {
-                    problems.push(format!("{text:?}: 文字 {} > 枠 {}", size.cx, cc.right - box_w));
-                }
-            }
+    /// ウィンドウのクライアント領域。
+    fn client_rect(h: HWND) -> RECT {
+        let mut rc = RECT::default();
+        unsafe { GetClientRect(h, &mut rc) }.unwrap();
+        rc
+    }
+
+    /// コントロールのフォントを選んだ DC で `f` を行う。
+    fn with_font_dc<R>(control: HWND, f: impl FnOnce(HDC) -> R) -> R {
+        use windows::Win32::Graphics::Gdi::{GetDC, HFONT, ReleaseDC, SelectObject};
+        use windows::Win32::UI::WindowsAndMessaging::WM_GETFONT;
+        unsafe {
+            let font = HFONT(SendMessageW(control, WM_GETFONT, None, None).0 as *mut _);
+            let dc = GetDC(Some(control));
+            let old = SelectObject(dc, font.into());
+            let result = f(dc);
+            SelectObject(dc, old);
+            ReleaseDC(Some(control), dc);
+            result
         }
-        // ページはタブの表示領域（`TCM_ADJUSTRECT`）の中
-        let tab = item(h.dialog, IDC_SET_TAB).unwrap();
+    }
+
+    /// コントロールのフォントで書いたときの文字の幅。
+    fn text_width(control: HWND, text: &str) -> i32 {
+        use windows::Win32::Foundation::SIZE;
+        use windows::Win32::Graphics::Gdi::GetTextExtentPoint32W;
+        let text: Vec<u16> = text.encode_utf16().collect();
+        let mut size = SIZE::default();
+        with_font_dc(control, |dc| unsafe {
+            let _ = GetTextExtentPoint32W(dc, &text, &mut size);
+        });
+        size.cx
+    }
+
+    /// コントロールの枠が親のクライアント領域の中に無ければ、その説明。
+    fn frame_problem(parent: HWND, c: HWND) -> Option<String> {
+        let client = client_rect(parent);
+        let mut rc = RECT::default();
+        unsafe {
+            let _ = GetWindowRect(c, &mut rc);
+        }
+        let mut pts = [POINT { x: rc.left, y: rc.top }, POINT { x: rc.right, y: rc.bottom }];
+        unsafe { MapWindowPoints(None, Some(parent), &mut pts) };
+        let outside = pts[0].x < 0 || pts[0].y < 0 || pts[1].x > client.right || pts[1].y > client.bottom;
+        outside
+            .then(|| format!("{} id={}: 枠が親の外 {pts:?} / {client:?}", class_of(c), unsafe { GetDlgCtrlID(c) }))
+    }
+
+    /// ドロップダウンの一覧の項目のうち、閉じたときの欄（矢印のボタンを除いた幅）に収まらないもの。
+    fn combo_item_problems(combo: HWND) -> Vec<String> {
+        use windows::Win32::UI::HiDpi::{GetDpiForWindow, GetSystemMetricsForDpi};
+        use windows::Win32::UI::WindowsAndMessaging::{CB_GETCOUNT, CB_GETLBTEXT, CB_GETLBTEXTLEN, SM_CXVSCROLL};
+        let dpi = unsafe { GetDpiForWindow(combo) };
+        let room =
+            client_rect(combo).right - unsafe { GetSystemMetricsForDpi(SM_CXVSCROLL, dpi) } - 4 * dpi as i32 / 96;
+        let count = unsafe { SendMessageW(combo, CB_GETCOUNT, None, None) }.0;
+        (0..count.max(0) as usize)
+            .filter_map(|i| {
+                let len = unsafe { SendMessageW(combo, CB_GETLBTEXTLEN, Some(WPARAM(i)), None) }.0.max(0) as usize;
+                let mut buf = vec![0u16; len + 1];
+                unsafe {
+                    SendMessageW(combo, CB_GETLBTEXT, Some(WPARAM(i)), Some(LPARAM(buf.as_mut_ptr() as isize)));
+                }
+                let text = String::from_utf16_lossy(&buf[..len]);
+                let width = text_width(combo, &text);
+                (width > room).then(|| format!("{text:?}: 文字 {width} > 欄 {room}"))
+            })
+            .collect()
+    }
+
+    /// 見出し・ボタン・チェックボックスの文字（`&` を除く）が枠の幅（チェックボックスは箱の分を引く）を超えれば、
+    /// その説明。
+    fn caption_problem(c: HWND) -> Option<String> {
+        use windows::Win32::UI::HiDpi::{GetDpiForWindow, GetSystemMetricsForDpi};
+        use windows::Win32::UI::WindowsAndMessaging::{BS_AUTOCHECKBOX, SM_CXMENUCHECK};
+        let text = window_text(c).replace('&', "");
+        if text.is_empty() {
+            return None;
+        }
+        let style = unsafe { GetWindowLongW(c, GWL_STYLE) } as u32;
+        let is_check = class_of(c) == "Button" && (style & 0xF) == BS_AUTOCHECKBOX as u32;
+        let dpi = unsafe { GetDpiForWindow(c) };
+        let box_w =
+            if is_check { (unsafe { GetSystemMetricsForDpi(SM_CXMENUCHECK, dpi) }) + 4 * dpi as i32 / 96 } else { 0 };
+        let room = client_rect(c).right - box_w;
+        let width = text_width(c, &text);
+        (width > room).then(|| format!("{text:?}: 文字 {width} > 枠 {room}"))
+    }
+
+    /// タブの表示領域（`TCM_ADJUSTRECT`）の中に無いページ。
+    fn page_problems(tab: HWND, pages: &[HWND]) -> Vec<String> {
         let mut trc = RECT::default();
         unsafe {
             let _ = GetWindowRect(tab, &mut trc);
             SendMessageW(tab, TCM_ADJUSTRECT, Some(WPARAM(0)), Some(LPARAM(&mut trc as *mut RECT as isize)));
         }
-        for page in h.pages() {
-            let mut prc = RECT::default();
+        pages
+            .iter()
+            .filter_map(|&page| {
+                let mut prc = RECT::default();
+                unsafe {
+                    let _ = GetWindowRect(page, &mut prc);
+                }
+                let outside =
+                    prc.left < trc.left || prc.top < trc.top || prc.right > trc.right || prc.bottom > trc.bottom;
+                outside.then(|| format!("ページがタブの表示領域の外 {prc:?} / {trc:?}"))
+            })
+            .collect()
+    }
+
+    /// タブの見出しが1列でないか、最後の見出しがタブの幅の中に無ければ（収まらないと横に矢印が出る）、その説明。
+    fn tab_title_problem(tab: HWND) -> Option<String> {
+        use windows::Win32::UI::Controls::{TCM_GETITEMRECT, TCM_GETROWCOUNT};
+        let rows = unsafe { SendMessageW(tab, TCM_GETROWCOUNT, None, None) }.0;
+        let mut last = RECT::default();
+        unsafe {
+            SendMessageW(
+                tab,
+                TCM_GETITEMRECT,
+                Some(WPARAM(PAGES.len() - 1)),
+                Some(LPARAM(&mut last as *mut RECT as isize)),
+            );
+        }
+        let right = client_rect(tab).right;
+        (rows != 1 || last.right > right)
+            .then(|| format!("タブの見出しが収まらない: 列 {rows}、最後の見出しの右 {} > {right}", last.right))
+    }
+
+    /// 一覧の列見出しの文字（見出しから読んだ実際の文字）が `expected` と違うか、列の幅に収まらなければ、その説明
+    /// （列の中身は利用者のデータなので対象外）。
+    fn column_title_problems(list: HWND, expected: &[&str]) -> Vec<String> {
+        use windows::Win32::UI::Controls::{
+            HDI_TEXT, HDITEMW, HDM_GETITEMCOUNT, HDM_GETITEMRECT, HDM_GETITEMW, LVM_GETHEADER,
+        };
+        use windows::Win32::UI::HiDpi::GetDpiForWindow;
+        let header = HWND(unsafe { SendMessageW(list, LVM_GETHEADER, None, None) }.0 as *mut _);
+        let dpi = unsafe { GetDpiForWindow(list) } as i32;
+        let count = unsafe { SendMessageW(header, HDM_GETITEMCOUNT, None, None) }.0 as usize;
+        let titles: Vec<String> = (0..count)
+            .map(|i| {
+                let mut buf = [0u16; 64];
+                let mut hd = HDITEMW {
+                    mask: HDI_TEXT,
+                    pszText: PWSTR(buf.as_mut_ptr()),
+                    cchTextMax: buf.len() as i32,
+                    ..Default::default()
+                };
+                unsafe {
+                    SendMessageW(header, HDM_GETITEMW, Some(WPARAM(i)), Some(LPARAM(&mut hd as *mut HDITEMW as isize)));
+                }
+                let len = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
+                String::from_utf16_lossy(&buf[..len])
+            })
+            .collect();
+        let mut problems = Vec::new();
+        if titles != expected {
+            problems.push(format!("列見出しが違う: {titles:?} / {expected:?}"));
+        }
+        for (i, title) in titles.iter().enumerate() {
+            let mut rc = RECT::default();
             unsafe {
-                let _ = GetWindowRect(page, &mut prc);
+                SendMessageW(header, HDM_GETITEMRECT, Some(WPARAM(i)), Some(LPARAM(&mut rc as *mut RECT as isize)));
             }
-            if prc.left < trc.left || prc.top < trc.top || prc.right > trc.right || prc.bottom > trc.bottom {
-                problems.push(format!("ページがタブの表示領域の外 {prc:?} / {trc:?}"));
+            let (width, column) = (text_width(header, title), rc.right - rc.left);
+            // 見出しの左右の余白（おおよそ 6px ずつ）
+            if width + 12 * dpi / 96 > column {
+                problems.push(format!("列見出し {title:?}: 文字 {width} + 余白 > 列 {column}"));
             }
         }
-        // タブの見出しは1列で、最後の見出しがタブの幅の中（収まらないと横に矢印が出る）
-        {
-            use windows::Win32::UI::Controls::{TCM_GETITEMRECT, TCM_GETROWCOUNT};
-            let rows = unsafe { SendMessageW(tab, TCM_GETROWCOUNT, None, None) }.0;
-            let mut last = RECT::default();
-            let mut client = RECT::default();
-            unsafe {
-                SendMessageW(
-                    tab,
-                    TCM_GETITEMRECT,
-                    Some(WPARAM(PAGES.len() - 1)),
-                    Some(LPARAM(&mut last as *mut RECT as isize)),
-                );
-                let _ = GetClientRect(tab, &mut client);
-            }
-            if rows != 1 || last.right > client.right {
-                problems.push(format!(
-                    "タブの見出しが収まらない: 列 {rows}、最後の見出しの右 {} > {}",
-                    last.right, client.right
-                ));
+        problems
+    }
+
+    /// はみ出し: 全ページと親のダイアログで、文字の幅が枠の幅を超えず、各コントロールの枠が親のクライアント領域の中に
+    /// ある。ページはタブの表示領域の中にあり、タブと一覧の列の見出しも収まる（テストで作るウィンドウはそのときの
+    /// モニターの DPI。ほかの倍率は実機で確かめる）。
+    #[test]
+    fn every_control_fits_without_overflow() {
+        let _gui = crate::tray::lock_gui_resource_tests();
+        let h = Harness::open(Config::default(), || Ok(()));
+        let pages = h.pages();
+        let mut problems = Vec::new();
+        for parent in [h.dialog].into_iter().chain(pages.iter().copied()) {
+            for c in children(parent) {
+                let class = class_of(c);
+                if class == "#32770" {
+                    continue; // ページ（下で確かめる）
+                }
+                problems.extend(frame_problem(parent, c));
+                match class.as_str() {
+                    "ComboBox" => problems.extend(combo_item_problems(c)),
+                    "Static" | "Button" => problems.extend(caption_problem(c)),
+                    _ => {}
+                }
             }
         }
-        // 一覧の列見出しの文字（見出しから読んだ実際の文字）が期待どおりで、列の幅に収まる（列の中身は利用者の
-        // データなので対象外）
+        let tab = item(h.dialog, IDC_SET_TAB).unwrap();
+        problems.extend(page_problems(tab, &pages));
+        problems.extend(tab_title_problem(tab));
         let expected_titles: [&[&str]; 2] =
             [&["形式名", "動作", "保存", "上限（バイト）"], &["タイトル（部分一致）", "クラス名（完全一致）", "除外"]];
         for (rl, expected) in ROW_LISTS.iter().zip(expected_titles) {
-            use windows::Win32::UI::Controls::{
-                HDI_TEXT, HDITEMW, HDM_GETITEMCOUNT, HDM_GETITEMRECT, HDM_GETITEMW, LVM_GETHEADER,
-            };
-            let list = item(h.pages()[rl.page], rl.list).unwrap();
-            let header = HWND(unsafe { SendMessageW(list, LVM_GETHEADER, None, None) }.0 as *mut _);
-            let dpi = unsafe { GetDpiForWindow(list) } as i32;
-            let count = unsafe { SendMessageW(header, HDM_GETITEMCOUNT, None, None) }.0 as usize;
-            let titles: Vec<String> = (0..count)
-                .map(|i| {
-                    let mut buf = [0u16; 64];
-                    let mut hd = HDITEMW {
-                        mask: HDI_TEXT,
-                        pszText: PWSTR(buf.as_mut_ptr()),
-                        cchTextMax: buf.len() as i32,
-                        ..Default::default()
-                    };
-                    unsafe {
-                        SendMessageW(
-                            header,
-                            HDM_GETITEMW,
-                            Some(WPARAM(i)),
-                            Some(LPARAM(&mut hd as *mut HDITEMW as isize)),
-                        );
-                    }
-                    let len = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
-                    String::from_utf16_lossy(&buf[..len])
-                })
-                .collect();
-            if titles != expected {
-                problems.push(format!("列見出しが違う: {titles:?} / {expected:?}"));
-            }
-            for (i, title) in titles.iter().enumerate() {
-                let mut rc = RECT::default();
-                let mut size = SIZE::default();
-                unsafe {
-                    SendMessageW(header, HDM_GETITEMRECT, Some(WPARAM(i)), Some(LPARAM(&mut rc as *mut RECT as isize)));
-                    let font = HFONT(SendMessageW(header, WM_GETFONT, None, None).0 as *mut _);
-                    let dc = GetDC(Some(header));
-                    let old = SelectObject(dc, font.into());
-                    let w: Vec<u16> = title.encode_utf16().collect();
-                    let _ = GetTextExtentPoint32W(dc, &w, &mut size);
-                    SelectObject(dc, old);
-                    ReleaseDC(Some(header), dc);
-                }
-                // 見出しの左右の余白（おおよそ 6px ずつ）
-                if size.cx + 12 * dpi / 96 > rc.right - rc.left {
-                    problems.push(format!("列見出し {title:?}: 文字 {} + 余白 > 列 {}", size.cx, rc.right - rc.left));
-                }
-            }
+            problems.extend(column_title_problems(h.list(rl.page), expected));
         }
         assert!(problems.is_empty(), "はみ出し:\n{}", problems.join("\n"));
     }
@@ -2785,13 +2755,10 @@ mod tests {
     /// 確かめる。
     #[test]
     fn add_edit_delete_rows_through_messages() {
-        use windows::Win32::UI::Input::KeyboardAndMouse::{GetFocus, IsWindowEnabled};
         let _gui = crate::tray::lock_gui_resource_tests();
         let base = unusual();
         let h = Harness::open(base.clone(), || Ok(()));
-        unsafe {
-            let _ = SetForegroundWindow(h.dialog);
-        }
+        h.bring_to_front();
         select_page(h.dialog, PAGE_FORMAT);
         let page = h.pages()[PAGE_FORMAT];
         let list = h.list(PAGE_FORMAT);
@@ -2920,30 +2887,25 @@ mod tests {
     /// その行を選んで、その欄へフォーカスする。
     #[test]
     fn row_issues_select_the_row_and_focus_the_field() {
-        use windows::Win32::UI::Input::KeyboardAndMouse::GetFocus;
         let _gui = crate::tray::lock_gui_resource_tests();
         let mut base = Config::default();
         base.format_filters.push(format("", FilterAction::Add, true, 0));
         base.window_filters = vec![window("a", "", true), window("", "", true)];
         let h = Harness::open(base.clone(), || Ok(()));
-        unsafe {
-            let _ = SetForegroundWindow(h.dialog);
-        }
+        h.bring_to_front();
         let pages = h.pages();
-        let tab = item(h.dialog, IDC_SET_TAB).unwrap();
-        let current = || unsafe { SendMessageW(tab, TCM_GETCURSEL, None, None) }.0 as usize;
 
         let issues = base.validate();
         assert_eq!(issues.len(), 2, "{issues:?}");
         show_issues(h.dialog, &pages, &issues);
-        assert_eq!(current(), PAGE_FORMAT);
+        assert_eq!(h.current_page(), PAGE_FORMAT);
         assert_eq!(selected_row(h.list(PAGE_FORMAT)), Some(3));
         assert_eq!(unsafe { GetFocus() }, item(pages[PAGE_FORMAT], IDC_FMT_NAME).unwrap());
         assert!(get_text(h.dialog, IDC_SET_ERROR).contains("形式フィルタの 4 行目: 形式名を入力してください"));
         assert!(get_text(h.dialog, IDC_SET_ERROR).contains("ほかに 1 件"));
 
         show_issues(h.dialog, &pages, &issues[1..]);
-        assert_eq!(current(), PAGE_WINDOW);
+        assert_eq!(h.current_page(), PAGE_WINDOW);
         assert_eq!(selected_row(h.list(PAGE_WINDOW)), Some(1));
         assert_eq!(unsafe { GetFocus() }, item(pages[PAGE_WINDOW], IDC_WIN_TITLE).unwrap());
 
@@ -2955,7 +2917,7 @@ mod tests {
         select_page(h.dialog, PAGE_GENERAL);
         h.command(IDOK.0);
         assert!(h.calls.borrow().is_empty(), "読めない上限なのに反映を呼んだ");
-        assert_eq!(current(), PAGE_FORMAT);
+        assert_eq!(h.current_page(), PAGE_FORMAT);
         assert_eq!(selected_row(h.list(PAGE_FORMAT)), Some(1));
         assert_eq!(unsafe { GetFocus() }, item(pages[PAGE_FORMAT], IDC_FMT_LIMIT).unwrap());
         assert!(get_text(h.dialog, IDC_SET_ERROR).contains("形式フィルタの 2 行目: 「上限」に数値を入力してください"));
@@ -2965,13 +2927,10 @@ mod tests {
     /// その欄の誤りにし（反映は呼ばない）、直せば編集した値で反映する。
     #[test]
     fn capture_total_limit_field_shows_size_and_is_read_on_ok() {
-        use windows::Win32::UI::Input::KeyboardAndMouse::GetFocus;
         let _gui = crate::tray::lock_gui_resource_tests();
         let base = Config { capture_total_limit: 1024 * 1024, ..Config::default() };
         let h = Harness::open(base, || Ok(()));
-        unsafe {
-            let _ = SetForegroundWindow(h.dialog);
-        }
+        h.bring_to_front();
         let page = h.pages()[PAGE_FORMAT];
         assert_eq!(get_text(page, IDC_FMT_TOTAL), "1048576");
         assert_eq!(get_text(page, IDC_FMT_TOTAL_SIZE), "= 1.0 MB");
@@ -2998,14 +2957,12 @@ mod tests {
     /// `is_dialog_message` 経由）。
     #[test]
     fn enter_in_row_field_presses_ok_and_access_keys_reach_list_and_fields() {
-        use windows::Win32::UI::Input::KeyboardAndMouse::{GetFocus, VK_RETURN};
+        use windows::Win32::UI::Input::KeyboardAndMouse::VK_RETURN;
         use windows::Win32::UI::WindowsAndMessaging::{WM_CHAR, WM_SYSCHAR};
         let _gui = crate::tray::lock_gui_resource_tests();
         let base = unusual();
         let h = Harness::open(base.clone(), || Ok(()));
-        unsafe {
-            let _ = SetForegroundWindow(h.dialog);
-        }
+        h.bring_to_front();
         select_page(h.dialog, PAGE_FORMAT);
         let page = h.pages()[PAGE_FORMAT];
         select_row(h.list(PAGE_FORMAT), Some(0));
@@ -3049,8 +3006,7 @@ mod tests {
     /// 選んでいないときの Alt+N で設定画面が閉じていた）。全ページで、次の欄が灰色の見出しをすべて試す。
     #[test]
     fn access_key_of_label_before_disabled_field_does_nothing() {
-        use windows::Win32::UI::Input::KeyboardAndMouse::IsWindowEnabled;
-        use windows::Win32::UI::WindowsAndMessaging::{GetDlgCtrlID, WM_SYSCHAR};
+        use windows::Win32::UI::WindowsAndMessaging::WM_SYSCHAR;
         let _gui = crate::tray::lock_gui_resource_tests();
         let mut base = unusual();
         base.history.grouping.enabled = false;
@@ -3059,9 +3015,7 @@ mod tests {
         base.hotkey.tooltip.enabled = false;
         base.tools.text.convert_date_on_send = false;
         let h = Harness::open(base.clone(), || Ok(()));
-        unsafe {
-            let _ = SetForegroundWindow(h.dialog);
-        }
+        h.bring_to_front();
         let pages = h.pages();
         let mut tried = Vec::new();
         for (index, &page) in pages.iter().enumerate() {
@@ -3117,11 +3071,8 @@ mod tests {
                     .collect::<Vec<_>>()
             };
             let fitted = widths();
-            let mut rc = RECT::default();
-            unsafe {
-                let _ = GetClientRect(list, &mut rc);
-            }
-            assert_eq!(fitted.iter().sum::<isize>(), (rc.right - rc.left) as isize, "列幅の合計が一覧の幅と違う");
+            let width = client_rect(list).right as isize;
+            assert_eq!(fitted.iter().sum::<isize>(), width, "列幅の合計が一覧の幅と違う");
             unsafe {
                 SendMessageW(list, LVM_SETCOLUMNWIDTH, Some(WPARAM(0)), Some(LPARAM(10)));
             }
@@ -3148,15 +3099,13 @@ mod tests {
     /// Tab で、各ページの入力できる項目を全部回れる（`WS_TABSTOP` の漏れが無い）。Ctrl+Tab・Ctrl+Shift+Tab でタブが替わる。
     #[test]
     fn tab_visits_every_field_and_ctrl_tab_switches_pages() {
-        use windows::Win32::UI::Input::KeyboardAndMouse::{GetFocus, GetKeyboardState, SetKeyboardState};
+        use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyboardState, SetKeyboardState};
         let _gui = crate::tray::lock_gui_resource_tests();
         let mut base = unusual(); // 入力できる・できないのチェックを全部オン
         base.hotkey.popup_menu.enabled = true;
         base.hotkey.tooltip.enabled = true;
         let h = Harness::open(base, || Ok(()));
-        unsafe {
-            let _ = SetForegroundWindow(h.dialog);
-        }
+        h.bring_to_front();
         let pages = h.pages();
         for (index, &page) in pages.iter().enumerate() {
             select_page(h.dialog, index);
@@ -3185,15 +3134,12 @@ mod tests {
             for c in &expected {
                 // コンボボックスはフォーカスが中の編集欄に移ることがあるので、子も含めて見る
                 let hit = seen.contains(&(c.0 as isize)) || children(*c).iter().any(|k| seen.contains(&(k.0 as isize)));
-                assert!(hit, "ページ {index}: id={} に Tab で届かない", unsafe {
-                    windows::Win32::UI::WindowsAndMessaging::GetDlgCtrlID(*c)
-                });
+                assert!(hit, "ページ {index}: id={} に Tab で届かない", unsafe { GetDlgCtrlID(*c) });
             }
         }
 
         // Ctrl+Tab・Ctrl+Shift+Tab（キーの状態は、このスレッドのキーボードの状態で与え、後で戻す）
         select_page(h.dialog, 0);
-        let tab = item(h.dialog, IDC_SET_TAB).unwrap();
         let mut saved = [0u8; 256];
         unsafe {
             let _ = GetKeyboardState(&mut saved);
@@ -3213,12 +3159,11 @@ mod tests {
             }
             handled
         };
-        let current = || unsafe { SendMessageW(tab, TCM_GETCURSEL, None, None) }.0;
         assert!(press(false));
-        assert_eq!(current(), 1);
+        assert_eq!(h.current_page(), 1);
         assert!(press(true));
         assert!(press(true));
-        assert_eq!(current(), PAGES.len() as isize - 1, "Ctrl+Shift+Tab で先頭から最後へ回らない");
+        assert_eq!(h.current_page(), PAGES.len() - 1, "Ctrl+Shift+Tab で先頭から最後へ回らない");
         // Ctrl を押していなければ、普通の Tab（前処理しない）
         let msg = MSG { hwnd: pages[0], message: WM_KEYDOWN, wParam: WPARAM(VK_TAB.0 as usize), ..Default::default() };
         assert!(!pre_translate(&msg));

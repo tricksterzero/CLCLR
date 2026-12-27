@@ -1382,6 +1382,7 @@ mod tests {
     use super::*;
     use crate::data::Entry;
     use crate::native::notice::test_support::failures_of;
+    use crate::native::win32::test_support::{pump, quit_message_remains};
     use crate::ops::tests::{dib_entry, memory_only_config, temp_core, text_entry};
 
     fn test_app(core: &Core) -> App {
@@ -2722,22 +2723,6 @@ mod tests {
         drop(window);
     }
 
-    /// 投稿されたメッセージを配送しながら WM_QUIT を探す（WM_QUIT はほかの投稿が残っている間は返らない）。
-    fn quit_was_posted() -> bool {
-        use windows::Win32::UI::WindowsAndMessaging::{DispatchMessageW, MSG, PM_REMOVE, PeekMessageW, WM_QUIT};
-        for _ in 0..100 {
-            let mut msg = MSG::default();
-            if !unsafe { PeekMessageW(&mut msg, None, 0, 0, PM_REMOVE) }.as_bool() {
-                return false;
-            }
-            if msg.message == WM_QUIT {
-                return true;
-            }
-            unsafe { DispatchMessageW(&msg) };
-        }
-        false
-    }
-
     /// 反映の途中の再入（送られた閉じる要求・セッションの終了）の代わりに、決まった位置で終了の要求を起こし、
     /// その後の反映が止まることを確かめる。位置ごとに:
     /// - トレイを作る前にセッションの終了: トレイを作らず、ビューアを出さない
@@ -2793,7 +2778,7 @@ mod tests {
                 }
                 _ => {
                     assert!(app.exiting.get(), "{stage}: トレイの無い閉じる要求が終了の要求になっていない（前提）");
-                    assert!(quit_was_posted(), "{stage}: WM_QUIT が残っていない");
+                    assert!(quit_message_remains(), "{stage}: WM_QUIT が残っていない");
                 }
             }
             assert!(!viewer::is_visible(hwnd), "{stage}: 終了の後にビューアを出した");
@@ -2804,32 +2789,6 @@ mod tests {
     }
 
     // --- 設定画面 ---
-
-    /// 投稿されたメッセージを `ms` の間、配送する（設定画面の閉じる要求などを処理させる）。
-    fn pump_for(ms: u64) {
-        use windows::Win32::UI::WindowsAndMessaging::{
-            DispatchMessageW, MSG, PM_REMOVE, PeekMessageW, TranslateMessage,
-        };
-        let until = std::time::Instant::now() + Duration::from_millis(ms);
-        let mut msg = MSG::default();
-        while std::time::Instant::now() < until {
-            unsafe {
-                while PeekMessageW(&mut msg, None, 0, 0, PM_REMOVE).as_bool() {
-                    if msg.message == windows::Win32::UI::WindowsAndMessaging::WM_QUIT {
-                        // 後で確かめるために投げ直す
-                        windows::Win32::UI::WindowsAndMessaging::PostQuitMessage(0);
-                        return;
-                    }
-                    if settings::is_dialog_message(&msg) {
-                        continue;
-                    }
-                    let _ = TranslateMessage(&msg);
-                    DispatchMessageW(&msg);
-                }
-            }
-            std::thread::sleep(Duration::from_millis(5));
-        }
-    }
 
     fn settings_hwnd(app: &App) -> Option<HWND> {
         app.settings.borrow().as_ref().map(SettingsWindow::hwnd)
@@ -2864,7 +2823,7 @@ mod tests {
         assert!(!visible(), "終了の後に出した");
         app.close_settings();
         assert!(settings_hwnd(&app).is_none() && !unsafe { IsWindow(Some(dialog)) }.as_bool());
-        pump_for(50);
+        pump(50);
         drop(window);
     }
 
@@ -2929,7 +2888,7 @@ mod tests {
         assert_eq!(settings_hwnd(&app), Some(dialog), "二重に開いた");
 
         app.close_settings();
-        pump_for(50);
+        pump(50);
         drop(window);
     }
 
@@ -2993,7 +2952,7 @@ mod tests {
             }
             *app.settings_hook.borrow_mut() = None;
             assert!(app.parts.borrow().as_ref().unwrap().tray.is_none(), "{case}: 前提: トレイを消していない");
-            pump_for(150);
+            pump(150);
             match case {
                 "settings_cancel" => {
                     assert!(settings_hwnd(&app).is_none(), "{case}: OK の後に閉じていない");
@@ -3005,7 +2964,7 @@ mod tests {
                     assert!(!unsafe { IsWindowVisible(dialog) }.as_bool(), "{case}: 終了の後に設定画面が出ている");
                     app.close_settings();
                     assert!(!unsafe { IsWindow(Some(dialog)) }.as_bool());
-                    let _ = quit_was_posted();
+                    let _ = quit_message_remains();
                 }
             }
             drop(app.take_parts());

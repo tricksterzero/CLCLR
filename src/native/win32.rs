@@ -34,3 +34,52 @@ pub(super) fn mouse_point(lparam: LPARAM) -> (i32, i32) {
 pub(super) fn point_lparam(x: i32, y: i32) -> LPARAM {
     LPARAM(((y as u16 as u32) << 16 | x as u16 as u32) as isize)
 }
+
+/// 投稿されたメッセージを配送するテストの補助（アプリの結線・ビューア・設定画面のテストが共用）。
+#[cfg(test)]
+pub(super) mod test_support {
+    use std::time::{Duration, Instant};
+
+    use windows::Win32::UI::WindowsAndMessaging::{
+        DispatchMessageW, MSG, PM_REMOVE, PeekMessageW, PostQuitMessage, TranslateMessage, WM_QUIT,
+    };
+
+    /// このスレッドに投稿されたメッセージを `ms` の間、メインのメッセージループと同じく設定画面の処理を通して配送する。
+    /// WM_QUIT が来たら、後で確かめられるように投げ直して戻る。
+    pub(crate) fn pump(ms: u64) {
+        let until = Instant::now() + Duration::from_millis(ms);
+        let mut msg = MSG::default();
+        while Instant::now() < until {
+            unsafe {
+                while PeekMessageW(&mut msg, None, 0, 0, PM_REMOVE).as_bool() {
+                    if msg.message == WM_QUIT {
+                        PostQuitMessage(0);
+                        return;
+                    }
+                    if crate::native::settings::is_dialog_message(&msg) {
+                        continue;
+                    }
+                    let _ = TranslateMessage(&msg);
+                    DispatchMessageW(&msg);
+                }
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    /// 残っているメッセージを順に配送し、WM_QUIT が来るかを返す（メインのメッセージループが抜けられるか）。
+    /// `PostQuitMessage` の WM_QUIT は、ほかの投稿されたメッセージ（閉じた後の起床など）の後に届く。
+    pub(crate) fn quit_message_remains() -> bool {
+        for _ in 0..100 {
+            let mut msg = MSG::default();
+            if !unsafe { PeekMessageW(&mut msg, None, 0, 0, PM_REMOVE) }.as_bool() {
+                return false;
+            }
+            if msg.message == WM_QUIT {
+                return true;
+            }
+            unsafe { DispatchMessageW(&msg) };
+        }
+        false
+    }
+}
