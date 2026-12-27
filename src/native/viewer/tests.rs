@@ -2019,7 +2019,7 @@ fn rename_dialog_reports_name_only_on_ok() {
     });
     press_f2(&window);
     assert!(!finish_menu_test(), "「OK」で閉じなかった");
-    assert_eq!(*seen.borrow(), ["旧名", "空にすると自動の名前（テキストの1行目）に戻ります。"]);
+    assert_eq!(*seen.borrow(), ["旧名", "空にすると自動の名前（テキストの1行目など）に戻ります。"]);
     assert_eq!(recorder.renamed.borrow().as_slice(), [(id, "新名".to_string())]);
     assert!(!modal_is_open(hwnd));
     let before = recorder.wakes.get();

@@ -9,7 +9,7 @@ FONT 9, "Yu Gothic UI", 400, 0, 0x80
 BEGIN
     LTEXT "名前(&N)", -1, 7, 7, 226, 8
     EDITTEXT IDC_RENAME_NAME, 7, 18, 226, 12, ES_AUTOHSCROLL | WS_TABSTOP
-    LTEXT "空にすると自動の名前（テキストの1行目）に戻ります。", IDC_RENAME_NOTE, 7, 34, 226, 8
+    LTEXT "空にすると自動の名前（テキストの1行目など）に戻ります。", IDC_RENAME_NOTE, 7, 34, 226, 8
     DEFPUSHBUTTON "OK", IDOK, 136, 52, 45, 15
     PUSHBUTTON "キャンセル", IDCANCEL, 188, 52, 45, 15
 END
