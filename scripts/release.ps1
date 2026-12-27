@@ -6,15 +6,14 @@ CLCLR の配布用の zip と、リリースのページの文面を作る（Git
 次の順に行い、どこかで失敗したら止まる。
 
 1. 作業ツリーに未コミットの変更が無く、main の最新（リモートのリポジトリ origin の main と同じ）であることを確かめる
-2. Cargo.toml のバージョンを読み、CHANGELOG.md にそのバージョンの節（「## v<バージョン>（公開日）」）があることと、タグ v<バージョン> が
-   origin にまだ無いことを確かめる
+2. Cargo.toml のバージョンを読み、CHANGELOG.md にそのバージョンの節（「## v<バージョン>（公開日）」）があることと、公開日が
+   「未定」でなく実在する日付（YYYY-MM-DD）であることと、タグ v<バージョン> が origin にまだ無いことを確かめる
 3. cargo test（debug）と cargo build --release。どちらも C ランタイムを静的にリンクし（-C target-feature=+crt-static）、
    Control Flow Guard を付ける（-C control-flow-guard）。exe はこのビルドで cargo が知らせたものを使い、バージョンと x64 で
    あることと、C ランタイムの DLL を import していないことと、CFG と CET シャドウスタック互換（build.rs が付ける）の
-   フラグがあることを確かめる。release のビルドでは
-   Cargo のホームのパスを「cargo」に置き換え（--remap-path-prefix）、exe にユーザーのフォルダと Cargo のホームの
-   パスが残っていないことを確かめる（探すのはこの2つのパスだけ）。どちらも --locked を付け、Cargo.lock を書き換える
-   必要があれば（Cargo.toml と食い違うときなど）止まる
+   フラグがあることを確かめる。release のビルドでは Cargo のホームのパスを「cargo」に置き換え（--remap-path-prefix）、
+   exe にユーザーのフォルダと Cargo のホームのパスが残っていないことを確かめる（探すのはこの2つのパスだけ）。
+   どちらも --locked を付け、Cargo.lock を書き換える必要があれば（Cargo.toml と食い違うときなど）止まる
 4. <出力先>\dist\CLCLR-<バージョン>-x64.zip を作る（CLCLR.exe・README.md・LICENSE・THIRD-PARTY-NOTICES.md の4つ）。
    作った zip の項目がちょうどその4つで、中身が元のファイルと同じであることと、テスト・ビルドの間に作業ツリーと
    コミットが変わっていないことを確かめる
@@ -25,7 +24,8 @@ GitHub へのリリース（タグの作成と gh release create）は外から�
 
 .PARAMETER Draft
 ドラフト。main 以外のブランチ・未コミットの変更・origin/main との違い・CHANGELOG.md の公開日の「未定」・
-既にあるタグ・GitHub 以外の origin を、止めずに警告だけにする（試しに作るとき用）。ドラフトの zip は配らない。
+既にあるタグ・GitHub 以外の origin・テストとビルドの間の作業ツリーやコミットの変化を、止めずに警告だけにする
+（試しに作るとき用）。GitHub へ出すコマンドは表示しない。ドラフトの zip は配らない。
 
 .EXAMPLE
 powershell -ExecutionPolicy Bypass -File scripts\release.ps1
