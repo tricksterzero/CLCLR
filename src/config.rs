@@ -141,18 +141,7 @@ pub struct GeneralConfig {
 pub const VIEWER_MIN_WIDTH: u32 = 400;
 pub const VIEWER_MIN_HEIGHT: u32 = 300;
 
-/// 設定画面のウィンドウサイズの下限（論理px）。
-pub const SETTINGS_MIN_WIDTH: u32 = 300;
-pub const SETTINGS_MIN_HEIGHT: u32 = 200;
-
 impl GeneralConfig {
-    /// 設定画面の初期サイズ（論理px）。手編集などで下限を下回る値が入っていても
-    /// 使えなくならないよう下限へ補正する
-    #[allow(dead_code, reason = "今の設定画面は大きさが固定で使わない（設定ファイルの互換のため残す）")]
-    pub fn settings_size(&self) -> [u32; 2] {
-        [self.settings_width.max(SETTINGS_MIN_WIDTH), self.settings_height.max(SETTINGS_MIN_HEIGHT)]
-    }
-
     /// 起動時に使うビューアのウィンドウサイズ。手編集などで下限を下回る値が
     /// 入っていても、ウィンドウが使えなくならないよう下限へ補正する
     pub fn viewer_size(&self) -> [f32; 2] {
@@ -1064,9 +1053,7 @@ mod tests {
         // 既定のビューアは、既定の設定画面を制限（縮小）せずに開ける大きさであること
         let general = GeneralConfig::default();
         assert_eq!(general.viewer_size(), [900.0, 700.0]);
-        let [settings_w, settings_h] = general.settings_size();
-        let [viewer_w, viewer_h] = general.viewer_size();
-        assert!(settings_w as f32 <= viewer_w && settings_h as f32 <= viewer_h);
+        assert!(general.settings_width <= general.viewer_width && general.settings_height <= general.viewer_height);
     }
 
     #[test]
@@ -1103,22 +1090,17 @@ mod tests {
 
     #[test]
     fn settings_size_defaults_and_round_trips() {
-        assert_eq!(GeneralConfig::default().settings_size(), [600, 640]);
+        let size = |c: &Config| (c.general.settings_width, c.general.settings_height);
+        assert_eq!(size(&Config::default()), (600, 640));
         // 保存機能の追加前のconfig.tomlが読めて、既定サイズになること
         let cfg: Config = toml::from_str("[general]\nshow_trayicon = false\n").unwrap();
-        assert_eq!(cfg.general.settings_size(), [600, 640]);
+        assert_eq!(size(&cfg), (600, 640));
 
         let mut cfg = Config::default();
         cfg.general.settings_width = 800;
         cfg.general.settings_height = 900;
         let back: Config = toml::from_str(&toml::to_string(&cfg).unwrap()).unwrap();
-        assert_eq!(back.general.settings_size(), [800, 900]);
-    }
-
-    #[test]
-    fn settings_size_is_clamped_to_minimum() {
-        let general = GeneralConfig { settings_width: 0, settings_height: 10, ..Default::default() };
-        assert_eq!(general.settings_size(), [SETTINGS_MIN_WIDTH, SETTINGS_MIN_HEIGHT]);
+        assert_eq!(size(&back), (800, 900));
     }
 
     #[test]
