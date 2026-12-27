@@ -511,7 +511,7 @@ pub(super) fn ask_name(hwnd: HWND, ctx: &WindowCtx, initial: &str, note: Option<
     let pressed = track_dialog(hwnd, ctx, DialogKind::Input, || unsafe {
         DialogBoxParamW(
             GetModuleHandleW(None).ok().map(Into::into),
-            PCWSTR(std::ptr::without_provenance(crate::native::settings::IDD_RENAME as usize)),
+            PCWSTR(std::ptr::without_provenance(crate::native::resource_ids::IDD_RENAME as usize)),
             Some(hwnd),
             Some(name_dialog_proc),
             LPARAM(&mut state as *mut NameDialog as isize),
@@ -541,13 +541,13 @@ pub(super) unsafe extern "system" fn name_dialog_proc(dialog: HWND, msg: u32, wp
                 let ctx = state.ctx;
                 ctx.dialog.set(dialog.0 as isize);
                 ctx.dialog_opening.set(false);
-                if let Ok(edit) = GetDlgItem(Some(dialog), crate::native::settings::IDC_RENAME_NAME) {
+                if let Ok(edit) = GetDlgItem(Some(dialog), crate::native::resource_ids::IDC_RENAME_NAME) {
                     SendMessageW(edit, EM_LIMITTEXT, Some(WPARAM(NAME_MAX_LEN)), Some(LPARAM(0)));
                     let _ = SetWindowTextW(edit, &HSTRING::from(state.initial));
                     SendMessageW(edit, EM_SETSEL, Some(WPARAM(0)), Some(LPARAM(-1)));
                 }
                 if let Some(note) = state.note {
-                    let _ = SetDlgItemTextW(dialog, crate::native::settings::IDC_RENAME_NOTE, &HSTRING::from(note));
+                    let _ = SetDlgItemTextW(dialog, crate::native::resource_ids::IDC_RENAME_NOTE, &HSTRING::from(note));
                 }
                 if ctx.dialog_cancel.replace(false) {
                     let _ = EndDialog(dialog, IDCANCEL.0 as isize);
@@ -559,7 +559,7 @@ pub(super) unsafe extern "system" fn name_dialog_proc(dialog: HWND, msg: u32, wp
                 let (id, _) = command_id_and_code(wparam);
                 if id == IDOK.0 {
                     if let (Some(state), Ok(edit)) =
-                        (state(), GetDlgItem(Some(dialog), crate::native::settings::IDC_RENAME_NAME))
+                        (state(), GetDlgItem(Some(dialog), crate::native::resource_ids::IDC_RENAME_NAME))
                     {
                         let mut buf = [0u16; NAME_MAX_LEN + 1];
                         let len = GetWindowTextW(edit, &mut buf).max(0) as usize;

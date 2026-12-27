@@ -519,7 +519,12 @@ impl Config {
             Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Self::default()),
             Err(e) => return Err(e.into()),
         };
-        toml::from_str(&text).map_err(|e| ConfigError::Parse(crate::storage::toml_error_detail(&e, &text)))
+        Self::parse(&text)
+    }
+
+    /// TOML の文字列を設定として読む。
+    fn parse(text: &str) -> Result<Self, ConfigError> {
+        toml::from_str(text).map_err(|e| ConfigError::Parse(crate::storage::toml_error_detail(&e, text)))
     }
 
     pub fn save(&self, path: &Path) -> Result<(), ConfigError> {
@@ -552,6 +557,22 @@ impl Config {
 
     pub fn size_limit(&self, format_name: &str) -> u64 {
         self.format_filter(format_name).map_or(0, |f| f.limit_size)
+    }
+
+    /// フォアグラウンドウィンドウのタイトル/クラス名がignoreフィルタに一致するか判定する。
+    /// タイトルは部分一致、クラス名は完全一致（クラス名は固定文字列のため揺れがない）。
+    /// title/class_nameが両方空のフィルタは「条件未指定」として無視する（どのウィンドウにも
+    /// 一致させない）。空欄チェックを条件スキップとして扱う設計上、両方空だと全ウィンドウに
+    /// 一致してしまうため。設定画面はこの行を OK で誤りにする（`validate`）が、
+    /// 手で書いた設定ファイルには残りうるので、ここでも弾く（弾かないと監視が
+    /// 原因不明のまま全停止する）。
+    pub fn is_window_ignored(&self, title: &str, class_name: &str) -> bool {
+        self.window_filters.iter().any(|wf| {
+            wf.ignore
+                && (!wf.title.is_empty() || !wf.class_name.is_empty())
+                && (wf.title.is_empty() || title.contains(&wf.title))
+                && (wf.class_name.is_empty() || class_name == wf.class_name)
+        })
     }
 
     /// 設定画面で入力された設定を、保存の前に確かめる。無効な機能の
@@ -588,47 +609,54 @@ impl Config {
                 message: format!("「コピーの合計の上限」は {} 以下で入力してください", i64::MAX),
             });
         }
-        // フィルタの効かない行は誤りにする（黙って保存しない）。形式名の比べ方は
-        // `should_capture` と同じ完全一致（大文字小文字・前後の空白をそろえると、別の形式を重複と見なす）
-        for (i, f) in self.format_filters.iter().enumerate() {
-            let n = i + 1;
-            // TOML の整数は符号付き64ビット（これを超えると設定を書き出せない。`merge_edit` の変換も失敗する）
-            if i64::try_from(f.limit_size).is_err() {
-                issues.push(ConfigIssue {
-                    field: "format_filters.limit_size",
-                    row: Some(i),
-                    message: format!("形式フィルタの {n} 行目: 「上限」は {} 以下で入力してください", i64::MAX),
-                });
-            }
-            if f.format_name.trim().is_empty() {
-                issues.push(ConfigIssue {
-                    field: "format_filters.format_name",
-                    row: Some(i),
-                    message: format!("形式フィルタの {n} 行目: 形式名を入力してください"),
-                });
-            } else if let Some(first) = self.format_filters[..i].iter().position(|g| g.format_name == f.format_name) {
-                issues.push(ConfigIssue {
-                    field: "format_filters.format_name",
-                    row: Some(i),
-                    message: format!(
-                        "形式フィルタの {n} 行目: 形式名「{}」は {} 行目と同じです（最初の行だけが使われます）",
-                        f.format_name,
-                        first + 1
-                    ),
-                });
-            }
-        }
-        for (i, w) in self.window_filters.iter().enumerate() {
-            if w.title.is_empty() && w.class_name.is_empty() {
-                issues.push(ConfigIssue {
-                    field: "window_filters.title",
-                    row: Some(i),
-                    message: format!("ウィンドウフィルタの {} 行目: タイトルかクラス名を入力してください", i + 1),
-                });
-            }
-        }
+        issues.extend(format_filter_issues(&self.format_filters));
+        issues.extend(window_filter_issues(&self.window_filters));
         issues
     }
+}
+
+/// 形式フィルタの誤り。効かない行は誤りにする（黙って保存しない）。形式名の比べ方は `should_capture` と同じ完全一致
+/// （大文字小文字・前後の空白をそろえると、別の形式を重複と見なす）。
+fn format_filter_issues(filters: &[FormatFilter]) -> Vec<ConfigIssue> {
+    let mut issues = Vec::new();
+    for (i, f) in filters.iter().enumerate() {
+        let n = i + 1;
+        let mut issue =
+            |field: &'static str, message: String| issues.push(ConfigIssue { field, row: Some(i), message });
+        // TOML の整数は符号付き64ビット（これを超えると設定を書き出せない。`merge_edit` の変換も失敗する）
+        if i64::try_from(f.limit_size).is_err() {
+            issue(
+                "format_filters.limit_size",
+                format!("形式フィルタの {n} 行目: 「上限」は {} 以下で入力してください", i64::MAX),
+            );
+        }
+        if f.format_name.trim().is_empty() {
+            issue("format_filters.format_name", format!("形式フィルタの {n} 行目: 形式名を入力してください"));
+        } else if let Some(first) = filters[..i].iter().position(|g| g.format_name == f.format_name) {
+            issue(
+                "format_filters.format_name",
+                format!(
+                    "形式フィルタの {n} 行目: 形式名「{}」は {} 行目と同じです（最初の行だけが使われます）",
+                    f.format_name,
+                    first + 1
+                ),
+            );
+        }
+    }
+    issues
+}
+
+/// ウィンドウフィルタの誤り。タイトルとクラス名が両方空の行は、どのウィンドウにも当たらない（`is_window_ignored`）ので
+/// 誤りにする。
+fn window_filter_issues(filters: &[WindowFilter]) -> Vec<ConfigIssue> {
+    let empty_rows = filters.iter().enumerate().filter(|(_, w)| w.title.is_empty() && w.class_name.is_empty());
+    empty_rows
+        .map(|(i, _)| ConfigIssue {
+            field: "window_filters.title",
+            row: Some(i),
+            message: format!("ウィンドウフィルタの {} 行目: タイトルかクラス名を入力してください", i + 1),
+        })
+        .collect()
 }
 
 /// 設定の入力の誤り（`Config::validate`）。`field` は設定の鍵の道筋（例 `"history.max"`）で、設定画面が
@@ -772,7 +800,7 @@ pub fn merge_edit(base: &Config, draft: &Config, current: &Config) -> Result<Con
     // 文字列を経由して `Config::load` と同じ `toml::from_str` で読む。`merged.try_into()`（`toml::Value` から読む）に
     // すると、設定の全構造体について別の読み方が作られ、exe が約 150KB 増える（実測）
     let text = toml::to_string(&merged).map_err(ConfigError::Serialize)?;
-    toml::from_str(&text).map_err(|e| ConfigError::Parse(e.to_string()))
+    Config::parse(&text)
 }
 
 fn merge_value(base: &toml::Value, draft: &toml::Value, current: &toml::Value) -> toml::Value {
@@ -791,24 +819,6 @@ fn merge_value(base: &toml::Value, draft: &toml::Value, current: &toml::Value) -
         }
         _ if draft == base => current.clone(),
         _ => draft.clone(),
-    }
-}
-
-impl Config {
-    /// フォアグラウンドウィンドウのタイトル/クラス名がignoreフィルタに一致するか判定する。
-    /// タイトルは部分一致、クラス名は完全一致（クラス名は固定文字列のため揺れがない）。
-    /// title/class_nameが両方空のフィルタは「条件未指定」として無視する（どのウィンドウにも
-    /// 一致させない）。空欄チェックを条件スキップとして扱う設計上、両方空だと全ウィンドウに
-    /// 一致してしまうため。設定画面はこの行を OK で誤りにする（`validate`）が、
-    /// 手で書いた設定ファイルには残りうるので、ここでも弾く（弾かないと監視が
-    /// 原因不明のまま全停止する）。
-    pub fn is_window_ignored(&self, title: &str, class_name: &str) -> bool {
-        self.window_filters.iter().any(|wf| {
-            wf.ignore
-                && (!wf.title.is_empty() || !wf.class_name.is_empty())
-                && (wf.title.is_empty() || title.contains(&wf.title))
-                && (wf.class_name.is_empty() || class_name == wf.class_name)
-        })
     }
 }
 

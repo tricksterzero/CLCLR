@@ -56,7 +56,7 @@ fn generate_version_header() {
 }
 
 /// `res/resource.h` の `#define 名前 数` から、Rust の定数（`OUT_DIR/resource_ids.rs`）を作る（ID の正は
-/// resource.h。設定画面の `native/settings.rs` が `include!` する）。
+/// resource.h。`native/resource_ids.rs` が `include!` する）。
 fn generate_resource_ids() {
     let header = std::fs::read_to_string("res/resource.h").expect("res/resource.h を読めない");
     let mut out = String::from("// build.rs が res/resource.h から作る。手で書き換えない。\n");

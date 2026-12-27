@@ -2000,12 +2000,12 @@ fn shown_dialog(hwnd: HWND) -> HWND {
 
 /// 名前の変更のダイアログの入力欄。
 fn name_edit(hwnd: HWND) -> HWND {
-    unsafe { GetDlgItem(Some(shown_dialog(hwnd)), crate::native::settings::IDC_RENAME_NAME).unwrap() }
+    unsafe { GetDlgItem(Some(shown_dialog(hwnd)), crate::native::resource_ids::IDC_RENAME_NAME).unwrap() }
 }
 
 /// 名前の変更のダイアログの説明（空にしたときの動き）。
 fn name_note(hwnd: HWND) -> String {
-    window_text(unsafe { GetDlgItem(Some(shown_dialog(hwnd)), crate::native::settings::IDC_RENAME_NOTE) }.unwrap())
+    window_text(unsafe { GetDlgItem(Some(shown_dialog(hwnd)), crate::native::resource_ids::IDC_RENAME_NOTE) }.unwrap())
 }
 
 /// 名前の変更のダイアログを、入力欄を `text` にして「OK」で閉じる。

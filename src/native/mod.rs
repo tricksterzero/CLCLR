@@ -7,6 +7,7 @@
 //! - `actions`: ビューアの操作（送る・テキスト変換・画像を開く・ピン留めと履歴の変更など）の専用スレッド
 //! - `notice`: ビューアへの通知（型・通知先）と、操作スレッドを通らない通知の出どころ
 //! - `settings`: 設定画面（モードレスのダイアログとタブ）
+//! - `resource_ids`: ダイアログとコントロールの ID（`res/resource.h` から作る定数）
 //! - `images`・`search`: 画像の読み込み・検索の専用スレッド
 //! - `model`: 表示用のモデル（Win32 を使わない）
 //! - `win32`: ビューア・設定画面・ダイアログで共用する Win32 の小さな変換（文字列・メッセージの引数）
@@ -17,6 +18,7 @@ mod drag_image;
 pub mod images;
 pub mod model;
 pub mod notice;
+mod resource_ids;
 pub mod search;
 pub mod settings;
 #[cfg(test)]

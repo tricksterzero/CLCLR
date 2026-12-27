@@ -2966,7 +2966,7 @@ mod tests {
             let general = app.settings.borrow().as_ref().unwrap().pages()[0];
             unsafe {
                 SendMessageW(
-                    GetDlgItem(Some(general), settings::IDC_GEN_TRAY).unwrap(),
+                    GetDlgItem(Some(general), crate::native::resource_ids::IDC_GEN_TRAY).unwrap(),
                     BM_SETCHECK,
                     Some(WPARAM(0)),
                     None,

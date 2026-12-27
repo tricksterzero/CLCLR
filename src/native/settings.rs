@@ -21,7 +21,7 @@ use windows::Win32::UI::Controls::{
     LVIS_FOCUSED, LVIS_SELECTED, LVITEMW, LVM_DELETEITEM, LVM_ENSUREVISIBLE, LVM_GETNEXTITEM, LVM_INSERTCOLUMNW,
     LVM_INSERTITEMW, LVM_SETCOLUMNWIDTH, LVM_SETEXTENDEDLISTVIEWSTYLE, LVM_SETITEMSTATE, LVM_SETITEMTEXTW,
     LVN_ITEMCHANGED, LVNI_SELECTED, LVS_EX_FULLROWSELECT, NMHDR, NMLISTVIEW, TCIF_TEXT, TCITEMW, TCM_ADJUSTRECT,
-    TCM_GETCURSEL, TCM_INSERTITEMW, TCM_SETCURSEL, TCN_SELCHANGE,
+    TCM_GETCURSEL, TCM_INSERTITEMW, TCM_SETCURSEL, TCN_SELCHANGE, UDM_SETRANGE32,
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::{EnableWindow, GetKeyState, SetFocus, VK_CONTROL, VK_SHIFT, VK_TAB};
 use windows::Win32::UI::WindowsAndMessaging::{
@@ -40,9 +40,8 @@ use crate::config::{
 };
 use crate::native::app::ApplyError;
 use crate::native::model::readable_bytes;
+use crate::native::resource_ids::*;
 use crate::native::win32::{command_id_and_code, wide, window_text};
-
-include!(concat!(env!("OUT_DIR"), "/resource_ids.rs"));
 
 /// 設定を反映するときに、その場で行うこと（`effects`）。ここに無い設定（ツールチップ・メニューの件数・
 /// 音・フィルタ・追加の間隔・操作の失敗の通知の仕方など）は、使う時点で共有の設定を読むので、反映の処理は
@@ -84,8 +83,6 @@ pub type OnClosed = Rc<dyn Fn()>;
 const WM_APP_SETTINGS_CLOSE: u32 = WM_APP + 40;
 /// DPI が変わった後（既定の処理がダイアログを伸縮し終えてから）ページを置き直す。
 const WM_APP_PLACE_PAGES: u32 = WM_APP + 41;
-/// `UDM_SETRANGE32`（上下のボタンの範囲）。
-const UDM_SETRANGE32: u32 = 0x0400 + 111;
 
 /// ダイアログの `DWLP_USER`（`DWLP_MSGRESULT`・`DWLP_DLGPROC` の後。どちらもポインタの大きさ）。
 const DWLP_USER: WINDOW_LONG_PTR_INDEX = WINDOW_LONG_PTR_INDEX((2 * std::mem::size_of::<isize>()) as i32);
@@ -165,77 +162,52 @@ const NUMS: [NumField; 10] = [
     NumField { number: &config::WORD_BREAK_WIDTH, page: PAGE_TEXT, ctl: IDC_TX_WRAP, spin: IDC_TX_WRAP_SPIN },
 ];
 
-/// 誤りの項目（`ConfigIssue::field`）→ ページ・入力欄・その欄を有効にするチェックボックス（無効な間は、そちらへ
-/// フォーカスを移す）。`Config::validate` と数値の読み取りの誤りの `field` はすべてここにある（テストで確かめる）。
+/// 誤りの項目（`ConfigIssue::field`）のうち、数値の入力欄（`NUMS`）のほかのものの入力欄。
 struct FieldPlace {
     field: &'static str,
     page: usize,
     ctl: i32,
-    enabler: Option<(i32, &'static str)>,
 }
 
-const PLACES: [FieldPlace; 15] = [
+const PLACES: [FieldPlace; 5] = [
     // フィルタの行の誤り（`ConfigIssue::row` の行を選んでから、その欄へ）
-    FieldPlace { field: "format_filters.format_name", page: PAGE_FORMAT, ctl: IDC_FMT_NAME, enabler: None },
-    FieldPlace { field: "format_filters.limit_size", page: PAGE_FORMAT, ctl: IDC_FMT_LIMIT, enabler: None },
-    FieldPlace { field: "capture_total_limit", page: PAGE_FORMAT, ctl: IDC_FMT_TOTAL, enabler: None },
-    FieldPlace { field: "window_filters.title", page: PAGE_WINDOW, ctl: IDC_WIN_TITLE, enabler: None },
-    FieldPlace { field: "history.max", page: PAGE_HISTORY, ctl: IDC_HIS_MAX, enabler: None },
-    FieldPlace {
-        field: "history.grouping.visible_items",
-        page: PAGE_HISTORY,
-        ctl: IDC_HIS_VISIBLE,
-        enabler: Some((IDC_HIS_GROUP, "古い履歴をフォルダにまとめる")),
-    },
-    FieldPlace {
-        field: "history.grouping.folders",
-        page: PAGE_HISTORY,
-        ctl: IDC_HIS_FOLDERS,
-        enabler: Some((IDC_HIS_GROUP, "古い履歴をフォルダにまとめる")),
-    },
-    FieldPlace {
-        field: "history.grouping.items_per_folder",
-        page: PAGE_HISTORY,
-        ctl: IDC_HIS_PER_FOLDER,
-        enabler: Some((IDC_HIS_GROUP, "古い履歴をフォルダにまとめる")),
-    },
-    FieldPlace { field: "history.add_interval_ms", page: PAGE_CAPTURE, ctl: IDC_HIS_INTERVAL, enabler: None },
-    FieldPlace { field: "hotkey.menu_max_items", page: PAGE_HOTKEY, ctl: IDC_HK_MENU_ITEMS, enabler: None },
-    FieldPlace {
-        field: "hotkey.tooltip.delay_ms",
-        page: PAGE_HOTKEY,
-        ctl: IDC_HK_TIP_DELAY,
-        enabler: Some((IDC_HK_TOOLTIP, "メニュー項目にツールチップを表示する")),
-    },
-    FieldPlace {
-        field: "hotkey.tooltip.max_chars",
-        page: PAGE_HOTKEY,
-        ctl: IDC_HK_TIP_CHARS,
-        enabler: Some((IDC_HK_TOOLTIP, "メニュー項目にツールチップを表示する")),
-    },
-    FieldPlace {
-        field: "hotkey.tooltip.max_lines",
-        page: PAGE_HOTKEY,
-        ctl: IDC_HK_TIP_LINES,
-        enabler: Some((IDC_HK_TOOLTIP, "メニュー項目にツールチップを表示する")),
-    },
-    FieldPlace { field: "tools.text.word_break_width", page: PAGE_TEXT, ctl: IDC_TX_WRAP, enabler: None },
-    FieldPlace {
-        field: "hotkey.popup_menu.key",
-        page: PAGE_HOTKEY,
-        ctl: IDC_HK_KEY,
-        enabler: Some((IDC_HK_POPUP, "ポップアップメニューのホットキー")),
-    },
+    FieldPlace { field: "format_filters.format_name", page: PAGE_FORMAT, ctl: IDC_FMT_NAME },
+    FieldPlace { field: "format_filters.limit_size", page: PAGE_FORMAT, ctl: IDC_FMT_LIMIT },
+    FieldPlace { field: "capture_total_limit", page: PAGE_FORMAT, ctl: IDC_FMT_TOTAL },
+    FieldPlace { field: "window_filters.title", page: PAGE_WINDOW, ctl: IDC_WIN_TITLE },
+    FieldPlace { field: "hotkey.popup_menu.key", page: PAGE_HOTKEY, ctl: IDC_HK_KEY },
 ];
 
+/// 誤りの項目の入力欄（ページと ID）。`Config::validate` と数値の読み取りの誤りの `field` には、すべて入力欄がある
+/// （テストで確かめる）。
+fn issue_place(field: &str) -> Option<(usize, i32)> {
+    let numbers = NUMS.iter().map(|n| (n.number.field, n.page, n.ctl));
+    let others = PLACES.iter().map(|p| (p.field, p.page, p.ctl));
+    numbers.chain(others).find(|(f, ..)| *f == field).map(|(_, page, ctl)| (page, ctl))
+}
+
 /// チェックボックスで入力できる・できないを切り替える欄（機能が無効な間は隠さずに灰色）。
-const ENABLERS: [(usize, i32, &[i32]); 6] = [
+struct Enabler {
+    page: usize,
+    check: i32,
+    /// チェックボックスの見出し（無効な欄の誤りに添える直し方の文に使う）
+    label: &'static str,
+    targets: &'static [i32],
+}
+
+const ENABLERS: [Enabler; 6] = [
     // トレイのアイコンが無いと、ビューアを出さずに起動する設定は効かない（`main.rs` の `start_hidden`）
-    (PAGE_GENERAL, IDC_GEN_TRAY, &[IDC_GEN_START_HIDDEN]),
-    (
-        PAGE_HISTORY,
-        IDC_HIS_GROUP,
-        &[
+    Enabler {
+        page: PAGE_GENERAL,
+        check: IDC_GEN_TRAY,
+        label: "トレイアイコンを表示する",
+        targets: &[IDC_GEN_START_HIDDEN],
+    },
+    Enabler {
+        page: PAGE_HISTORY,
+        check: IDC_HIS_GROUP,
+        label: "古い履歴をフォルダにまとめる",
+        targets: &[
             IDC_HIS_VISIBLE,
             IDC_HIS_VISIBLE_SPIN,
             IDC_HIS_FOLDERS,
@@ -244,13 +216,24 @@ const ENABLERS: [(usize, i32, &[i32]); 6] = [
             IDC_HIS_PER_FOLDER_SPIN,
             IDC_HIS_FORMAT,
         ],
-    ),
-    (PAGE_CAPTURE, IDC_HIS_SOUND, &[IDC_HIS_SOUND_FILE]),
-    (PAGE_HOTKEY, IDC_HK_POPUP, &[IDC_HK_CTRL, IDC_HK_SHIFT, IDC_HK_ALT, IDC_HK_WIN, IDC_HK_KEY]),
-    (
-        PAGE_HOTKEY,
-        IDC_HK_TOOLTIP,
-        &[
+    },
+    Enabler {
+        page: PAGE_CAPTURE,
+        check: IDC_HIS_SOUND,
+        label: "履歴に追加されたときに音を鳴らす",
+        targets: &[IDC_HIS_SOUND_FILE],
+    },
+    Enabler {
+        page: PAGE_HOTKEY,
+        check: IDC_HK_POPUP,
+        label: "ポップアップメニューのホットキー",
+        targets: &[IDC_HK_CTRL, IDC_HK_SHIFT, IDC_HK_ALT, IDC_HK_WIN, IDC_HK_KEY],
+    },
+    Enabler {
+        page: PAGE_HOTKEY,
+        check: IDC_HK_TOOLTIP,
+        label: "メニュー項目にツールチップを表示する",
+        targets: &[
             IDC_HK_TIP_DELAY,
             IDC_HK_TIP_DELAY_SPIN,
             IDC_HK_TIP_CHARS,
@@ -258,9 +241,19 @@ const ENABLERS: [(usize, i32, &[i32]); 6] = [
             IDC_HK_TIP_LINES,
             IDC_HK_TIP_LINES_SPIN,
         ],
-    ),
-    (PAGE_TEXT, IDC_TX_DATE, &[IDC_TX_DATE_FMT, IDC_TX_TIME_FMT]),
+    },
+    Enabler {
+        page: PAGE_TEXT,
+        check: IDC_TX_DATE,
+        label: "ピン留めを送るときに %d/%t を日時に置き換える",
+        targets: &[IDC_TX_DATE_FMT, IDC_TX_TIME_FMT],
+    },
 ];
+
+/// 入力欄が無効（灰色）な間の、その欄を有効にするチェックボックス。いつでも入力できる欄と、今入力できる欄は None。
+fn enabler_to_turn_on(pages: &[HWND], page: usize, ctl: i32) -> Option<&'static Enabler> {
+    ENABLERS.iter().find(|e| e.page == page && e.targets.contains(&ctl)).filter(|e| !get_check(pages[e.page], e.check))
+}
 
 const OVERLAPS: [(OverlapCheck, &str); 3] =
     [(OverlapCheck::None, "しない"), (OverlapCheck::Last, "直近1件と比較"), (OverlapCheck::All, "全履歴と比較")];
@@ -597,15 +590,15 @@ fn yes_no(on: bool) -> String {
     if on { "する" } else { "しない" }.to_string()
 }
 
-/// 上限の欄の文字を読む（空白は除く。空・数字以外・桁あふれは None）。
-fn parse_limit(text: &str) -> Option<u64> {
+/// 数値の欄の文字を読む（貼り付けに備えて空白は除く。空・数字以外・桁あふれは None）。
+fn parse_number(text: &str) -> Option<u64> {
     let t: String = text.chars().filter(|c| !c.is_whitespace()).collect();
     t.parse().ok()
 }
 
 /// 上限の欄の横に出す読みやすい大きさ。読めない入力は空。
 fn readable_size(text: &str) -> String {
-    match parse_limit(text) {
+    match parse_number(text) {
         None => String::new(),
         Some(0) => "（無制限）".to_string(),
         Some(n) => format!("= {}", readable_bytes(n)),
@@ -729,6 +722,7 @@ impl SettingsWindow {
         unsafe {
             let _ = InitCommonControlsEx(&icc);
         }
+        let hinst = unsafe { GetModuleHandleW(None) }?.into();
         let formats = base.format_filters.iter().map(FormatRow::from_filter).collect();
         let windows = base.window_filters.clone();
         let ctx = Box::new(Ctx {
@@ -749,7 +743,7 @@ impl SettingsWindow {
         ATTACHED.with(|a| a.set(0));
         let created = unsafe {
             CreateDialogParamW(
-                Some(GetModuleHandleW(None)?.into()),
+                Some(hinst),
                 PCWSTR(std::ptr::without_provenance(IDD_SETTINGS as usize)),
                 owner,
                 Some(settings_proc),
@@ -988,7 +982,7 @@ fn load(ctx: &Ctx) {
 
     let k = &c.hotkey;
     for (name, id) in MODIFIERS {
-        set_check(hotkey, id, k.popup_menu.modifiers.iter().any(|m| m.eq_ignore_ascii_case(name)));
+        set_check(hotkey, id, has_modifier(&k.popup_menu.modifiers, name));
     }
     fill_choices(hotkey, IDC_HK_MENU_POS, &MENU_POSITIONS, &k.menu_position);
     for (id, value) in [
@@ -1124,6 +1118,28 @@ fn select_row(list: HWND, index: Option<usize>) {
     }
 }
 
+/// 形式フィルタの行の値を入力欄へ入れる（None は空で、動作は先頭、保存はオフ）。
+fn show_format_row(page: HWND, row: Option<&FormatRow>) {
+    let limit = row.map_or("", |r| r.limit_text.as_str());
+    set_text(page, IDC_FMT_NAME, row.map_or("", |r| r.name.as_str()));
+    if let Some(combo) = item(page, IDC_FMT_ACTION) {
+        let index = row.map_or(0, |r| choice_index(&ACTIONS, &r.action));
+        unsafe {
+            SendMessageW(combo, CB_SETCURSEL, Some(WPARAM(index)), None);
+        }
+    }
+    set_check(page, IDC_FMT_SAVE, row.is_some_and(|r| r.save));
+    set_text(page, IDC_FMT_LIMIT, limit);
+    set_text(page, IDC_FMT_LIMIT_SIZE, &readable_size(limit));
+}
+
+/// ウィンドウフィルタの行の値を入力欄へ入れる（None は空で、除外はオフ）。
+fn show_window_row(page: HWND, row: Option<&WindowFilter>) {
+    set_text(page, IDC_WIN_TITLE, row.map_or("", |r| r.title.as_str()));
+    set_text(page, IDC_WIN_CLASS, row.map_or("", |r| r.class_name.as_str()));
+    set_check(page, IDC_WIN_IGNORE, row.is_some_and(|r| r.ignore));
+}
+
 /// 選んだ行の値を入力欄へ入れる（`syncing` の間。入力欄の変化を行へ書き戻さない）。行を選んでいなければ、
 /// 入力欄を空にして灰色にし、削除のボタンも灰色にする。
 fn fill_editor(ctx: &Ctx, rl: &RowList) {
@@ -1132,29 +1148,16 @@ fn fill_editor(ctx: &Ctx, rl: &RowList) {
         return;
     };
     let selected = selected_row(list).filter(|&i| i < ctx.row_count(rl.page));
-    // 値をコピーしてから UI を呼ぶ（入力欄への書き込みは同期の通知を起こす）
-    let format = (rl.page == PAGE_FORMAT).then(|| selected.and_then(|i| ctx.formats.borrow().get(i).cloned()));
-    let window = (rl.page == PAGE_WINDOW).then(|| selected.and_then(|i| ctx.windows.borrow().get(i).cloned()));
     let _syncing = BusyGuard::enter(&ctx.syncing);
-    match (format, window) {
-        (Some(row), _) => {
-            let row = row.unwrap_or_else(|| FormatRow { limit_text: String::new(), ..FormatRow::new() });
-            set_text(page, IDC_FMT_NAME, &row.name);
-            if let Some(combo) = item(page, IDC_FMT_ACTION) {
-                let index = choice_index(&ACTIONS, &row.action);
-                unsafe {
-                    SendMessageW(combo, CB_SETCURSEL, Some(WPARAM(index)), None);
-                }
-            }
-            set_check(page, IDC_FMT_SAVE, selected.is_some() && row.save);
-            set_text(page, IDC_FMT_LIMIT, &row.limit_text);
-            set_text(page, IDC_FMT_LIMIT_SIZE, &readable_size(&row.limit_text));
+    // 行はコピーしてから渡す（入力欄への書き込みは同期の通知を起こすので、借用を持ったままにしない）
+    match rl.page {
+        PAGE_FORMAT => {
+            let row = selected.and_then(|i| ctx.formats.borrow().get(i).cloned());
+            show_format_row(page, row.as_ref());
         }
-        (_, Some(row)) => {
-            let row = row.unwrap_or(WindowFilter { title: String::new(), class_name: String::new(), ignore: false });
-            set_text(page, IDC_WIN_TITLE, &row.title);
-            set_text(page, IDC_WIN_CLASS, &row.class_name);
-            set_check(page, IDC_WIN_IGNORE, row.ignore);
+        PAGE_WINDOW => {
+            let row = selected.and_then(|i| ctx.windows.borrow().get(i).cloned());
+            show_window_row(page, row.as_ref());
         }
         _ => {}
     }
@@ -1283,12 +1286,22 @@ fn select_issue_row(ctx: &Ctx, rl: &RowList, row: usize) {
 /// 数値の入力欄を読み、`draft` の項目に入れる。空欄・数字以外・項目の型に収まらない値は入れずに、その項目の誤りを
 /// `issues` へ足す。範囲は `Config::validate` が確かめる。
 fn read_num(pages: &[HWND], num: &NumField, draft: &mut Config, issues: &mut Vec<ConfigIssue>) {
-    // 上下のボタンは桁区切りを入れない（UDS_NOTHOUSANDS）が、貼り付けに備えて空白は除く
-    let text: String = get_text(pages[num.page], num.ctl).chars().filter(|c| !c.is_whitespace()).collect();
-    if !text.parse::<u64>().is_ok_and(|v| (num.number.set)(draft, v)) {
+    if !parse_number(&get_text(pages[num.page], num.ctl)).is_some_and(|v| (num.number.set)(draft, v)) {
         let message = format!("「{}」に数値を入力してください", num.number.label);
         issues.push(ConfigIssue { field: num.number.field, row: None, message });
     }
+}
+
+/// 設定の修飾キーの並びに `name` があるか（大文字小文字は区別しない）。
+fn has_modifier(modifiers: &[String], name: &str) -> bool {
+    modifiers.iter().any(|m| m.eq_ignore_ascii_case(name))
+}
+
+/// 画面で選んだ修飾キー（`chosen`。`MODIFIERS` の順）から設定の値を作る。選んだ集合が開いたとき（`base`）と同じなら、
+/// 開いたときの並びのまま返す（並びの違いで「変えた」と見なされ、合わせ方で今の値を上書きしないため）。
+fn edited_modifiers(base: &[String], chosen: &[&str]) -> Vec<String> {
+    let same = MODIFIERS.iter().all(|(name, _)| chosen.contains(name) == has_modifier(base, name));
+    if same { base.to_vec() } else { chosen.iter().map(|name| name.to_string()).collect() }
 }
 
 /// 画面からドラフトを作る（`base` のコピーから、設定画面にある項目だけを書き換える）。数値として読めない入力は
@@ -1317,24 +1330,15 @@ fn read_draft(
     c.history.overlap_check = combo_choice(pages[PAGE_CAPTURE], IDC_HIS_OVERLAP, &OVERLAPS);
     c.history = combo_choice(pages[PAGE_HISTORY], IDC_HIS_SAVE, &SAVE_MODES).applied_to(&c.history);
 
-    // 修飾キーは、チェックの集合が開いたときと同じなら開いたときの並びのまま（並びの違いで「変えた」と
-    // 見なされ、合わせ方で今の値を上書きしないため）。違えば ctrl・shift・alt・win の順
-    let chosen: Vec<String> =
-        MODIFIERS.iter().filter(|(_, id)| get_check(hotkey, *id)).map(|(n, _)| n.to_string()).collect();
-    let same = MODIFIERS.iter().all(|(name, _)| {
-        chosen.iter().any(|m| m == name)
-            == base.hotkey.popup_menu.modifiers.iter().any(|m| m.eq_ignore_ascii_case(name))
-    });
-    if !same {
-        c.hotkey.popup_menu.modifiers = chosen;
-    }
+    let chosen: Vec<&str> = MODIFIERS.iter().filter(|(_, id)| get_check(hotkey, *id)).map(|(name, _)| *name).collect();
+    c.hotkey.popup_menu.modifiers = edited_modifiers(&base.hotkey.popup_menu.modifiers, &chosen);
     c.hotkey.menu_position = combo_choice(hotkey, IDC_HK_MENU_POS, &MENU_POSITIONS);
     c.hotkey.double_press_ctrl = combo_choice(hotkey, IDC_HK_DP_CTRL, &DOUBLE_PRESSES);
     c.hotkey.double_press_shift = combo_choice(hotkey, IDC_HK_DP_SHIFT, &DOUBLE_PRESSES);
     c.hotkey.double_press_alt = combo_choice(hotkey, IDC_HK_DP_ALT, &DOUBLE_PRESSES);
 
     c.format_filter_default = combo_choice(pages[PAGE_FORMAT], IDC_FMT_DEFAULT, &ACTIONS);
-    c.capture_total_limit = parse_limit(&get_text(pages[PAGE_FORMAT], IDC_FMT_TOTAL)).unwrap_or_else(|| {
+    c.capture_total_limit = parse_number(&get_text(pages[PAGE_FORMAT], IDC_FMT_TOTAL)).unwrap_or_else(|| {
         issues.push(ConfigIssue {
             field: "capture_total_limit",
             row: None,
@@ -1349,7 +1353,7 @@ fn read_draft(
             format_name: r.name.clone(),
             action: r.action,
             save: r.save,
-            limit_size: parse_limit(&r.limit_text).unwrap_or_else(|| {
+            limit_size: parse_number(&r.limit_text).unwrap_or_else(|| {
                 issues.push(ConfigIssue {
                     field: "format_filters.limit_size",
                     row: Some(i),
@@ -1369,12 +1373,9 @@ fn sync_page(page: HWND, index: usize) {
     if index == PAGE_FORMAT {
         set_text(page, IDC_FMT_TOTAL_SIZE, &readable_size(&get_text(page, IDC_FMT_TOTAL)));
     }
-    for (p, enabler, targets) in ENABLERS {
-        if p != index {
-            continue;
-        }
-        let on = get_check(page, enabler);
-        for &id in targets {
+    for enabler in ENABLERS.iter().filter(|e| e.page == index) {
+        let on = get_check(page, enabler.check);
+        for &id in enabler.targets {
             enable_field(page, id, on);
         }
     }
@@ -1431,11 +1432,9 @@ fn issue_text(pages: &[HWND], issues: &[ConfigIssue]) -> String {
     let Some(first) = issues.first() else {
         return String::new();
     };
-    let hint = PLACES
-        .iter()
-        .find(|p| p.field == first.field)
-        .and_then(|p| p.enabler.filter(|(id, _)| !get_check(pages[p.page], *id)))
-        .map(|(_, label)| format!("（「{label}」をオンにすると直せます）"))
+    let hint = issue_place(first.field)
+        .and_then(|(page, ctl)| enabler_to_turn_on(pages, page, ctl))
+        .map(|enabler| format!("（「{}」をオンにすると直せます）", enabler.label))
         .unwrap_or_default();
     let rest = match issues.len() - 1 {
         0 => String::new(),
@@ -1451,21 +1450,17 @@ fn show_issues(dialog: HWND, pages: &[HWND], issues: &[ConfigIssue]) {
     let Some(first) = issues.first() else {
         return;
     };
-    let Some(place) = PLACES.iter().find(|p| p.field == first.field) else {
+    let Some((page, ctl)) = issue_place(first.field) else {
         return;
     };
-    select_page(dialog, place.page);
-    if let (Some(row), Some(rl), Some(ctx)) = (first.row, row_list(place.page), unsafe { ctx_ref(dialog) })
+    select_page(dialog, page);
+    if let (Some(row), Some(rl), Some(ctx)) = (first.row, row_list(page), unsafe { ctx_ref(dialog) })
         && row < ctx.row_count(rl.page)
     {
         select_issue_row(ctx, rl, row);
     }
-    let page = pages[place.page];
-    let target = match place.enabler {
-        Some((enabler, _)) if !get_check(page, enabler) => enabler,
-        _ => place.ctl,
-    };
-    if let Some(ctl) = item(page, target) {
+    let target = enabler_to_turn_on(pages, page, ctl).map_or(ctl, |enabler| enabler.check);
+    if let Some(ctl) = item(pages[page], target) {
         unsafe {
             let _ = SetFocus(Some(ctl));
         }
@@ -1573,6 +1568,46 @@ fn handle_close(dialog: HWND) {
     on_closed();
 }
 
+/// タブの見出しを `PAGES` の順に足す。
+fn add_tabs(dialog: HWND) {
+    let Some(tab) = item(dialog, IDC_SET_TAB) else {
+        return;
+    };
+    for (i, (_, name)) in PAGES.iter().enumerate() {
+        let mut text = wide(name);
+        let tcitem = TCITEMW { mask: TCIF_TEXT, pszText: PWSTR(text.as_mut_ptr()), ..Default::default() };
+        unsafe {
+            SendMessageW(tab, TCM_INSERTITEMW, Some(WPARAM(i)), Some(LPARAM(&tcitem as *const TCITEMW as isize)));
+        }
+    }
+}
+
+/// ページのウィンドウを `PAGES` の順に作る。作れないページがあれば、そこまでの分だけを返す
+/// （`SettingsWindow::create` が数を確かめて、設定画面を破棄する）。
+fn create_pages(dialog: HWND) -> Vec<HWND> {
+    let hinst = unsafe { GetModuleHandleW(None) }.ok().map(Into::into);
+    let mut pages = Vec::new();
+    for (i, (id, _)) in PAGES.iter().enumerate() {
+        let created = unsafe {
+            CreateDialogParamW(
+                hinst,
+                PCWSTR(std::ptr::without_provenance(*id as usize)),
+                Some(dialog),
+                Some(page_proc),
+                LPARAM(i as isize),
+            )
+        };
+        match created {
+            Ok(page) => pages.push(page),
+            Err(e) => {
+                eprintln!("設定画面のページを作れません: {e}");
+                break;
+            }
+        }
+    }
+    pages
+}
+
 unsafe extern "system" fn settings_proc(dialog: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> isize {
     unsafe {
         match msg {
@@ -1580,37 +1615,8 @@ unsafe extern "system" fn settings_proc(dialog: HWND, msg: u32, wparam: WPARAM, 
                 let raw = lparam.0 as *mut Ctx;
                 SetWindowLongPtrW(dialog, DWLP_USER, raw as isize);
                 ATTACHED.with(|a| a.set(raw as isize));
-                if let Some(tab) = item(dialog, IDC_SET_TAB) {
-                    for (i, (_, name)) in PAGES.iter().enumerate() {
-                        let mut text = wide(name);
-                        let tcitem =
-                            TCITEMW { mask: TCIF_TEXT, pszText: PWSTR(text.as_mut_ptr()), ..Default::default() };
-                        SendMessageW(
-                            tab,
-                            TCM_INSERTITEMW,
-                            Some(WPARAM(i)),
-                            Some(LPARAM(&tcitem as *const TCITEMW as isize)),
-                        );
-                    }
-                }
-                let hinst = GetModuleHandleW(None).ok().map(Into::into);
-                let mut pages = Vec::new();
-                for (i, (id, _)) in PAGES.iter().enumerate() {
-                    match CreateDialogParamW(
-                        hinst,
-                        PCWSTR(std::ptr::without_provenance(*id as usize)),
-                        Some(dialog),
-                        Some(page_proc),
-                        LPARAM(i as isize),
-                    ) {
-                        Ok(page) => pages.push(page),
-                        Err(e) => {
-                            // 足りないページのまま返す（`SettingsWindow::create` が数を確かめてウィンドウを破棄する）
-                            eprintln!("設定画面のページを作れません: {e}");
-                            break;
-                        }
-                    }
-                }
+                add_tabs(dialog);
+                let pages = create_pages(dialog);
                 // 書き換えはこの1回だけ（この後は共有参照 `ctx_ref` で読む）
                 (*raw).pages = pages.clone();
                 if pages.len() != PAGES.len() {
@@ -2225,7 +2231,7 @@ mod tests {
     }
 
     /// 数値として読めない入力（空欄・桁あふれ）は、その項目の誤りとして返す。`Config::validate` と数値の欄の誤りの
-    /// 項目は、すべて誤りの場所の表にある。
+    /// 項目には、すべて誤りの場所（`issue_place`）がある。
     #[test]
     fn unreadable_numbers_and_every_issue_field_have_a_place() {
         let _gui = crate::tray::lock_gui_resource_tests();
@@ -2258,28 +2264,27 @@ mod tests {
         assert_eq!(issues.len(), 13, "前提: すべての項目が誤り");
         let limit = ["format_filters.limit_size"]; // 上限は画面の読み取りの誤り（read_draft）
         for field in issues.iter().map(|i| i.field).chain(NUMS.iter().map(|n| n.number.field)).chain(limit) {
-            assert!(PLACES.iter().any(|p| p.field == field), "{field} の場所が無い");
+            assert!(issue_place(field).is_some(), "{field} の場所が無い");
         }
         // 行の誤りの場所は、行を編集するページの入力欄
         for issue in issues.iter().filter(|i| i.row.is_some()) {
-            let place = PLACES.iter().find(|p| p.field == issue.field).unwrap();
-            let rl = row_list(place.page).expect("行の誤りが一覧の無いページを指す");
-            assert!(rl.fields.contains(&place.ctl), "{} の欄が行の入力欄でない", issue.field);
+            let (page, ctl) = issue_place(issue.field).unwrap();
+            let rl = row_list(page).expect("行の誤りが一覧の無いページを指す");
+            assert!(rl.fields.contains(&ctl), "{} の欄が行の入力欄でない", issue.field);
         }
     }
 
     /// 数値の項目の表（`config::NUMBER_FIELDS`）のどの項目にも、数値の入力欄がちょうど1つある（表に項目を足したら、
-    /// 入力欄も足す）。入力欄は、その項目の誤りの場所（`PLACES`）の欄と同じ。
+    /// 入力欄も足す）。入力欄は、その項目の誤りの場所（`issue_place`）と同じ。
     #[test]
     fn every_number_field_has_one_input() {
         assert_eq!(NUMS.len(), crate::config::NUMBER_FIELDS.len());
         for field in crate::config::NUMBER_FIELDS {
             let inputs: Vec<&NumField> = NUMS.iter().filter(|n| std::ptr::eq(n.number, field)).collect();
             assert_eq!(inputs.len(), 1, "{} の入力欄が1つでない", field.field);
-            let place = PLACES.iter().find(|p| p.field == field.field).expect("誤りの場所が無い");
             assert_eq!(
-                (place.page, place.ctl),
-                (inputs[0].page, inputs[0].ctl),
+                issue_place(field.field),
+                Some((inputs[0].page, inputs[0].ctl)),
                 "{} の誤りの場所が入力欄と違う",
                 field.field
             );
