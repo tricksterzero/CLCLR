@@ -110,8 +110,9 @@ pub struct GeneralConfig {
     /// 起動時のクリップボード同期: 空なら履歴の最新を復元、データがあれば
     /// 履歴へ取り込む（取り込みは`clipboard_watch`有効時のみ）
     pub startup_clipboard_sync: bool,
-    /// ビューアの操作（送る・テキスト変換・関連付けで開く）が失敗したとき、メッセージボックスで
-    /// 知らせる（false ならログだけ）
+    /// ビューアの操作（送る・テキスト変換・画像を開く・ピン留め・移動・名前の変更・削除・クリアなど）が失敗したとき、
+    /// メッセージボックスで知らせる（false ならログだけ）。取り込みや履歴のファイルの保存の失敗、設定の反映と
+    /// データのチェックの失敗は、この設定に関係なく知らせる
     pub notify_action_errors: bool,
     /// 起動時に、保存先のフォルダ（exe のフォルダ）の権限を確かめ、ほかのアカウントから読み書きできそうなら警告する
     /// （`folder_security`）。既定は false（`GeneralConfig::default`。zip を展開したフォルダでそのまま使えるように、
@@ -1189,9 +1190,8 @@ mod tests {
         WindowFilter { title: title.to_string(), class_name: class_name.to_string(), ignore }
     }
 
-    /// 回帰: `ui/settings.rs`の「フィルタを追加」ボタンが生成する
-    /// `WindowFilter { title: "", class_name: "", ignore: true }`が、
-    /// 追加直後の保存で全ウィンドウを無言で除外してしまわないこと。
+    /// タイトルとクラス名が両方空の行（設定画面の追加ボタンで足した直後の行と同じ。手で書いた設定ファイルに残りうる）が、
+    /// 全ウィンドウを無言で除外してしまわないこと。
     #[test]
     fn empty_filter_matches_nothing() {
         let mut config = Config::default();
