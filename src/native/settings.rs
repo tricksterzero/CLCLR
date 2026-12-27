@@ -1380,7 +1380,7 @@ fn sync_page(page: HWND, index: usize) {
         }
     }
     if index == PAGE_HISTORY {
-        let read = |id| get_text(page, id).trim().parse::<u64>().ok();
+        let read = |id| parse_number(&get_text(page, id));
         let text = match (read(IDC_HIS_VISIBLE), read(IDC_HIS_FOLDERS), read(IDC_HIS_PER_FOLDER)) {
             (Some(v), Some(f), Some(p)) => {
                 format!("まとめている間に残す件数: {}件（「最大件数」より優先）", v.saturating_add(f.saturating_mul(p)))
@@ -2522,7 +2522,7 @@ mod tests {
         base.history.grouping.enabled = false;
         base.hotkey.tooltip.enabled = false;
         base.tools.text.convert_date_on_send = false;
-        let h = Harness::open(base, || Ok(()));
+        let h = Harness::open(base.clone(), || Ok(()));
         let pages = h.pages();
         let enabled = |page: usize, id: i32| unsafe { IsWindowEnabled(item(pages[page], id).unwrap()) }.as_bool();
         let click = |page: usize, id: i32, on: bool| {
@@ -2567,6 +2567,12 @@ mod tests {
         );
         set_text(pages[PAGE_HISTORY], IDC_HIS_FOLDERS, "");
         assert!(get_text(pages[PAGE_HISTORY], IDC_HIS_TOTAL).contains("—"));
+        // 途中に空白のある値は、OK で読むのと同じ数として数える
+        set_text(pages[PAGE_HISTORY], IDC_HIS_VISIBLE, " 1 000 ");
+        set_text(pages[PAGE_HISTORY], IDC_HIS_FOLDERS, "2");
+        let total = get_text(pages[PAGE_HISTORY], IDC_HIS_TOTAL);
+        assert!(total.contains(" 1020件"), "{total}");
+        assert_eq!(h.read(&base).unwrap().history.grouping.visible_items, 1000);
     }
 
     /// はみ出し: 全ページと親のダイアログで、文字の幅（`&` を除く。チェックボックスは箱の分を引く）が枠の幅を超えず、
