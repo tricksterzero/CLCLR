@@ -177,7 +177,8 @@ fn downscale_box(pixels: &[u8], w: u32, h: u32, channels: usize, tw: u32, th: u3
     out
 }
 
-/// CF_DIB を RGBA8（トップダウン）に変換する（縮小してから使う: `dib_to_rgba_scaled`・ツールチップなど）。
+/// CF_DIB を原寸のまま RGBA8（トップダウン）に変換する（縮小する `dib_to_rgba_scaled`・`dib_to_rgba_downscaled`
+/// が中で使う）。
 pub fn dib_to_rgba(dib: &[u8]) -> Result<(u32, u32, Vec<u8>)> {
     let parsed = parse_dib(dib)?;
     let (w, h) = (parsed.width, parsed.height);
@@ -205,7 +206,7 @@ pub fn dib_to_rgba_scaled(dib: &[u8], max_edge: u32) -> Result<(u32, u32, Vec<u8
 }
 
 /// RGBA8を長辺 `max_edge` px 以下へ縮小する（それ以下ならそのまま返す）。
-/// ビューアの画像の読み込み（native/images.rs）でも、復号済みの画像を縮小するのに使う。
+/// メニューのアイコン（menu_draw.rs）の縮小でも使う。
 pub(crate) fn scale_rgba(w: u32, h: u32, rgba: Vec<u8>, max_edge: u32) -> (u32, u32, Vec<u8>) {
     let Some((tw, th)) = shrunk_size(w, h, max_edge) else {
         return (w, h, rgba);
@@ -236,7 +237,8 @@ pub const SCALED_WEBP_MAX_BYTES: u64 = 2048 * 2048 * 4;
 
 /// WebP を長辺 `max_edge` px 以下へ縮小した RGBA8（トップダウン）にデコードする。
 /// 元画像が既にそれ以下なら縮小しない（ポップアップメニューの行とビューアの一覧のサムネイル用。
-/// 128pxのサムネイルをさらに行の大きさへ縮める。`Storage::scaled_thumbnail`）。
+/// 128pxのサムネイルをさらに行の大きさへ縮める。`Storage::scaled_thumbnail`。メニューのツールチップの
+/// 画像でも使う）。
 pub fn webp_to_rgba_scaled(webp: &[u8], max_edge: u32) -> Result<(u32, u32, Vec<u8>)> {
     // 原寸を作ってから縮めるので、展開の前に大きさを確かめる（呼び出し元はホットキーのスレッドとビューアの画像の
     // 読み込みスレッドで、読むのは長辺 `THUMB_LONG_EDGE` のサムネイルか小さな画像。壊れた・書き換えられたファイルで
@@ -311,8 +313,8 @@ pub fn dib_to_rgba_downscaled(dib: &[u8], tw: u32, th: u32) -> Result<(u32, u32,
     Ok((tw as u32, th as u32, out))
 }
 
-/// テスト用: RGBA8 を `tw` × `th` へボックス平均で縮める（原寸を作ってから縮める、今までの方法の
-/// 再現。`*_downscaled` の結果と比べる）。
+/// テスト用: RGBA8 を `tw` × `th` へボックス平均で縮める（原寸を作ってから縮める方法の結果を作り、
+/// `*_downscaled` の結果と比べる）。
 #[cfg(test)]
 pub(crate) fn scale_rgba_to(w: u32, h: u32, rgba: &[u8], tw: u32, th: u32) -> Vec<u8> {
     if tw == w && th == h { rgba.to_vec() } else { downscale_box(rgba, w, h, 4, tw, th) }

@@ -26,7 +26,7 @@ use crate::data::{CF_DIB_NAME, Format};
 use crate::storage::{LoadedWebp, Storage};
 
 /// 展開・縮小してよい画像の大きさの上限（RGBA に換算したバイト数。約 6,700 万画素）。超える画像は展開せず、
-/// プレビューに省略を書き添える（`ImageContent::TooLarge`）。
+/// プレビューには、画像の代わりに省略したことを表示する（`ImageContent::TooLarge`）。
 /// ディスクの画像も、メモリだけに持つ画像も同じ上限。
 pub const MAX_IMAGE_BYTES: u64 = 256 * 1024 * 1024;
 
@@ -374,7 +374,7 @@ mod tests {
         }
     }
 
-    /// 縮小しながら読む関数は、原寸を作ってから縮める今までの方法と同じ画素を返す（DIB はトップ
+    /// 縮小しながら読む関数は、原寸を作ってから縮める方法と同じ画素を返す（DIB はトップ
     /// ダウン・ボトムアップ、24/32bpp、アルファの有無。WebP はアルファの有無）。
     #[test]
     fn downscaled_decoding_matches_decode_then_scale() {
@@ -425,8 +425,8 @@ mod tests {
         }
     }
 
-    /// 一覧のサムネイル（正方形の枠）は、キャッシュを使っても使わなくても、サムネイルの WebP を枠に収めて縮める
-    /// 今までの読み方（`fitted_webp`）と同じ大きさ・同じ画素になる（境界: 枠 1px、サムネイルより大きい枠、横長・縦長）。
+    /// 一覧のサムネイル（正方形の枠）は、キャッシュを使っても使わなくても、サムネイルの WebP を `fitted_webp` で
+    /// 枠に収めて縮める読み方と同じ大きさ・同じ画素になる（境界: 枠 1px、サムネイルより大きい枠、横長・縦長）。
     #[test]
     fn list_thumbnail_matches_fitting_the_thumbnail_webp() {
         let (dir, storage) = temp_storage();
@@ -441,7 +441,7 @@ mod tests {
                 let Some(ImageContent::Pixels { width, height, bgra, source_width, source_height }) =
                     fitted_webp(&webp, &req, MAX_IMAGE_BYTES)
                 else {
-                    panic!("今までの読み方で読めない");
+                    panic!("fitted_webp で読めない");
                 };
                 for use_cache in [false, true, true] {
                     let got = load(&storage, &req, use_cache).unwrap();
