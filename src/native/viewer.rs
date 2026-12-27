@@ -163,7 +163,7 @@ const CMD_MOVE_DOWN: u16 = 208;
 /// 確認（履歴のクリア・ピン留めのフォルダの削除）とデータのチェックの結果の「削除」ボタンの ID（`IDCANCEL` などの
 /// 共通ボタンと重ならない値）。
 const CONFIRM_DELETE: i32 = 1000;
-/// 保存先のフォルダの権限の警告の「このまま使う」「今後は確かめない」ボタンの ID。
+/// 保存先のフォルダの権限の警告の「このまま使う」「今後は確認しない」ボタンの ID。
 const FOLDER_CONTINUE: i32 = 1001;
 const FOLDER_STOP_CHECKING: i32 = 1002;
 

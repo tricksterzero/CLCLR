@@ -1434,11 +1434,11 @@ fn issue_text(pages: &[HWND], issues: &[ConfigIssue]) -> String {
     };
     let hint = issue_place(first.field)
         .and_then(|(page, ctl)| enabler_to_turn_on(pages, page, ctl))
-        .map(|enabler| format!("（「{}」をオンにすると直せます）", enabler.label))
+        .map(|enabler| format!("（「{}」をオンにすると修正できます）", enabler.label))
         .unwrap_or_default();
     let rest = match issues.len() - 1 {
         0 => String::new(),
-        n => format!("\nほかに {n} 件の誤りがあります（直して OK を押すと次を表示します）"),
+        n => format!("\nほかに {n} 件の誤りがあります（修正して OK を押すと次を表示）"),
     };
     format!("{}{hint}{rest}", first.message)
 }
@@ -2359,7 +2359,7 @@ mod tests {
             item(pages[PAGE_HISTORY], IDC_HIS_GROUP).unwrap(),
             "有効にするチェックボックスへ移っていない"
         );
-        assert!(get_text(h.dialog, IDC_SET_ERROR).contains("をオンにすると直せます"));
+        assert!(get_text(h.dialog, IDC_SET_ERROR).contains("をオンにすると修正できます"));
     }
 
     /// 誤りが複数あるときは、最初の誤りの説明と残りの件数を出す。いちばん長くなりうる説明（無効な欄の範囲外の値に
@@ -2385,14 +2385,14 @@ mod tests {
                 field: "hotkey.tooltip.delay_ms",
                 row: None,
                 message: format!(
-                    "「表示までの待ち時間」は 0 から 5000 の範囲で入力してください（今の値は {}）",
+                    "「表示までの待ち時間」は 0 から 5000 の範囲で入力してください（現在の値は {}）",
                     u32::MAX
                 ),
             };
             11
         ];
         let text = issue_text(&pages, &longest);
-        assert!(text.contains("をオンにすると直せます") && text.contains("ほかに 10 件"), "{text}");
+        assert!(text.contains("をオンにすると修正できます") && text.contains("ほかに 10 件"), "{text}");
         let area = item(h.dialog, IDC_SET_ERROR).unwrap();
         let client = client_rect(area);
         let mut need = RECT { right: client.right, ..Default::default() };

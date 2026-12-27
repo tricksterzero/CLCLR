@@ -91,8 +91,8 @@ impl ActionKind {
             Self::CheckData => "データをチェックできませんでした",
             Self::CleanData => "データを削除できませんでした",
             Self::Capture => "クリップボードの内容を履歴に取り込めませんでした",
-            Self::CapturePanic => "クリップボードの取り込み中に予期しないエラーが起きました",
-            Self::CaptureIndex => "取り込んだ項目を履歴のファイルへ書けませんでした",
+            Self::CapturePanic => "クリップボードの取り込み中に予期しないエラーが発生しました",
+            Self::CaptureIndex => "取り込んだ項目を履歴のファイルに保存できませんでした",
         }
     }
 }
@@ -261,7 +261,7 @@ impl CaptureReporter {
                 &self.index_sent,
                 ActionFailure {
                     kind: ActionKind::CaptureIndex,
-                    message: format!("項目は履歴に入っています。あとで書き直します（{e}）"),
+                    message: format!("項目は履歴に入っています。後で保存し直します（{e}）"),
                 },
             ),
             _ => (&self.failed_sent, ActionFailure { kind: ActionKind::Capture, message: error.to_string() }),
@@ -279,7 +279,7 @@ fn too_large_message(TooLarge { total, limit }: TooLarge) -> String {
     use crate::native::model::readable_bytes;
     format!(
         "コピーした内容の大きさの合計（{}、{total} バイト）が上限（{}）を超えたため、取り込みませんでした。\n\
-         上限は、設定画面の「形式フィルタ」の「コピーの合計の上限」で変えられます。",
+         上限は、設定画面の「形式フィルタ」の「コピーの合計の上限」で変更できます。",
         readable_bytes(total),
         readable_bytes(limit)
     )
@@ -288,9 +288,9 @@ fn too_large_message(TooLarge { total, limit }: TooLarge) -> String {
 /// 取り込みのパニックの通知の本文（見出しの後ろ）。
 fn capture_panic_message(stopped: &windows::core::Result<()>, log: &Path) -> String {
     let watch = match stopped {
-        Ok(()) => "クリップボードの監視を止めました。トレイのメニューか設定画面の「OK」でオンに戻せます（次の起動では設定どおりに監視します）。"
+        Ok(()) => "クリップボードの監視を停止しました。トレイのメニューか設定画面の「OK」でオンに戻せます（次の起動では設定どおりに監視します）。"
             .to_string(),
-        Err(e) => format!("クリップボードの監視を止められませんでした（{e}）。"),
+        Err(e) => format!("クリップボードの監視を停止できませんでした（{e}）。"),
     };
     format!("{watch}\n詳しい記録: {}", log.display())
 }
@@ -328,7 +328,7 @@ pub fn spawn_folder_check(sink: FailureSink, exe: std::io::Result<PathBuf>) {
         }
     });
     if let Err(e) = spawned {
-        sink.post(unverified(dir, format!("確かめるスレッドを作れません（{e}）")));
+        sink.post(unverified(dir, format!("確認用のスレッドを作成できません（{e}）")));
     }
 }
 
@@ -409,12 +409,12 @@ mod tests {
         assert_eq!(failures[1].message, OpError::NotFound.to_string());
         let log = crate::storage::base_dir().join("panic.log").display().to_string();
         assert!(
-            failures[2].message.contains("監視を止めました") && failures[2].message.contains(&log),
+            failures[2].message.contains("監視を停止しました") && failures[2].message.contains(&log),
             "{}",
             failures[2].message
         );
         assert!(
-            failures[3].message.contains("監視を止められませんでした") && failures[3].message.contains(&log),
+            failures[3].message.contains("監視を停止できませんでした") && failures[3].message.contains(&log),
             "{}",
             failures[3].message
         );

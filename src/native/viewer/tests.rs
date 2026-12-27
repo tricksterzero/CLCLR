@@ -1749,7 +1749,7 @@ fn data_report_dialog_returns_true_only_for_delete() {
     assert!(!modal_is_open(hwnd));
 }
 
-/// 保存先のフォルダの権限の警告: 「今後は確かめない」のときだけ `StopChecking`。「このまま使う」・Esc（キャンセル）・
+/// 保存先のフォルダの権限の警告: 「今後は確認しない」のときだけ `StopChecking`。「このまま使う」・Esc（キャンセル）・
 /// `cancel_modal`（隠す・終了の要求）は `Continue`。表示中は `modal_is_open`。ほかのダイアログの表示中は出さない
 /// （`NotShown`）。
 #[test]
@@ -1848,7 +1848,7 @@ fn data_report_and_clean_result_texts() {
         interrupted: true,
         index_error: Some("書けない".into()),
     });
-    for part in ["3 件（3.0 MB）", "項目: 2 件", "途中でやめました", "書き直せませんでした", "1 件あります"]
+    for part in ["3 件（3.0 MB）", "項目: 2 件", "途中で中止しました", "保存できませんでした", "1 件あります"]
     {
         assert!(content.contains(part), "{part} が無い: {content}");
     }
@@ -1894,7 +1894,7 @@ fn folder_report_text_separates_folder_ancestor_and_unverified() {
     assert!(content.contains("ほかのアカウントが、履歴を読むことのできる設定になっています。"), "{content}");
     assert!(!content.contains("書き換え") && !content.contains("差し替え"), "{content}");
     assert!(!content.contains("親のフォルダ"), "{content}");
-    assert!(!content.contains("確かめられない"), "{content}");
+    assert!(!content.contains("権限を確認できない"), "{content}");
     assert!(
         details.contains(r"C:\Tools\CLCLR\history.toml: NT AUTHORITY\Authenticated Users、S-1-5-21-9 が中身を読めます"),
         "{details}"
@@ -1912,9 +1912,9 @@ fn folder_report_text_separates_folder_ancestor_and_unverified() {
         ..FolderReport::default()
     };
     let (content, details) = folder_report_text(&report);
-    assert!(!content.contains("ほかのアカウントが"), "{content}");
-    assert!(content.contains("親のフォルダが") && content.contains("確かめられないところ"), "{content}");
-    assert!(details.contains("見つかったこと:") && details.contains("確かめられなかったこと:"), "{details}");
+    assert!(!content.contains("ほかのアカウントが、"), "{content}");
+    assert!(content.contains("親のフォルダは") && content.contains("権限を確認できない項目"), "{content}");
+    assert!(details.contains("見つかったこと:") && details.contains("確認できなかったこと:"), "{details}");
     assert!(details.contains(r"C:\Tools\CLCLR\blobs: リンク"), "{details}");
     // 削除・改名だけのときは、権限を変えられるとは書かない
     assert!(details.contains(r"C:\Tools: S-1-5-11 が、このフォルダかその中の項目を削除・改名できます"), "{details}");
@@ -1939,7 +1939,7 @@ fn folder_report_text_lists_only_found_effects() {
     let folder = effects(vec![finding(dir.clone(), Concern::Write), finding(dir.join("blobs"), Concern::Permissions)]);
     assert!(
         folder.contains(
-            "ほかのアカウントが、履歴を書き換え・削除する、CLCLR.exe を差し替える、権限を変えることのできる設定"
+            "ほかのアカウントが、履歴を書き換え・削除する、CLCLR.exe を差し替える、権限を変更することのできる設定"
         ),
         "{folder}"
     );

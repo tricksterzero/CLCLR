@@ -551,7 +551,7 @@ impl App {
         }
     }
 
-    /// 保存先のフォルダの権限の警告を出し、「今後は確かめない」なら設定に反映する。後で出し直すなら false
+    /// 保存先のフォルダの権限の警告を出し、「今後は確認しない」なら設定に反映する。後で出し直すなら false
     /// （ほかの表示中で出せなかった、ダイアログを作れない間にビューアを隠した）。
     fn show_folder_warning(&self, hwnd: HWND, report: &FolderReport) -> bool {
         let show = Rc::clone(&self.show_folder.borrow());
@@ -590,11 +590,11 @@ impl App {
         }
     }
 
-    /// 「今後は確かめない」: 設定ファイルに書けてから共有の設定に反映する。書けなければ知らせる（次の起動でまた確かめる）。
+    /// 「今後は確認しない」: 設定ファイルに書けてから共有の設定に反映する。書けなければ知らせる（次の起動でまた確かめる）。
     fn stop_folder_check(&self) {
         if let Err(e) = self.save_then_share(|config| config.general.check_folder_permissions = false) {
             let message =
-                format!("「今後は確かめない」を設定ファイルに保存できませんでした（次の起動でまた確かめます）: {e}");
+                format!("「今後は確認しない」を設定ファイルに保存できませんでした（次の起動でまた確認します）: {e}");
             self.queue_settings_failure(message);
         }
     }
@@ -788,7 +788,7 @@ impl App {
                             parts.tray = Some(tray);
                         }
                     }
-                    Err(e) => failures.push(format!("トレイアイコンを作れません: {e}")),
+                    Err(e) => failures.push(format!("トレイアイコンを作成できません: {e}")),
                 }
             }
         }
@@ -827,7 +827,7 @@ impl App {
     fn spawn_tray(&self) -> Result<Tray, String> {
         let source = self.tray_source.borrow().as_ref().map(|(tx, waker)| (tx.clone(), *waker));
         let Some((events, waker)) = source else {
-            return Err("トレイを作る準備ができていません".to_string());
+            return Err("トレイアイコンを作成する準備ができていません".to_string());
         };
         let watch_state = self
             .parts
@@ -2153,7 +2153,10 @@ mod tests {
         sink.report(ActionFailure { kind: ActionKind::CapturePanic, message: "止めた".into() });
         app.on_wake(HWND::default());
         assert_eq!(log.borrow().len(), 4, "{:?}", log.borrow());
-        assert_eq!(log.borrow()[2..], ["reveal", "F:クリップボードの取り込み中に予期しないエラーが起きました: 止めた"]);
+        assert_eq!(
+            log.borrow()[2..],
+            ["reveal", "F:クリップボードの取り込み中に予期しないエラーが発生しました: 止めた"]
+        );
     }
 
     /// 操作スレッドとつないでいなくても（作れなかったとき）、通知先だけつなげば、監視からの取り込みの失敗を受け取って
@@ -2174,7 +2177,7 @@ mod tests {
         }
         sink.report(ActionFailure { kind: ActionKind::CapturePanic, message: "止めた".into() });
         app.on_wake(HWND::default());
-        assert_eq!(log.borrow().as_slice(), ["クリップボードの取り込み中に予期しないエラーが起きました: 止めた"]);
+        assert_eq!(log.borrow().as_slice(), ["クリップボードの取り込み中に予期しないエラーが発生しました: 止めた"]);
 
         app.finish_actions();
         sink.report(ActionFailure { kind: ActionKind::Capture, message: "終了の後".into() });
@@ -2182,7 +2185,7 @@ mod tests {
     }
 
     /// 保存先のフォルダの権限の警告: 非表示で起動していれば、ビューアを出してから出す。出せなかった（ほかの表示中）
-    /// ときは残して次の起床で出す。「今後は確かめない」は設定ファイルに書けてから共有の設定に反映する。終了の要求の
+    /// ときは残して次の起床で出す。「今後は確認しない」は設定ファイルに書けてから共有の設定に反映する。終了の要求の
     /// 後に届いたものは出さず、ビューアも出さない。
     #[test]
     fn folder_report_reveals_hidden_viewer_and_saves_stop_checking() {
@@ -2191,7 +2194,7 @@ mod tests {
         config.general.check_folder_permissions = true;
         let (dir, app, _received, sink) = connected_app(config);
         let log: Rc<RefCell<Vec<String>>> = Rc::default();
-        // 1回目は出せない（ほかの表示中）、2回目は「今後は確かめない」
+        // 1回目は出せない（ほかの表示中）、2回目は「今後は確認しない」
         let answers =
             Rc::new(RefCell::new(VecDeque::from([viewer::FolderChoice::NotShown, viewer::FolderChoice::StopChecking])));
         {
@@ -2304,7 +2307,7 @@ mod tests {
         assert_eq!(log.borrow().len(), 4, "終了の要求の後にメッセージボックスを出した: {:?}", log.borrow());
     }
 
-    /// 「今後は確かめない」を設定ファイルに書けなければ、共有の設定を変えずに知らせる。
+    /// 「今後は確認しない」を設定ファイルに書けなければ、共有の設定を変えずに知らせる。
     #[test]
     fn folder_report_stop_checking_reports_save_failure() {
         use crate::folder_security::Unverified;
@@ -2334,7 +2337,7 @@ mod tests {
         assert_eq!(log.len(), 2, "{log:?}");
         assert!(
             log[1].starts_with(
-                "F:設定の一部を反映できませんでした: 「今後は確かめない」を設定ファイルに保存できませんでした"
+                "F:設定の一部を反映できませんでした: 「今後は確認しない」を設定ファイルに保存できませんでした"
             ),
             "{log:?}"
         );

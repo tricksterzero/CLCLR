@@ -48,9 +48,9 @@ impl std::fmt::Display for ClipboardError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Win32(e) => write!(f, "クリップボードを使えません（{e}）"),
-            Self::AllFormatsFailed => write!(f, "どの形式もクリップボードへ書けませんでした"),
+            Self::AllFormatsFailed => write!(f, "どの形式もクリップボードへ書き込めませんでした"),
             Self::AllFormatsFailedAfterEmpty => {
-                write!(f, "どの形式もクリップボードへ書けませんでした（クリップボードは空になっています）")
+                write!(f, "どの形式もクリップボードへ書き込めませんでした（クリップボードは空になっています）")
             }
         }
     }
@@ -1826,10 +1826,10 @@ mod tests {
     /// 画面に出る文言は日本語（頭に英語の「Win32:」を付けない）。
     #[test]
     fn clipboard_error_messages_are_japanese() {
-        assert_eq!(ClipboardError::AllFormatsFailed.to_string(), "どの形式もクリップボードへ書けませんでした");
+        assert_eq!(ClipboardError::AllFormatsFailed.to_string(), "どの形式もクリップボードへ書き込めませんでした");
         assert_eq!(
             ClipboardError::AllFormatsFailedAfterEmpty.to_string(),
-            "どの形式もクリップボードへ書けませんでした（クリップボードは空になっています）"
+            "どの形式もクリップボードへ書き込めませんでした（クリップボードは空になっています）"
         );
         let win32 =
             ClipboardError::Win32(WinError::from_hresult(windows::Win32::Foundation::E_ACCESSDENIED)).to_string();

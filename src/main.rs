@@ -146,8 +146,8 @@ fn report_error(message: &str) {
 /// （読み取りの誤りでは入らないので、位置を前提にしない）。
 fn config_load_failure_message(path: &Path, e: &config::ConfigError) -> String {
     format!(
-        "設定ファイルを読み込めないため、起動をやめます。履歴は変えていません。\n\n{}\n{e}\n\n\
-         設定ファイルを直すか、名前を変えてから（既定の設定で起動します）、もう一度起動してください。",
+        "設定ファイルを読み込めないため、起動を中止します。履歴は変更していません。\n\n{}\n{e}\n\n\
+         設定ファイルを修正するか、名前を変更してから、もう一度起動してください（名前を変更した場合は、既定の設定で起動します）。",
         path.display()
     )
 }
@@ -288,7 +288,7 @@ fn main() {
     let viewer = match ViewerWindow::create(APP_DISPLAY_NAME, viewer_size, viewer_position, handler) {
         Ok(v) => v,
         Err(e) => {
-            report_error(&format!("ビューアのウィンドウを作れないため、終了します。\n\n{e}"));
+            report_error(&format!("ビューアのウィンドウを作成できないため、終了します。\n\n{e}"));
             std::process::exit(1);
         }
     };
@@ -352,7 +352,7 @@ fn main() {
         ) {
             Ok(w) => w,
             Err(e) => {
-                report_error(&format!("クリップボードの監視を始められないため、終了します。\n\n{e}"));
+                report_error(&format!("クリップボードの監視を開始できないため、終了します。\n\n{e}"));
                 std::process::exit(1);
             }
         }
@@ -366,7 +366,7 @@ fn main() {
         match native::actions::spawn(core.clone(), Arc::clone(&config), watcher.port(), failures.clone(), request_rx) {
             Ok(_detached) => app.attach_actions(request_tx, failures.clone()),
             Err(e) => report_error(&format!(
-                "ビューアの操作（送る・変換・ピン留めなど）のスレッドを作れないため、これらの操作は使えません。\n\n{e}"
+                "ビューアの操作（送る・変換・ピン留めなど）のスレッドを作成できないため、これらの操作は使えません。\n\n{e}"
             )),
         }
     }
@@ -385,7 +385,7 @@ fn main() {
         match tray::Tray::spawn(watcher.watch_state(), tray_tx, move || waker.wake()) {
             Ok(t) => Some(t),
             Err(e) => {
-                report_error(&format!("トレイアイコンを作れないため、トレイなしで続けます。\n\n{e}"));
+                report_error(&format!("トレイアイコンを作成できないため、トレイなしで続行します。\n\n{e}"));
                 None
             }
         }
@@ -403,7 +403,7 @@ fn main() {
     ) {
         Ok(h) => Some(h),
         Err(e) => {
-            report_error(&format!("ホットキーを使えないため、ホットキーなしで続けます。\n\n{e}"));
+            report_error(&format!("ホットキーを使えないため、ホットキーなしで続行します。\n\n{e}"));
             None
         }
     };
@@ -521,12 +521,12 @@ mod tests {
         let e = Config::load(&path).unwrap_err();
         let message = config_load_failure_message(&path, &e);
         assert!(
-            message.starts_with("設定ファイルを読み込めないため、起動をやめます。履歴は変えていません。"),
+            message.starts_with("設定ファイルを読み込めないため、起動を中止します。履歴は変更していません。"),
             "{message}"
         );
         assert!(message.contains(&path.display().to_string()), "{message}");
         assert!(message.contains("1 行目"), "書式の誤りの位置が無い: {message}");
-        assert!(message.contains("名前を変えてから（既定の設定で起動します）"), "{message}");
+        assert!(message.contains("名前を変更した場合は、既定の設定で起動します"), "{message}");
     }
 
     #[test]

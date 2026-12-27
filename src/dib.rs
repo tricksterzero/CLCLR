@@ -331,10 +331,10 @@ pub const WEBP_HEADER_LEN: usize = 25;
 /// 抑えられない。
 pub fn webp_header_dimensions(head: &[u8], len: u64) -> Result<(u32, u32)> {
     if head.len() < WEBP_HEADER_LEN {
-        return Err(DibError::Invalid("WebP の見出しに満たない長さ"));
+        return Err(DibError::Invalid("WebP のヘッダに満たない長さ"));
     }
     if &head[0..4] != b"RIFF" || &head[8..12] != b"WEBP" {
-        return Err(DibError::Invalid("WebP の見出しが無い"));
+        return Err(DibError::Invalid("WebP のヘッダが無い"));
     }
     if &head[12..16] != b"VP8L" {
         return Err(DibError::Unsupported("可逆圧縮だけの単純な形の WebP ではない"));
@@ -344,7 +344,7 @@ pub fn webp_header_dimensions(head: &[u8], len: u64) -> Result<(u32, u32)> {
         return Err(DibError::Unsupported("VP8L のほかにチャンクがあるか、長さが合わない"));
     }
     if head[20] != 0x2F {
-        return Err(DibError::Invalid("VP8L の見出しのシグネチャ（0x2F）が無い"));
+        return Err(DibError::Invalid("VP8L のヘッダのシグネチャ（0x2F）が無い"));
     }
     let bits = u32_le(head, 21);
     if bits >> 29 != 0 {
@@ -370,7 +370,7 @@ fn open_webp(webp: &[u8]) -> Result<WebPDecoder<Cursor<&[u8]>>> {
     let dims = webp_dimensions(webp)?;
     let decoder = WebPDecoder::new(Cursor::new(webp))?;
     if decoder.dimensions() != dims {
-        return Err(DibError::Invalid("WebP の見出しの寸法が食い違っている"));
+        return Err(DibError::Invalid("WebP のヘッダの寸法が食い違っている"));
     }
     Ok(decoder)
 }
@@ -388,7 +388,7 @@ struct DecodedWebp {
 fn decode_webp(webp: &[u8]) -> Result<DecodedWebp> {
     let mut decoder = open_webp(webp)?;
     let (width, height) = decoder.dimensions();
-    let size = decoder.output_buffer_size().ok_or(DibError::Invalid("WebP画像が大きすぎる"))?;
+    let size = decoder.output_buffer_size().ok_or(DibError::Invalid("WebP の画像が大きすぎる"))?;
     let mut pixels = vec![0u8; size];
     decoder.read_image(&mut pixels)?;
     Ok(DecodedWebp { width, height, pixels, has_alpha: decoder.has_alpha() })

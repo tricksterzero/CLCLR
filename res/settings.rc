@@ -25,7 +25,7 @@ BEGIN
     AUTOCHECKBOX "起動時にビューアを表示しない（トレイ常駐で開始）(&H)", IDC_GEN_START_HIDDEN, 19, 22, 254, 10, WS_TABSTOP
     LTEXT "（次の起動から有効）", -1, 31, 34, 242, 8
     AUTOCHECKBOX "ビューアの操作の失敗を知らせる(&N)", IDC_GEN_NOTIFY, 7, 49, 266, 10, WS_TABSTOP
-    AUTOCHECKBOX "起動時に保存先のフォルダの権限を確かめる(&P)", IDC_GEN_FOLDER_CHECK, 7, 64, 266, 10, WS_TABSTOP
+    AUTOCHECKBOX "起動時に保存先のフォルダの権限を確認する(&P)", IDC_GEN_FOLDER_CHECK, 7, 64, 266, 10, WS_TABSTOP
     LTEXT "（ほかのアカウントから履歴を読み書きできる設定なら知らせる。次の起動から有効）", -1, 19, 76, 254, 8
     AUTOCHECKBOX "メモリを多めに使って表示を速くする(&M)", IDC_GEN_MEMORY_SPEED, 7, 91, 266, 10, WS_TABSTOP
     LTEXT "（サムネイルの縮小画像をメモリに残す）", -1, 19, 103, 254, 8
@@ -40,7 +40,7 @@ FONT 9, "Yu Gothic UI", 400, 0, 0x80
 BEGIN
     AUTOCHECKBOX "クリップボードを監視する(&W)", IDC_GEN_WATCH, 7, 7, 266, 10, WS_TABSTOP
     AUTOCHECKBOX "起動時にクリップボードを同期する(&S)", IDC_GEN_SYNC, 7, 22, 266, 10, WS_TABSTOP
-    LTEXT "（空なら最新の履歴を戻し、データがあれば取り込む）", -1, 19, 34, 254, 8
+    LTEXT "（空なら最新の履歴を復元し、データがあれば取り込む）", -1, 19, 34, 254, 8
     LTEXT "重複チェック(&D)", -1, 7, 51, 116, 8
     COMBOBOX IDC_HIS_OVERLAP, 126, 49, 100, 60, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
     LTEXT "追加までの遅延（ミリ秒）(&Y)", -1, 7, 67, 116, 8

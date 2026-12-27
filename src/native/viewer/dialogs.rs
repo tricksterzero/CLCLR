@@ -204,7 +204,7 @@ pub fn show_clean_result(hwnd: HWND, result: &CleanResult) {
 pub enum FolderChoice {
     /// 「このまま使う」・×・Esc・隠す・終了の要求で閉じた（次の起動でまた確かめる）
     Continue,
-    /// 「今後は確かめない」
+    /// 「今後は確認しない」
     StopChecking,
     /// 出せなかった（メニュー・ほかのダイアログの表示中など。呼び出し側は後で出し直す）
     NotShown,
@@ -227,7 +227,7 @@ pub fn show_folder_report(hwnd: HWND, report: &FolderReport) -> FolderChoice {
     let details = HSTRING::from(details);
     let buttons = [
         TASKDIALOG_BUTTON { nButtonID: FOLDER_CONTINUE, pszButtonText: w!("このまま使う") },
-        TASKDIALOG_BUTTON { nButtonID: FOLDER_STOP_CHECKING, pszButtonText: w!("今後は確かめない") },
+        TASKDIALOG_BUTTON { nButtonID: FOLDER_STOP_CHECKING, pszButtonText: w!("今後は確認しない") },
     ];
     let config = TASKDIALOGCONFIG {
         pszWindowTitle: w!("保存先のフォルダの権限"),
@@ -236,7 +236,7 @@ pub fn show_folder_report(hwnd: HWND, report: &FolderReport) -> FolderChoice {
         pszContent: PCWSTR(content.as_ptr()),
         pszExpandedInformation: optional_text(&details),
         pszFooter: w!(
-            "拒否の設定を含めた実際のアクセスまでは確かめていません。この確認は「設定」の「全般」で止められます。"
+            "拒否の設定を含めた実際のアクセスまでは確認していません。この確認は「設定」の「全般」でオフにできます。"
         ),
         cButtons: buttons.len() as u32,
         pButtons: buttons.as_ptr(),
@@ -262,7 +262,7 @@ pub(super) fn folder_finding_effects(report: &FolderReport) -> Vec<&'static str>
     const EXE: &str = "CLCLR.exe を差し替える";
     // 引き継がれる許可は読み取りだけのことも、書き込みだけのこともある（Concern::Inherit は両方をまとめる）
     const INHERIT: &str = "中に新しく作られるファイルを読むか書き換える";
-    const PERMISSIONS: &str = "権限を変える";
+    const PERMISSIONS: &str = "権限を変更する";
     let mut found = Vec::new();
     for f in report.findings.iter().filter(|f| !f.ancestor) {
         // 保存先のフォルダの直下の .exe は、確かめた CLCLR.exe だけ（ほかの .exe は確かめない）
@@ -293,7 +293,7 @@ pub(super) fn folder_finding_effects(report: &FolderReport) -> Vec<&'static str>
 /// 保存先のフォルダの権限の警告の本文と「詳細」。
 pub(crate) fn folder_report_text(report: &FolderReport) -> (String, String) {
     let mut content = format!(
-        "CLCLR は、コピーした内容の履歴を、暗号化せずに次のフォルダへ保存しています。\n{}\n",
+        "CLCLR はコピーした内容の履歴を、暗号化せずに次のフォルダへ保存しています。\n{}\n",
         report.dir.display()
     );
     let can = folder_finding_effects(report);
@@ -302,14 +302,14 @@ pub(crate) fn folder_report_text(report: &FolderReport) -> (String, String) {
     }
     if report.findings.iter().any(|f| f.ancestor) {
         content.push_str(
-            "\n親のフォルダが、ほかのアカウントから削除・改名か権限の変更をできる設定になっています（フォルダごと差し替えられるおそれがあります。できることは「詳細」にあります）。",
+            "\n親のフォルダは、ほかのアカウントが削除・改名や権限の変更をできる設定になっています（フォルダごと差し替えられるおそれがあります。内容は「詳細」を見てください）。",
         );
     }
     if !report.unverified.is_empty() {
-        content.push_str("\n権限を確かめられないところがあります。");
+        content.push_str("\n権限を確認できない項目があります。");
     }
     content.push_str(
-        "\n\nCLCLR を終了してから、自分のユーザーフォルダの中（例: %LOCALAPPDATA%\\Programs\\CLCLR）へフォルダごと移すことをお勧めします。\
+        "\n\nCLCLR を終了してから、自分のユーザーフォルダの中（例: %LOCALAPPDATA%\\Programs\\CLCLR）へフォルダごと移動することをお勧めします。\
          手順は README の「置き場所と権限」を見てください。",
     );
 
@@ -322,14 +322,14 @@ pub(crate) fn folder_report_text(report: &FolderReport) -> (String, String) {
                 format!("中に作るファイル・フォルダで、{} に読み取りか書き込みが許可されます", names(&f.sids))
             }
             Concern::Replace => format!("{} が、このフォルダかその中の項目を削除・改名できます", names(&f.sids)),
-            Concern::Permissions => format!("{} が権限・所有者を変えられます", names(&f.sids)),
-            Concern::Owner => format!("所有者が {} です（所有者は権限を変えられます）", names(&f.sids)),
+            Concern::Permissions => format!("{} が権限・所有者を変更できます", names(&f.sids)),
+            Concern::Owner => format!("所有者が {} です（所有者は権限を変更できます）", names(&f.sids)),
             Concern::NullDacl => "権限の設定が無く、誰でもすべての操作ができます".to_string(),
         };
         format!("{}: {what}", f.path.display())
     });
     let unverified = report.unverified.iter().map(|u| match u {
-        Unverified::Remote => "ネットワーク上のフォルダなので、権限を確かめられません".to_string(),
+        Unverified::Remote => "ネットワーク上のフォルダなので、権限を確認できません".to_string(),
         Unverified::NoAcl => {
             "このドライブ（FAT・exFAT など）は権限を設定できないため、誰でも読み書きできます".to_string()
         }
@@ -340,7 +340,7 @@ pub(crate) fn folder_report_text(report: &FolderReport) -> (String, String) {
             )
         }
         Unverified::Link(path) => {
-            format!("{}: リンク（ジャンクション・シンボリックリンクなど）なので、確かめていません", path.display())
+            format!("{}: リンク（ジャンクション・シンボリックリンクなど）なので、確認していません", path.display())
         }
         Unverified::Unreadable { path, error } => format!("{}: 権限を読めません（{error}）", path.display()),
         Unverified::UnknownAce(path) => format!("{}: 解釈できない種類の権限の設定があります", path.display()),
@@ -350,7 +350,7 @@ pub(crate) fn folder_report_text(report: &FolderReport) -> (String, String) {
         details.push(list_names("見つかったこと", findings));
     }
     if !report.unverified.is_empty() {
-        details.push(list_names("確かめられなかったこと", unverified));
+        details.push(list_names("確認できなかったこと", unverified));
     }
     (content, details.join("\n"))
 }
@@ -382,7 +382,7 @@ pub(super) fn data_report_text(report: &DataReport) -> (String, String) {
     let ignored = if report.ignored.is_empty() {
         String::new()
     } else {
-        format!("\n対象外のファイル: {} 件（CLCLR のファイルの形でないため、消しません）", report.ignored.len())
+        format!("\n対象外のファイル: {} 件（このチェックでは削除しません）", report.ignored.len())
     };
     let content = if report.is_clean() {
         format!(
@@ -393,7 +393,7 @@ pub(super) fn data_report_text(report: &DataReport) -> (String, String) {
         format!(
             "次のものが見つかりました。削除しますか？\n\n\
              参照されないファイル: {} 件（{}）\n\
-             データが欠けた項目: 履歴 {} 件・ピン留め {} 件（一覧から消します）\n\
+             データが欠けた項目: 履歴 {} 件・ピン留め {} 件（一覧から削除します）\n\
              書き込みの途中で残った一時ファイル: {} 件（{}）{ignored}\n\n\
              （ファイルの有無と参照だけを調べました。ファイルの中身の破損は調べていません）",
             report.orphans.len(),
@@ -427,27 +427,27 @@ pub(super) fn data_report_text(report: &DataReport) -> (String, String) {
     (content, details.join("\n"))
 }
 
-/// 削除の結果の本文と「詳細」（消せなかったもの）。
+/// 削除の結果の本文と「詳細」（削除できなかったもの）。
 pub(super) fn clean_result_text(result: &CleanResult) -> (String, String) {
     let mut content = format!(
-        "削除しました。\n\nファイル: {} 件（{}）\n一覧から消した項目: {} 件",
+        "削除しました。\n\nファイル: {} 件（{}）\n一覧から削除した項目: {} 件",
         result.files_removed,
         readable_bytes(result.bytes_removed),
         result.items_removed
     );
     if result.interrupted {
-        content.push_str("\n\n終了するため、途中でやめました。");
+        content.push_str("\n\n終了するため、途中で中止しました。");
     }
     if let Some(e) = &result.index_error {
-        content.push_str(&format!("\n\n履歴のファイルを書き直せませんでした（あとで書き直します）: {e}"));
+        content.push_str(&format!("\n\n履歴のファイルを保存できませんでした（後で保存し直します）: {e}"));
     }
     if !result.failures.is_empty() {
-        content.push_str(&format!("\n\n消せなかったものが {} 件あります（詳細）。", result.failures.len()));
+        content.push_str(&format!("\n\n削除できなかったものが {} 件あります（詳細）。", result.failures.len()));
     }
     let details = if result.failures.is_empty() {
         String::new()
     } else {
-        list_names("消せなかったもの", result.failures.iter().cloned())
+        list_names("削除できなかったもの", result.failures.iter().cloned())
     };
     (content, details)
 }

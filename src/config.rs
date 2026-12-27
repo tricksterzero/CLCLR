@@ -575,7 +575,7 @@ impl Config {
                 issues.push(ConfigIssue {
                     field,
                     row: None,
-                    message: format!("「{label}」は {min} から {max} の範囲で入力してください（今の値は {value}）"),
+                    message: format!("「{label}」は {min} から {max} の範囲で入力してください（現在の値は {value}）"),
                 });
             }
         };

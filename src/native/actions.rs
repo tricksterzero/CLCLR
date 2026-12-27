@@ -209,7 +209,7 @@ impl Effects for SystemEffects {
             .name("clclr-shell".to_string())
             .spawn(move || shell_thread_body(&path, action.failure_kind(), slot, &sink, open))
             .map(drop)
-            .map_err(|e| format!("起動用のスレッドを作れません（{e}）"))
+            .map_err(|e| format!("起動用のスレッドを作成できません（{e}）"))
     }
 }
 
@@ -294,14 +294,14 @@ pub fn external_open_dir() -> PathBuf {
 
 /// `dir` に `{id}-{uuid}.{extension}` を新しく作って書く。既存のファイルは変えない（`create_new`）。
 fn write_new_file(dir: &Path, id: Uuid, extension: &str, data: &[u8]) -> Result<PathBuf, String> {
-    std::fs::create_dir_all(dir).map_err(|e| format!("一時フォルダを作れません（{e}）"))?;
+    std::fs::create_dir_all(dir).map_err(|e| format!("一時フォルダを作成できません（{e}）"))?;
     let path = dir.join(format!("{id}-{}.{extension}", Uuid::new_v4()));
     let mut file = std::fs::OpenOptions::new()
         .write(true)
         .create_new(true)
         .open(&path)
-        .map_err(|e| format!("一時ファイルを作れません（{e}）"))?;
-    file.write_all(data).map_err(|e| format!("一時ファイルへ書けません（{e}）"))?;
+        .map_err(|e| format!("一時ファイルを作成できません（{e}）"))?;
+    file.write_all(data).map_err(|e| format!("一時ファイルへ書き込めません（{e}）"))?;
     Ok(path)
 }
 
@@ -330,7 +330,7 @@ impl From<OpError> for Stop {
     fn from(e: OpError) -> Self {
         match e {
             OpError::Closing => Self::Closing,
-            OpError::IndexNotSaved(e) => Self::IndexNotSaved(format!("項目は消しました。あとで書き直します（{e}）")),
+            OpError::IndexNotSaved(e) => Self::IndexNotSaved(format!("項目は削除しました。後で保存し直します（{e}）")),
             e => Self::Failed(e.to_string()),
         }
     }
@@ -1084,7 +1084,7 @@ mod tests {
         assert_eq!(failures[0].kind, ActionKind::SaveHistory);
         assert!(failures[0].kind.always_notified(), "操作の失敗の設定で隠れる");
         let text = failures[0].to_string();
-        assert!(text.starts_with("履歴のファイルを保存できませんでした: 項目は消しました。"), "{text}");
+        assert!(text.starts_with("履歴のファイルを保存できませんでした: 項目は削除しました。"), "{text}");
         h.handle(Action::ClearHistory);
         assert!(h.core.read(|s| s.history().is_empty()).unwrap());
         assert_eq!(h.wakes(), 2);

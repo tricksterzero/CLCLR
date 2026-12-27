@@ -109,7 +109,9 @@ fn to_win32(hotkey: &Hotkey) -> Result<Option<(HOT_KEY_MODIFIERS, u32)>, String>
             "ctrl" => MOD_CONTROL,
             "shift" => MOD_SHIFT,
             "win" => MOD_WIN,
-            _ => return Err(format!("修飾キー「{m}」は使えません。alt・ctrl・shift・win のどれかにしてください")),
+            _ => {
+                return Err(format!("修飾キー「{m}」は使えません。alt・ctrl・shift・win のいずれかを指定してください"));
+            }
         };
     }
     if hotkey.key.is_empty() {
@@ -200,7 +202,7 @@ impl HookThread {
                 }
                 let _ = UnhookWindowsHookEx(hook);
             })
-            .map_err(|e| format!("キーフックのスレッドを作れません: {e}"))?;
+            .map_err(|e| format!("キーフックのスレッドを作成できません: {e}"))?;
         match rx.recv() {
             Ok(Ok(thread_id)) => Ok(Self { thread_id, handle: Some(handle) }),
             Ok(Err(e)) => {
@@ -209,7 +211,7 @@ impl HookThread {
             }
             Err(_) => {
                 let _ = handle.join();
-                Err("キーフックのスレッドが途中で終わりました".to_string())
+                Err("キーフックのスレッドが途中で終了しました".to_string())
             }
         }
     }
@@ -891,7 +893,10 @@ fn register_from_config(hwnd: HWND, config: &Arc<RwLock<Config>>) -> Option<Stri
         Err(reason) => return Some(format!("ホットキー {} を登録できません（{reason}）", hotkey_label(&hotkey))),
     };
     unsafe { RegisterHotKey(Some(hwnd), HOTKEY_ID_POPUP, modifiers, vk) }.err().map(|e| {
-        format!("ホットキー {} を登録できません（他のアプリが使っている可能性があります）: {e}", hotkey_label(&hotkey))
+        format!(
+            "ホットキー {} を登録できません（ほかのアプリが使っている可能性があります）: {e}",
+            hotkey_label(&hotkey)
+        )
     })
 }
 

@@ -69,24 +69,24 @@ impl fmt::Display for OpError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Closing => write!(f, "受け付けが閉じています（終了中）"),
-            Self::Poisoned => write!(f, "前の操作が途中で失敗したため、変更と保存を止めています"),
+            Self::Poisoned => write!(f, "前の操作が途中で失敗したため、変更と保存を停止しています"),
             Self::NotFound => write!(f, "項目が見つかりません"),
             Self::TargetNotFound => write!(f, "フォルダが見つかりません"),
             Self::InvalidName => write!(f, "フォルダの名前が空です"),
             Self::DuplicateName => write!(f, "同じ場所に同じ名前のフォルダがあります"),
-            Self::IntoItself => write!(f, "フォルダを、そのフォルダ自身やその中へは移せません"),
+            Self::IntoItself => write!(f, "フォルダを、そのフォルダ自身やその中へは移動できません"),
             Self::Empty => write!(f, "項目に形式がありません"),
             Self::TimedOut => write!(f, "処理中の操作が終わらないため、保存しませんでした"),
-            Self::Unsaved(n) => write!(f, "履歴の一覧（history.toml）から {n} 件を消せていません"),
+            Self::Unsaved(n) => write!(f, "履歴の一覧（history.toml）から {n} 件を削除できていません"),
             Self::IndexNotSaved(e) => {
-                write!(f, "履歴のファイルへ書けませんでした（項目は消しました。あとで書き直します）: {e}")
+                write!(f, "履歴のファイルを保存できませんでした（項目は削除しました。後で保存し直します）: {e}")
             }
             Self::CapturedIndexNotSaved(e) => {
-                write!(f, "履歴のファイルへ書けませんでした（項目は履歴に入っています。あとで書き直します）: {e}")
+                write!(f, "履歴のファイルを保存できませんでした（項目は履歴に入っています。後で保存し直します）: {e}")
             }
             Self::DataChanged => write!(
                 f,
-                "データフォルダのファイル（history.toml・pinned.toml）が実行中に変わっているため、何も消していません。\
+                "データフォルダのファイル（history.toml・pinned.toml）が実行中に変更されているため、何も削除していません。\
                  CLCLR を再起動してからやり直してください"
             ),
             Self::Storage(e) => write!(f, "{e}"),
@@ -664,7 +664,7 @@ impl Core {
                         store::collect_item_metas(&node, &mut removed_pinned);
                     }
                     Err(e) => result.failures.push(format!(
-                        "pinned.toml を書けないため、ピン留めの「{}」を消していません: {e}",
+                        "pinned.toml を保存できないため、ピン留めの「{}」を削除していません: {e}",
                         target.label
                     )),
                 }

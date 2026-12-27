@@ -93,7 +93,7 @@ impl fmt::Display for StorageError {
             Self::InvalidTimestamp => write!(f, "保存されている日時が正しくありません"),
             Self::PinnedTreeCorrupt => write!(
                 f,
-                "pinned.toml のフォルダのつながりが壊れています（親が見つからない、または循環している項目があります）"
+                "pinned.toml のフォルダの親子関係が壊れています（親が見つからない、または循環している項目があります）"
             ),
             Self::UnsupportedSchema { file, found } => write!(
                 f,
@@ -105,7 +105,7 @@ impl fmt::Display for StorageError {
             }
             Self::ImageTooLarge { width, height } => write!(
                 f,
-                "画像が大きすぎるため、元に戻せません（{width} × {height}。戻せるのは、画素1つを4バイトとして {} MiB まで）",
+                "画像が大きすぎるため、復元できません（{width} × {height}。復元できるのは、画素1つを4バイトとして {} MiB まで）",
                 MAX_RESTORE_RGBA / (1024 * 1024)
             ),
         }

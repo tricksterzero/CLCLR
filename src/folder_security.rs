@@ -604,7 +604,7 @@ pub fn check(dir: &Path, exe_name: &OsStr) -> FolderReport {
     let trusted = match current_user_sid() {
         Ok(sid) => Trusted::new(sid),
         Err(e) => {
-            report.unverified.push(unreadable(format!("自分のアカウントを確かめられません（{e}）")));
+            report.unverified.push(unreadable(format!("自分のアカウントを確認できません（{e}）")));
             return report;
         }
     };
