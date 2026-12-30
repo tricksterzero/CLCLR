@@ -459,7 +459,7 @@ impl<E: Effects> Worker<E> {
     /// 失敗として知らせる（`Action::kind`）。
     fn trim(&self) -> Result<(), Stop> {
         self.wake_on_success(self.core.trim().map_err(|e| match Stop::from(e) {
-            Stop::Failed(message) => Stop::Failed(format!("保持件数の切り詰め: {message}")),
+            Stop::Failed(message) => Stop::Failed(format!("設定した件数を超えた履歴を削除できません: {message}")),
             stop => stop,
         }))
     }

@@ -245,7 +245,7 @@ const ENABLERS: [Enabler; 6] = [
     Enabler {
         page: PAGE_TEXT,
         check: IDC_TX_DATE,
-        label: "ピン留めを送るときに %d/%t を日時に置き換える",
+        label: "%d を日付に、%t を時刻に置き換える",
         targets: &[IDC_TX_DATE_FMT, IDC_TX_TIME_FMT],
     },
 ];
@@ -272,7 +272,7 @@ const MENU_POSITIONS: [(MenuPosition, &str); 3] = [
 /// ホットキーの修飾キー（設定の文字と、チェックボックス）。読み戻すときはこの順。
 const MODIFIERS: [(&str, i32); 4] =
     [("ctrl", IDC_HK_CTRL), ("shift", IDC_HK_SHIFT), ("alt", IDC_HK_ALT), ("win", IDC_HK_WIN)];
-const ACTIONS: [(FilterAction, &str); 2] = [(FilterAction::Add, "取り込む"), (FilterAction::Ignore, "無視")];
+const ACTIONS: [(FilterAction, &str); 2] = [(FilterAction::Add, "取り込む"), (FilterAction::Ignore, "取り込まない")];
 
 /// 履歴の保存の仕方。設定は `history.save_on_change`・`save_on_exit` の2つの真偽値だが、動きは3通り:
 /// `save_on_change` が真なら `save_on_exit` によらず変更のたびに書き、終了時にも書く（`ops.rs` の
@@ -2822,7 +2822,10 @@ mod tests {
                 limit_text: "2048".into()
             }
         );
-        assert_eq!((0..4).map(|s| cell(list, 3, s)).collect::<Vec<_>>(), ["HTML Format", "無視", "しない", "2048"]);
+        assert_eq!(
+            (0..4).map(|s| cell(list, 3, s)).collect::<Vec<_>>(),
+            ["HTML Format", "取り込まない", "しない", "2048"]
+        );
         assert_eq!(get_text(page, IDC_FMT_LIMIT_SIZE), "= 2.0 KB");
 
         // 真ん中の行を消すと、同じ位置（元の3行目）が選ばれ、フォーカスは一覧へ

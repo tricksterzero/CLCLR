@@ -1891,7 +1891,7 @@ fn folder_report_text_separates_folder_ancestor_and_unverified() {
     let (content, details) = folder_report_text(&report);
     assert!(content.contains(r"C:\Tools\CLCLR"), "{content}");
     // 読めるだけなら、書き換え・差し替えとは書かない
-    assert!(content.contains("ほかのアカウントが、履歴を読むことのできる設定になっています。"), "{content}");
+    assert!(content.contains("ほかのアカウントが次の操作をできる設定になっています: 履歴を読む\n"), "{content}");
     assert!(!content.contains("書き換え") && !content.contains("差し替え"), "{content}");
     assert!(!content.contains("親のフォルダ"), "{content}");
     assert!(!content.contains("権限を確認できない"), "{content}");
@@ -1912,7 +1912,7 @@ fn folder_report_text_separates_folder_ancestor_and_unverified() {
         ..FolderReport::default()
     };
     let (content, details) = folder_report_text(&report);
-    assert!(!content.contains("ほかのアカウントが、"), "{content}");
+    assert!(!content.contains("次の操作をできる設定"), "{content}");
     assert!(content.contains("親のフォルダは") && content.contains("権限を確認できない項目"), "{content}");
     assert!(details.contains("見つかったこと:") && details.contains("確認できなかったこと:"), "{details}");
     assert!(details.contains(r"C:\Tools\CLCLR\blobs: リンク"), "{details}");
@@ -1934,12 +1934,15 @@ fn folder_report_text_lists_only_found_effects() {
         folder_report_text(&report).0
     };
     let exe_only = effects(vec![finding(dir.join("CLCLR.exe"), Concern::Write)]);
-    assert!(exe_only.contains("ほかのアカウントが、CLCLR.exe を差し替えることのできる設定"), "{exe_only}");
+    assert!(
+        exe_only.contains("ほかのアカウントが次の操作をできる設定になっています: CLCLR.exe を差し替える\n"),
+        "{exe_only}"
+    );
     assert!(!exe_only.contains("履歴を読む") && !exe_only.contains("履歴を書き換え"), "{exe_only}");
     let folder = effects(vec![finding(dir.clone(), Concern::Write), finding(dir.join("blobs"), Concern::Permissions)]);
     assert!(
         folder.contains(
-            "ほかのアカウントが、履歴を書き換え・削除する、CLCLR.exe を差し替える、権限を変更することのできる設定"
+            "ほかのアカウントが次の操作をできる設定になっています: 履歴を書き換え・削除する、CLCLR.exe を差し替える、権限を変更する\n"
         ),
         "{folder}"
     );
@@ -1949,7 +1952,7 @@ fn folder_report_text_lists_only_found_effects() {
     ]);
     assert!(
         blob.contains(
-            "ほかのアカウントが、履歴を書き換え・削除する、中に新しく作られるファイルを読むか書き換えることのできる設定"
+            "ほかのアカウントが次の操作をできる設定になっています: 履歴を書き換え・削除する、中に新しく作られるファイルを読むか書き換える\n"
         ),
         "{blob}"
     );

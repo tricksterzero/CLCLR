@@ -81,7 +81,12 @@ fn track_dialog<R>(hwnd: HWND, ctx: &WindowCtx, kind: DialogKind, open: impl FnO
 /// 選んだときだけ true。表示中に隠す・終了の要求が来たら `cancel_modal` がキャンセルで閉じる。
 /// メニュー・ほかのダイアログの表示中は出さない（false）。
 pub(super) fn confirm_clear_history(hwnd: HWND, ctx: &WindowCtx) -> bool {
-    confirm_delete(hwnd, ctx, "履歴のクリア", "すべての履歴を削除します。よろしいですか？")
+    confirm_delete(
+        hwnd,
+        ctx,
+        "履歴のクリア",
+        "すべての履歴を削除しますか？\n削除した履歴は元に戻せません。ピン留めは残ります。",
+    )
 }
 
 /// 削除の確認（「削除」「キャンセル」。既定はキャンセル）。「削除」を選んだときだけ true。表示中の
@@ -298,7 +303,7 @@ pub(crate) fn folder_report_text(report: &FolderReport) -> (String, String) {
     );
     let can = folder_finding_effects(report);
     if !can.is_empty() {
-        content.push_str(&format!("\nほかのアカウントが、{}ことのできる設定になっています。", can.join("、")));
+        content.push_str(&format!("\nほかのアカウントが次の操作をできる設定になっています: {}", can.join("、")));
     }
     if report.findings.iter().any(|f| f.ancestor) {
         content.push_str(

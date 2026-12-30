@@ -773,7 +773,7 @@ impl App {
                 .unwrap_or_default()
         };
         if effects.trim && !self.try_request(Action::Trim) {
-            failures.push("保持件数の切り詰めを依頼できません（次の起動で切り詰めます）".to_string());
+            failures.push("設定した件数を超えた履歴を削除できません（次の起動で削除します）".to_string());
         }
         self.settings_test_point("before_tray_create");
         if self.exiting.get() {
@@ -2671,7 +2671,7 @@ mod tests {
         draft.history.max = base.history.max + 1;
         let failures = app.apply_settings(HWND::default(), &base, &draft).unwrap();
         assert_eq!(failures.len(), 1, "{failures:?}");
-        assert!(failures[0].contains("切り詰め"), "{failures:?}");
+        assert!(failures[0].contains("設定した件数を超えた履歴"), "{failures:?}");
         assert_eq!(pending_kinds(), [ActionKind::ApplySettings]);
 
         *app.actions.borrow_mut() = actions;

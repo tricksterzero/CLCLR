@@ -383,11 +383,11 @@ fn count_nodes(nodes: &[PinnedNode]) -> (usize, usize) {
 pub fn delete_folder_message(title: &str, items: usize, folders: usize) -> String {
     let inside = match (items, folders) {
         (0, 0) => String::new(),
-        (i, 0) => format!("中にある項目 {i} 件も削除されます。"),
-        (0, f) => format!("中にあるフォルダ {f} 個も削除されます。"),
-        (i, f) => format!("中にある項目 {i} 件とフォルダ {f} 個も削除されます。"),
+        (i, 0) => format!("\n中にある項目 {i} 件も削除され、元に戻せません。"),
+        (0, f) => format!("\n中にあるフォルダ {f} 個も削除され、元に戻せません。"),
+        (i, f) => format!("\n中にある項目 {i} 件とフォルダ {f} 個も削除され、元に戻せません。"),
     };
-    format!("フォルダ「{title}」を削除します。{inside}よろしいですか？")
+    format!("フォルダ「{title}」を削除しますか？{inside}")
 }
 
 /// ツリーの「履歴」の表示名（件数はビューアが添える）。
@@ -810,18 +810,18 @@ mod tests {
 
     #[test]
     fn delete_folder_message_mentions_contents_only_when_present() {
-        assert_eq!(delete_folder_message("A", 0, 0), "フォルダ「A」を削除します。よろしいですか？");
+        assert_eq!(delete_folder_message("A", 0, 0), "フォルダ「A」を削除しますか？");
         assert_eq!(
             delete_folder_message("A", 3, 0),
-            "フォルダ「A」を削除します。中にある項目 3 件も削除されます。よろしいですか？"
+            "フォルダ「A」を削除しますか？\n中にある項目 3 件も削除され、元に戻せません。"
         );
         assert_eq!(
             delete_folder_message("A", 0, 2),
-            "フォルダ「A」を削除します。中にあるフォルダ 2 個も削除されます。よろしいですか？"
+            "フォルダ「A」を削除しますか？\n中にあるフォルダ 2 個も削除され、元に戻せません。"
         );
         assert_eq!(
             delete_folder_message("A", 3, 2),
-            "フォルダ「A」を削除します。中にある項目 3 件とフォルダ 2 個も削除されます。よろしいですか？"
+            "フォルダ「A」を削除しますか？\n中にある項目 3 件とフォルダ 2 個も削除され、元に戻せません。"
         );
     }
 

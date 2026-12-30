@@ -97,7 +97,7 @@ impl fmt::Display for StorageError {
             ),
             Self::UnsupportedSchema { file, found } => write!(
                 f,
-                "{file} はこのバージョンより新しい形式で保存されています（形式のバージョン {found}、このバージョンが読めるのは \
+                "{file} はこのバージョンより新しい形式で保存されています（形式のバージョン {found}、このバージョンで読み込めるのは \
                  {SCHEMA_VERSION} まで）。新しいバージョンの CLCLR で開いてください"
             ),
             Self::MissingFormat { format_name } => {
@@ -1417,7 +1417,7 @@ size = 4
         assert_eq!(
             StorageError::UnsupportedSchema { file: "history.toml", found: SCHEMA_VERSION + 1 }.to_string(),
             format!(
-                "history.toml はこのバージョンより新しい形式で保存されています（形式のバージョン {}、このバージョンが読めるのは {} まで）。\
+                "history.toml はこのバージョンより新しい形式で保存されています（形式のバージョン {}、このバージョンで読み込めるのは {} まで）。\
                  新しいバージョンの CLCLR で開いてください",
                 SCHEMA_VERSION + 1,
                 SCHEMA_VERSION

@@ -138,7 +138,7 @@ BEGIN
     EDITTEXT IDC_TX_CLOSE, 110, 55, 90, 12, ES_AUTOHSCROLL | WS_TABSTOP
     AUTOCHECKBOX "改行の除去のときに2行目以降の行頭の空白も除く(&R)", IDC_TX_TRIM, 7, 72, 266, 10, WS_TABSTOP
     LTEXT "ピン留めを送るとき", -1, 7, 92, 266, 8
-    AUTOCHECKBOX "ピン留めを送るときに %d/%t を日時に置き換える(&D)", IDC_TX_DATE, 19, 105, 254, 10, WS_TABSTOP
+    AUTOCHECKBOX "%d を日付に、%t を時刻に置き換える(&D)", IDC_TX_DATE, 19, 105, 254, 10, WS_TABSTOP
     LTEXT "日付書式(&F)", -1, 31, 121, 76, 8
     EDITTEXT IDC_TX_DATE_FMT, 110, 119, 90, 12, ES_AUTOHSCROLL | WS_TABSTOP
     LTEXT "時刻書式(&T)", -1, 31, 137, 76, 8
@@ -188,5 +188,5 @@ BEGIN
     LTEXT "クラス名(&N)", -1, 7, 178, 60, 8
     EDITTEXT IDC_WIN_CLASS, 70, 176, 203, 12, ES_AUTOHSCROLL | WS_TABSTOP
     AUTOCHECKBOX "除外する（取り込まない）(&X)", IDC_WIN_IGNORE, 70, 192, 203, 10, WS_TABSTOP
-    LTEXT "（タイトルは部分一致、クラス名は完全一致。両方が空の行は使えません）", -1, 7, 210, 266, 8
+    LTEXT "（タイトルは部分一致、クラス名は完全一致。どちらかの入力が必要）", -1, 7, 210, 266, 8
 END
