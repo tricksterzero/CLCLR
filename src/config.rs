@@ -57,6 +57,7 @@ pub struct Config {
 #[serde(default)]
 pub struct ToolsConfig {
     pub text: TextToolsConfig,
+    pub url: UrlToolsConfig,
 }
 
 /// テキスト変換ツール（tools/text.rs）の設定。
@@ -93,6 +94,14 @@ impl Default for TextToolsConfig {
             time_format: String::new(),
         }
     }
+}
+
+/// URL を短くする処理（tools/url.rs）の設定。
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct UrlToolsConfig {
+    /// コピーした URL を短くして、クリップボードへ書き戻すか（監視がオンのときだけ）
+    pub clean_on_copy: bool,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -946,6 +955,16 @@ mod tests {
         assert!(!toml::from_str::<Config>(&text).unwrap().general.memory_for_speed);
     }
 
+    /// コピーした URL を短くする設定は、既定でオフ（項目の無い設定ファイルも同じ）。書き出して読み直しても値を保つ。
+    #[test]
+    fn clean_on_copy_defaults_to_false_and_round_trips() {
+        let older: Config = toml::from_str("[tools.text]\nword_break_width = 40\n").unwrap();
+        assert!(!older.tools.url.clean_on_copy);
+        let written: Config = toml::from_str("[tools.url]\nclean_on_copy = true\n").unwrap();
+        assert!(written.tools.url.clean_on_copy);
+        assert!(toml::from_str::<Config>(&toml_text(&written)).unwrap().tools.url.clean_on_copy);
+    }
+
     #[test]
     fn history_grouping_total_sums_visible_and_folder_capacity() {
         let g = HistoryGroupingConfig { visible_items: 10, folders: 5, items_per_folder: 10, ..Default::default() };
@@ -1370,6 +1389,7 @@ mod tests {
         c.hotkey.menu_pinned_first = true;
         c.hotkey.tooltip.max_lines = 3;
         c.tools.text.date_format = "yyyy".to_string();
+        c.tools.url.clean_on_copy = true;
         c.format_filter_default = FilterAction::Add;
         c.format_filters.push(format_filter("X", FilterAction::Ignore, false, 99));
         c.window_filters.push(filter("t", "c", true));

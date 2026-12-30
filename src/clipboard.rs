@@ -2,7 +2,7 @@
 //!
 //! 隠しメッセージ専用ウィンドウで `WM_CLIPBOARDUPDATE` を受信し、
 //! チャネル経由で別スレッド（ワーカー）に通知する。ワーカー側でデバウンス・
-//! ウィンドウフィルタ判定・クリップボードのキャプチャを行う。
+//! ウィンドウフィルタ判定・クリップボードのキャプチャを行う（設定によっては、その前にコピーした URL を短くして書き戻す）。
 //! ウィンドウプロシージャは Win32 API 呼び出しを最小限にとどめ、
 //! 業務ロジック（デバウンス・フィルタ・キャプチャ）は通常の安全な Rust コードに閉じ込める。
 
@@ -16,8 +16,9 @@ use std::time::Duration;
 use windows::Win32::Foundation::{GlobalFree, HANDLE, HGLOBAL, HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::System::DataExchange::{
     AddClipboardFormatListener, CloseClipboard, CountClipboardFormats, EmptyClipboard, EnumClipboardFormats,
-    GetClipboardData, GetClipboardFormatNameW, GetClipboardOwner, GetClipboardSequenceNumber, OpenClipboard,
-    RegisterClipboardFormatW, RemoveClipboardFormatListener, SetClipboardData,
+    GetClipboardData, GetClipboardFormatNameW, GetClipboardOwner, GetClipboardSequenceNumber,
+    IsClipboardFormatAvailable, OpenClipboard, RegisterClipboardFormatW, RemoveClipboardFormatListener,
+    SetClipboardData,
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Memory::{GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalSize, GlobalUnlock};
@@ -86,6 +87,10 @@ const GDI_OBJECT_FORMATS: [u32; 7] = [
 /// `standard_format_name` が名前を返す最後の形式 ID（CF_DIBV5）。標準形式は 1 からここまで。
 const LAST_STANDARD_FORMAT_ID: u32 = 17;
 
+const CF_DIB_ID: u32 = 8;
+const CF_UNICODETEXT_ID: u32 = 13;
+const CF_HDROP_ID: u32 = 15;
+
 fn standard_format_name(id: u32) -> Option<&'static str> {
     Some(match id {
         1 => "CF_TEXT",
@@ -95,14 +100,14 @@ fn standard_format_name(id: u32) -> Option<&'static str> {
         5 => "CF_DIF",
         6 => "CF_TIFF",
         7 => "CF_OEMTEXT",
-        8 => CF_DIB_NAME,
+        CF_DIB_ID => CF_DIB_NAME,
         9 => "CF_PALETTE",
         10 => "CF_PENDATA",
         11 => "CF_RIFF",
         12 => "CF_WAVE",
-        13 => CF_UNICODETEXT_NAME,
+        CF_UNICODETEXT_ID => CF_UNICODETEXT_NAME,
         14 => "CF_ENHMETAFILE",
-        15 => CF_HDROP_NAME,
+        CF_HDROP_ID => CF_HDROP_NAME,
         16 => "CF_LOCALE",
         17 => "CF_DIBV5",
         _ => return None,
@@ -223,6 +228,11 @@ impl ClipboardPort {
     pub(crate) fn open(&self) -> Result<ClipboardGuard> {
         debug_assert!(!self.owner.is_invalid(), "ウィンドウの無い port でクリップボードを開こうとした");
         ClipboardGuard::open(self.owner)
+    }
+
+    /// 今のクリップボードの中身を、この port を使って（CLCLR が）書いたか。
+    fn wrote_current(&self) -> bool {
+        unsafe { GetClipboardOwner() }.is_ok_and(|owner| owner == self.owner)
     }
 
     /// 閉じた後の変更番号を、抑止する番号として記録する（0・閉じられなかったときは記録しない。
@@ -480,6 +490,73 @@ fn read_history_mark(id: u32) -> HistoryMark {
     HistoryMark::from_data(Some(guard.as_slice()))
 }
 
+// --- Shorten copied URL ---
+
+/// クラウドへ同期してよいかのフラグ。書き戻すと落ちるので、付いているコピーは短くしない。
+const CLOUD_MARK: &str = "CanUploadToCloudClipboard";
+/// HTML の書式付きの文章。
+const HTML_FORMAT: &str = "HTML Format";
+
+/// 短くするか調べるテキストの長さの上限（UTF-16 のコード単位。終端を含まない）。
+const MAX_URL_UNITS: usize = 8192;
+
+/// コピーされたテキストが対象のサイトの URL 1つなら、短くしてクリップボードへ書き戻す（`tools::url::clean`）。
+/// 書き戻しは抑止しないので、その変更の通知で、短くした URL が普通のコピーと同じく取り込まれる。
+///
+/// 書き戻すとほかの形式は消えるので、画像・ファイル・HTML が一緒にあるコピーと、フラグの付いたコピーは変えない。CLCLR が
+/// 書いた内容（送出・テキスト変換の結果・この書き戻し）も変えない。
+fn clean_copied_url(port: &ClipboardPort) -> Result<()> {
+    // 自動の貼り付けの間に開いて貼り付け先の邪魔をしないよう、自分の書き込みなら開かずにやめる
+    if port.wrote_current() {
+        return Ok(());
+    }
+    let guard = port.open()?;
+    // 開くまでの間に書かれたかもしれないので、開いてから確かめ直す
+    if port.wrote_current() || is_marked_no_history(&guard) || has_format_lost_by_cleaning(&guard) {
+        return Ok(());
+    }
+    let Some(url) = read_short_text(&guard).and_then(|text| crate::tools::url::clean(&text)) else {
+        return Ok(());
+    };
+    let text = Format {
+        format_name: CF_UNICODETEXT_NAME.to_string(),
+        format_id: CF_UNICODETEXT_ID,
+        data: crate::data::utf16_bytes(&url),
+    };
+    write_formats(&guard, &[text])
+}
+
+/// 開いているクリップボード（`guard`）に、テキストだけを書き戻すと失われて困る形式があるか。
+fn has_format_lost_by_cleaning(_guard: &ClipboardGuard) -> bool {
+    [CF_DIB_ID, CF_HDROP_ID, registered_format_id(HTML_FORMAT), registered_format_id(CLOUD_MARK)]
+        .into_iter()
+        .any(|id| unsafe { IsClipboardFormatAvailable(id) }.is_ok())
+}
+
+/// 開いているクリップボード（`guard`）のテキストを、短いとき（`decode_short_text`）だけ読む。
+fn read_short_text(_guard: &ClipboardGuard) -> Option<String> {
+    let handle = unsafe { GetClipboardData(CF_UNICODETEXT_ID) }.ok()?;
+    let data = GlobalLockGuard::lock(HGLOBAL(handle.0))?;
+    decode_short_text(data.as_slice())
+}
+
+/// CF_UNICODETEXT のデータを文字列にする。`MAX_URL_UNITS` より長いものと、UTF-16 として正しくないもの（文字列にすると
+/// 元に戻せない）は `None`。
+fn decode_short_text(data: &[u8]) -> Option<String> {
+    let units: Vec<u16> = data
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|&pair| u16::from_le_bytes(pair))
+        .take_while(|&unit| unit != 0)
+        .take(MAX_URL_UNITS + 1)
+        .collect();
+    if units.len() > MAX_URL_UNITS {
+        return None;
+    }
+    String::from_utf16(&units).ok()
+}
+
 // --- Write to clipboard ---
 
 /// クリップボードを空にする（C版 CLCL の tool_utl「クリップボードのクリア」の統合）。
@@ -734,18 +811,26 @@ impl WatchSwitch {
     }
 }
 
-/// 監視のウィンドウからワーカーへの通知（クリップボードが変わった。`capture_now` の頼みも同じ形で送る）。
+/// ワーカーへの通知。
 #[derive(Clone, Copy, Debug)]
-struct Changed {
-    /// 変更の通知を受けた瞬間の前面のウィンドウ（ハンドルの値。ほとんどはコピー元）。0 は無い（`capture_now`）
-    foreground: isize,
+enum Changed {
+    /// クリップボードが変わった（監視のウィンドウが送る）
+    Updated {
+        /// 変更の通知を受けた瞬間の前面のウィンドウ（ハンドルの値。ほとんどはコピー元）。0 は無い
+        foreground: isize,
+    },
+    /// 今の中身の取り込みを頼まれた（`capture_now`）
+    Requested,
 }
 
 impl Changed {
     /// 通知を受けた瞬間の前面のウィンドウがウィンドウフィルタに当たるか（ワーカーが受け取ってすぐに読む）。
     fn source_ignored(self, config: &Config) -> bool {
+        let Self::Updated { foreground } = self else {
+            return false;
+        };
         !config.window_filters.is_empty()
-            && is_window_handle_ignored(HWND(self.foreground as *mut core::ffi::c_void), config)
+            && is_window_handle_ignored(HWND(foreground as *mut core::ffi::c_void), config)
     }
 }
 
@@ -758,6 +843,27 @@ fn worker_loop(
     on_problem: impl Fn(WatchProblem),
     on_outcome: impl Fn(Outcome),
 ) {
+    // コピーされた URL を短くする（設定でオンのとき）。貼り付けに間に合うよう、まとめ待ちの前に、通知を受けるたびに行う。
+    // 取り込まないコピー（フィルタで除いたウィンドウ、テキストを取り込まない設定）は変えない。ウィンドウフィルタは、その通知の前面の
+    // ウィンドウ（`ignored`）と今のウィンドウで判定する。書き戻せなければログに書くだけにする（元のコピーは、この後で取り込む）。
+    // パニックは下の取り込みと同じ扱い（監視を止めるので、この後の判定は `WatchOff` になる）
+    let clean_url = |changed: Changed, ignored: bool, config: &Config| {
+        if !config.tools.url.clean_on_copy
+            || !matches!(changed, Changed::Updated { .. })
+            || !switch.listening()
+            || ignored
+            || config.should_capture(CF_UNICODETEXT_NAME) == FilterAction::Ignore
+            || is_clipboard_source_ignored(config)
+        {
+            return;
+        }
+        match panic::catch_unwind(AssertUnwindSafe(|| clean_copied_url(&port))) {
+            Ok(Ok(())) => {}
+            Ok(Err(e)) => eprintln!("コピーした URL を短くできません: {e}"),
+            Err(_) => on_problem(WatchProblem::Panicked(switch.set(false))),
+        }
+    };
+
     while let Ok(first) = rx.recv() {
         // 設定は変更イベントごとにスナップショットを取る（設定画面からの
         // 実行時変更を次のキャプチャから反映しつつ、Win32呼び出し中に
@@ -770,12 +876,15 @@ fn worker_loop(
         // 切り替えたときに当たらない。通知を受け取ったらすぐに読む（ワーカーは
         // 通知を待って止まっているので、通知の直後）。まとめた通知のどれかで当たれば、まとめた1回を取り込まない
         let mut ignored_at_change = first.source_ignored(&config);
+        clean_url(first, ignored_at_change, &config);
 
         // デバウンス: interval 内に届いた後続イベントは1回にまとめる
         loop {
             match rx.recv_timeout(interval) {
                 Ok(changed) => {
-                    ignored_at_change |= changed.source_ignored(&config);
+                    let ignored = changed.source_ignored(&config);
+                    ignored_at_change |= ignored;
+                    clean_url(changed, ignored, &config);
                     continue;
                 }
                 Err(RecvTimeoutError::Timeout) => break,
@@ -846,7 +955,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
                 if let Some(ctx) = ctx.as_ref() {
                     // 前面のウィンドウのハンドルを取るだけ（タイトル・クラス名はワーカーが読む）
                     let foreground = GetForegroundWindow().0 as isize;
-                    let _ = ctx.changed_tx.send(Changed { foreground });
+                    let _ = ctx.changed_tx.send(Changed::Updated { foreground });
                 }
                 LRESULT(0)
             }
@@ -996,7 +1105,7 @@ impl ClipboardWatcher {
     /// 判定の時点の前面のウィンドウとオーナーのウィンドウだけで見る）。
     pub fn capture_now(&self) {
         if let Some(tx) = &self.changed_tx {
-            let _ = tx.send(Changed { foreground: 0 });
+            let _ = tx.send(Changed::Requested);
         }
     }
 
@@ -1267,12 +1376,13 @@ mod tests {
     fn change_notice_judges_window_filter_by_foreground_at_change() {
         let _gui = crate::tray::lock_gui_resource_tests();
         let window = TitledWindow::new("CLCLR 除外テストのウィンドウ");
-        let changed = Changed { foreground: window.hwnd };
+        let changed = Changed::Updated { foreground: window.hwnd };
         let mut config = Config::default();
         assert!(!changed.source_ignored(&config), "フィルタが無いのに当たった");
         config.window_filters.push(title_filter("除外テスト"));
         assert!(changed.source_ignored(&config));
-        assert!(!Changed { foreground: 0 }.source_ignored(&config));
+        assert!(!Changed::Updated { foreground: 0 }.source_ignored(&config));
+        assert!(!Changed::Requested.source_ignored(&config));
         config.window_filters[0].title = "当たらない".to_string();
         assert!(!changed.source_ignored(&config));
     }
@@ -1310,16 +1420,16 @@ mod tests {
             })
         };
         set_clipboard(&port, &[text("除外したいウィンドウのコピー")]).unwrap();
-        worker.send(Changed { foreground: window.hwnd });
+        worker.send(Changed::Updated { foreground: window.hwnd });
         assert_eq!(outcomes.recv_timeout(Duration::from_secs(5)).unwrap(), Outcome::Ignored);
         assert!(entries.try_recv().is_err(), "除外したウィンドウのコピーを取り込んだ");
 
         // まとめた通知のどれかが当たれば、まとめた1回を取り込まない
-        worker.send(Changed { foreground: 0 });
-        worker.send(Changed { foreground: window.hwnd });
+        worker.send(Changed::Updated { foreground: 0 });
+        worker.send(Changed::Updated { foreground: window.hwnd });
         assert_eq!(outcomes.recv_timeout(Duration::from_secs(5)).unwrap(), Outcome::Ignored);
 
-        worker.send(Changed { foreground: 0 });
+        worker.send(Changed::Updated { foreground: 0 });
         let copied = seq();
         assert_eq!(outcomes.recv_timeout(Duration::from_secs(5)).unwrap(), Outcome::Captured { seq: copied });
         assert_eq!(entry_text(&entries.try_recv().unwrap()), "除外したいウィンドウのコピー");
@@ -1408,7 +1518,7 @@ mod tests {
             let (config, port) = (Arc::new(RwLock::new(config)), Arc::new(ClipboardPort::unopenable()));
             thread::spawn(move || worker_loop(changed_rx, config, port, switch, |_| {}, |_| {}, |_| {}))
         };
-        changed_tx.send(Changed { foreground: hwnd.0 as isize }).unwrap();
+        changed_tx.send(Changed::Updated { foreground: hwnd.0 as isize }).unwrap();
         drop(changed_tx);
 
         crate::ui_thread::join_answering_sent_messages(worker, Duration::from_millis(100), || {});
@@ -2103,6 +2213,133 @@ mod tests {
             assert_eq!(o.next_outcome(), Outcome::Captured { seq: copied }, "{name}");
             assert_eq!(entry_text(&o.entries.try_recv().unwrap()), "残してよい", "{name}");
         }
+    }
+
+    const LONG_URL: &str = "https://youtu.be/dQw4w9WgXcQ?si=clclr-test&t=43";
+    const SHORT_URL: &str = "https://youtu.be/dQw4w9WgXcQ?t=43";
+
+    /// URL を短くする設定をオンにした監視。
+    fn observed_cleaning(interval_ms: u64, watch: bool) -> Observed {
+        let mut config = observed_config(interval_ms, watch);
+        config.tools.url.clean_on_copy = true;
+        observed_with(config, |_| false)
+    }
+
+    /// ほかのアプリの代わりにコピーする。
+    fn copy_elsewhere(formats: Vec<Format>) {
+        with_other_window(move |hwnd| set_clipboard(&ClipboardPort::new(hwnd), &formats).unwrap());
+    }
+
+    /// コピーした URL は短くなってクリップボードに入り、短くしたものだけが1回取り込まれる。まとめ待ちの間に続けて
+    /// コピーした URL も短くなる。
+    #[test]
+    fn copied_url_is_shortened_and_captured_once() {
+        let o = observed_cleaning(500, true);
+        copy_elsewhere(vec![text(LONG_URL)]);
+        assert!(matches!(o.next_outcome(), Outcome::Captured { .. }));
+        assert_eq!(entry_text(&o.entries.try_recv().unwrap()), SHORT_URL);
+        assert_eq!(current_text(&o.watcher.port()), SHORT_URL);
+
+        copy_elsewhere(vec![text("前のコピー")]);
+        copy_elsewhere(vec![text(LONG_URL)]);
+        assert!(matches!(o.next_outcome(), Outcome::Captured { .. }));
+        assert_eq!(entry_text(&o.entries.try_recv().unwrap()), SHORT_URL);
+        assert!(o.outcomes.recv_timeout(Duration::from_millis(700)).is_err(), "書き戻しを別に取り込んだ");
+    }
+
+    /// 既定（オフ）では短くしない。
+    #[test]
+    fn copied_url_is_kept_when_cleaning_is_off() {
+        let o = observed(50, true);
+        copy_elsewhere(vec![text(LONG_URL)]);
+        assert!(matches!(o.next_outcome(), Outcome::Captured { .. }));
+        assert_eq!(entry_text(&o.entries.try_recv().unwrap()), LONG_URL);
+    }
+
+    /// CLCLR が書いた内容（送出・テキスト変換の結果）と、書き戻すとほかの形式やフラグが失われるコピーは短くしない。
+    #[test]
+    fn own_writes_and_copies_with_other_formats_are_not_shortened() {
+        let o = observed_cleaning(50, true);
+        let port = o.watcher.port();
+        let kept = || {
+            assert!(matches!(o.next_outcome(), Outcome::Captured { .. }));
+            assert_eq!(entry_text(&o.entries.try_recv().unwrap()), LONG_URL);
+            assert_eq!(current_text(&port), LONG_URL);
+        };
+        set_clipboard(&port, &[text(LONG_URL)]).unwrap();
+        kept();
+
+        let html = concat!(
+            "Version:0.9\r\n",
+            "StartHTML:00000097\r\n",
+            "EndHTML:00000164\r\n",
+            "StartFragment:00000129\r\n",
+            "EndFragment:00000132\r\n",
+            "<html><body><!--StartFragment-->URL<!--EndFragment--></body></html>",
+        );
+        let others = [
+            mark("HTML Format", html.as_bytes().to_vec()),
+            mark("CF_HDROP", delayed_hdrop()),
+            mark("CanUploadToCloudClipboard", 0u32.to_le_bytes().to_vec()),
+        ];
+        for other in others {
+            copy_elsewhere(vec![text(LONG_URL), other]);
+            kept();
+        }
+    }
+
+    /// 取り込まないコピー（「履歴に残さないで」のフラグ、除外したウィンドウ、テキストを取り込まない設定）は短くしない。
+    #[test]
+    fn copies_not_captured_are_not_shortened() {
+        let o = observed_cleaning(50, true);
+        copy_elsewhere(vec![text(LONG_URL), mark("Clipboard Viewer Ignore", vec![0])]);
+        assert!(matches!(o.next_outcome(), Outcome::Marked { .. }));
+        assert_eq!(current_text(&o.watcher.port()), LONG_URL);
+        drop(o);
+
+        let mut config = observed_config(50, true);
+        config.tools.url.clean_on_copy = true;
+        config.format_filters.clear();
+        let o = observed_with(config, |_| false);
+        copy_elsewhere(vec![text(LONG_URL)]);
+        assert!(matches!(o.next_outcome(), Outcome::Empty { .. }));
+        assert_eq!(current_text(&o.watcher.port()), LONG_URL);
+        drop(o);
+
+        // コピー元（クリップボードのオーナー）のウィンドウを除外する
+        let mut config = observed_config(50, true);
+        config.tools.url.clean_on_copy = true;
+        config.window_filters.push(title_filter("除外テスト"));
+        let o = observed_with(config, |_| false);
+        let source = TitledWindow::new("CLCLR 除外テストのウィンドウ");
+        let source_port = ClipboardPort::new(HWND(source.hwnd as *mut core::ffi::c_void));
+        set_clipboard(&source_port, &[text(LONG_URL)]).unwrap();
+        assert_eq!(o.next_outcome(), Outcome::Ignored);
+        assert_eq!(current_text(&o.watcher.port()), LONG_URL);
+    }
+
+    /// 起動時の同期（`capture_now`）で取り込む、前からあった内容は短くしない。
+    #[test]
+    fn requested_capture_does_not_shorten_url() {
+        let o = observed_cleaning(50, false);
+        copy_elsewhere(vec![text(LONG_URL)]);
+        o.watcher.set_watch(true).unwrap();
+        o.watcher.capture_now();
+        assert!(matches!(o.next_outcome(), Outcome::Captured { .. }));
+        assert_eq!(entry_text(&o.entries.try_recv().unwrap()), LONG_URL);
+        assert_eq!(current_text(&o.watcher.port()), LONG_URL);
+    }
+
+    #[test]
+    fn decode_short_text_stops_at_nul_and_limit() {
+        let units = |units: &[u16]| units.iter().flat_map(|unit| unit.to_le_bytes()).collect::<Vec<u8>>();
+        assert_eq!(decode_short_text(&[]).as_deref(), Some(""));
+        assert_eq!(decode_short_text(&crate::data::utf16_bytes("あa")).as_deref(), Some("あa"));
+        // 確保の単位で丸められた、NUL の後の余りは読まない
+        assert_eq!(decode_short_text(&units(&[0x61, 0, 0x62])).as_deref(), Some("a"));
+        assert_eq!(decode_short_text(&units(&vec![0x61; MAX_URL_UNITS])).map(|s| s.len()), Some(MAX_URL_UNITS));
+        assert_eq!(decode_short_text(&units(&vec![0x61; MAX_URL_UNITS + 1])), None);
+        assert_eq!(decode_short_text(&units(&[0xD800, 0])), None, "対になっていないサロゲート");
     }
 
     #[test]
