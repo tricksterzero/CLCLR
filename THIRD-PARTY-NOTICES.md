@@ -72,7 +72,7 @@ SOFTWARE.
 
 ## 4. Rust の標準ライブラリ
 
-`CLCLR.exe` には Rust の標準ライブラリ（Rust 1.100.1）が組み込まれています。標準ライブラリは MIT OR Apache-2.0（Copyright: The Rust Project Developers。https://github.com/rust-lang/rust ）で、MIT ライセンスで利用しています。標準ライブラリに入る外部のクレートは、cfg-if（Copyright (c) 2014 Alex Crichton）・hashbrown（Copyright (c) 2016 Amanieu d'Antras）・rustc-demangle（Copyright (c) 2014 Alex Crichton）で、どれも MIT ライセンスで利用しています。ただし、次の部分は別のライセンスか、別の著作権者の表示があります（Rust のツールチェーンに付く `share/doc/rust/COPYRIGHT-library.html` と、compiler-builtins の `LICENSE.txt` の記載による）。
+`CLCLR.exe` には Rust の標準ライブラリ（Rust 1.101.0）が組み込まれています。標準ライブラリは MIT OR Apache-2.0（Copyright: The Rust Project Developers。https://github.com/rust-lang/rust ）で、MIT ライセンスで利用しています。標準ライブラリに入る外部のクレートは、cfg-if（Copyright (c) 2014 Alex Crichton）・hashbrown（Copyright (c) 2016 Amanieu d'Antras）・rustc-demangle（Copyright (c) 2014 Alex Crichton）で、どれも MIT ライセンスで利用しています。ただし、次の部分は別のライセンスか、別の著作権者の表示があります（Rust のツールチェーンに付く `share/doc/rust/COPYRIGHT-library.html` と、compiler-builtins の `LICENSE.txt` の記載による）。
 
 - `library/core/src/unicode`（Unicode の文字の性質のデータ）: Unicode-3.0。Copyright 1991-2024 Unicode, Inc. 許諾の表示は次のとおりです
 
