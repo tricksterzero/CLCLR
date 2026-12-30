@@ -1,7 +1,8 @@
 //! コピーした URL を短くする（設定 `[tools.url]`）。監視（`clipboard.rs`）が、コピーを取り込む前に呼ぶ。
 //!
 //! 対象のサイトの URL から、リンク先を決めない部分（どこから開いたか・共有したかの記録など）を取り除く。消すのは
-//! 下の表に名前を書いた項目だけで、知らない項目は残す。残す部分の文字は変えない。通信はしない（短縮 URL も展開しない）。
+//! 下の表に名前を書いた項目だけで、知らない項目は残す（Amazon の商品ページと X の投稿のページは例外で、`?` の後を
+//! すべて消す）。残す部分の文字は変えない。通信はしない（短縮 URL も展開しない）。
 
 use crate::config::UrlToolsConfig;
 
@@ -26,10 +27,13 @@ const PLAIN: Site = Site { domains: &[], excluded_hosts: &[], excluded_paths: &[
 const COMMON_NAMES: &[&str] = &["gclid", "fbclid", "yclid"];
 const COMMON_PREFIXES: &[&str] = &["utm_"];
 
+/// X（Twitter）のドメイン。
+const X_DOMAINS: &[&str] = &["x.com", "twitter.com"];
+
 /// SNS。
 static SNS_SITES: &[Site] = &[
     Site {
-        domains: &["x.com", "twitter.com"],
+        domains: X_DOMAINS,
         // メールなどに載る転送用の URL。署名が付くので、項目を消すと開けなくなる
         excluded_paths: &["/i/redirect"],
         names: &["s", "t", "cn", "src", "ref_src", "ref_url", "refsrc", "cxt"],
@@ -202,6 +206,9 @@ pub fn clean(text: &str, config: &UrlToolsConfig) -> Option<String> {
     let host = url.host.to_ascii_lowercase();
     let cleaned = if config.clean_shopping && is_amazon(&host) {
         clean_amazon(&url)
+    } else if config.clean_sns && is_x_post(&host, url.path) {
+        // X が付ける項目の名前はコピーのたびに変わるので、名前では選べない
+        url.with(url.path, None)
     } else {
         let groups =
             [(config.clean_sns, SNS_SITES), (config.clean_shopping, SHOPPING_SITES), (config.clean_video, VIDEO_SITES)];
@@ -218,15 +225,25 @@ pub fn clean(text: &str, config: &UrlToolsConfig) -> Option<String> {
 impl Site {
     /// `host` は小文字。
     fn applies_to(&self, host: &str, path: &str) -> bool {
-        self.domains.iter().any(|domain| is_in_domain(host, domain))
+        is_in_domains(host, self.domains)
             && !self.excluded_hosts.contains(&host)
             && !self.excluded_paths.iter().any(|excluded| path.starts_with(excluded))
     }
 }
 
-/// `host` が `domain` 自体か、そのサブドメインか（どちらも小文字）。
-fn is_in_domain(host: &str, domain: &str) -> bool {
-    host.strip_suffix(domain).is_some_and(|sub| sub.is_empty() || sub.ends_with('.'))
+/// `host` が `domains` のどれかと同じか、そのサブドメインか（どちらも小文字）。
+fn is_in_domains(host: &str, domains: &[&str]) -> bool {
+    domains.iter().any(|domain| host.strip_suffix(domain).is_some_and(|sub| sub.is_empty() || sub.ends_with('.')))
+}
+
+/// X の投稿のページ（`/ユーザー名/status/番号`・`/i/web/status/番号`。後ろに `/photo/1` などが続くものも）か。`host` は小文字。
+fn is_x_post(host: &str, path: &str) -> bool {
+    let segments: Vec<&str> = path.split('/').collect();
+    let id = match segments.as_slice() {
+        ["", "i", "web", "status", id, ..] | ["", _, "status", id, ..] => id,
+        _ => return false,
+    };
+    is_in_domains(host, X_DOMAINS) && !id.is_empty() && id.bytes().all(|b| b.is_ascii_digit())
 }
 
 /// `host` は小文字。
@@ -366,6 +383,10 @@ mod tests {
         ("https://x.com/user/status/123?s=20&t=AbC", "https://x.com/user/status/123"),
         ("https://twitter.com/user/status/123?ref_src=twsrc%5Etfw", "https://twitter.com/user/status/123"),
         ("https://x.com/search?q=rust&src=typed_query&f=live", "https://x.com/search?q=rust&f=live"),
+        // X の投稿のページは、コピーのたびに名前の変わる項目も消す
+        ("https://x.com/user/status/123?LW=0AbCdEfGhIjKlMnOpQr&s=20", "https://x.com/user/status/123"),
+        ("https://x.com/user/status/123/photo/1?a=0AbCdEfGhIjKlMnOpQr#x", "https://x.com/user/status/123/photo/1#x"),
+        ("https://mobile.twitter.com/i/web/status/123?a=b", "https://mobile.twitter.com/i/web/status/123"),
         // Amazon の商品ページ
         (
             "https://www.amazon.co.jp/%E5%95%86%E5%93%81/dp/B0ABCDEFGH/ref=sr_1_1?crid=X&keywords=a&qid=1&th=1#top",
@@ -451,6 +472,12 @@ mod tests {
             "https://www.youtube.com/watch?v=dQw4w9WgXcQ&t=43",
             " https://youtu.be/dQw4w9WgXcQ ",
             "https://www.youtube.com/watch?v=dQw4w9WgXcQ&SI=a",
+            "https://x.com/user/status/123",
+            // X の投稿のページではない
+            "https://x.com/user?LW=0AbCdEfGhIjKlMnOpQr",
+            "https://x.com/user/status/?LW=0AbCdEfGhIjKlMnOpQr",
+            "https://x.com/user/status/abc?LW=0AbCdEfGhIjKlMnOpQr",
+            "https://example.com/user/status/123?LW=0AbCdEfGhIjKlMnOpQr",
             // 対象のサイトではない
             "https://example.com/?utm_source=a",
             "https://notyoutube.com/watch?v=a&si=b",

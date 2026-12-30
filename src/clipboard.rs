@@ -494,7 +494,7 @@ fn read_history_mark(id: u32) -> HistoryMark {
 
 /// クラウドへ同期してよいかのフラグ。書き戻すと落ちるので、付いているコピーは短くしない。
 const CLOUD_MARK: &str = "CanUploadToCloudClipboard";
-/// HTML の書式付きの文章。
+/// HTML の書式付きの文章（UTF-8）。
 const HTML_FORMAT: &str = "HTML Format";
 
 /// 短くするか調べるテキストの長さの上限（UTF-16 のコード単位。終端を含まない）。
@@ -503,8 +503,9 @@ const MAX_URL_UNITS: usize = 8192;
 /// コピーされたテキストが、設定でオンにした括りのサイトの URL 1つなら、短くしてクリップボードへ書き戻す（`tools::url::clean`）。
 /// 書き戻しは抑止しないので、その変更の通知で、短くした URL が普通のコピーと同じく取り込まれる。
 ///
-/// 書き戻すとほかの形式は消えるので、画像・ファイル・HTML が一緒にあるコピーと、フラグの付いたコピーは変えない。CLCLR が
-/// 書いた内容（送出・テキスト変換の結果・この書き戻し）も変えない。
+/// 書き戻すとほかの形式は消えるので、画像・ファイル・HTML が一緒にあるコピーと、フラグの付いたコピーは変えない。ただし、
+/// URL の文字だけの HTML（X の「リンクをコピー」が付ける）は、消えても困らないので変える。CLCLR が書いた内容（送出・
+/// テキスト変換の結果・この書き戻し）も変えない。
 fn clean_copied_url(port: &ClipboardPort, config: &UrlToolsConfig) -> Result<()> {
     // 自動の貼り付けの間に開いて貼り付け先の邪魔をしないよう、自分の書き込みなら開かずにやめる
     if port.wrote_current() {
@@ -515,9 +516,15 @@ fn clean_copied_url(port: &ClipboardPort, config: &UrlToolsConfig) -> Result<()>
     if port.wrote_current() || is_marked_no_history(&guard) || has_format_lost_by_cleaning(&guard) {
         return Ok(());
     }
-    let Some(url) = read_short_text(&guard).and_then(|text| crate::tools::url::clean(&text, config)) else {
+    let Some(copied) = read_short_text(&guard) else {
         return Ok(());
     };
+    let Some(url) = crate::tools::url::clean(&copied, config) else {
+        return Ok(());
+    };
+    if has_html_beyond_text(&guard, &copied) {
+        return Ok(());
+    }
     let text = Format {
         format_name: CF_UNICODETEXT_NAME.to_string(),
         format_id: CF_UNICODETEXT_ID,
@@ -526,11 +533,48 @@ fn clean_copied_url(port: &ClipboardPort, config: &UrlToolsConfig) -> Result<()>
     write_formats(&guard, &[text])
 }
 
-/// 開いているクリップボード（`guard`）に、テキストだけを書き戻すと失われて困る形式があるか。
+/// 開いているクリップボード（`guard`）に、テキストだけを書き戻すと失われて困る形式があるか（HTML は中身によるので、
+/// `has_html_beyond_text` で見る）。
 fn has_format_lost_by_cleaning(_guard: &ClipboardGuard) -> bool {
-    [CF_DIB_ID, CF_HDROP_ID, registered_format_id(HTML_FORMAT), registered_format_id(CLOUD_MARK)]
+    [CF_DIB_ID, CF_HDROP_ID, registered_format_id(CLOUD_MARK)]
         .into_iter()
         .any(|id| unsafe { IsClipboardFormatAvailable(id) }.is_ok())
+}
+
+/// 開いているクリップボード（`guard`）に、`text` の文字のほかに何かを含む HTML（`is_html_of_text`）があるか。読めない HTML も
+/// 「ある」とする。
+fn has_html_beyond_text(_guard: &ClipboardGuard, text: &str) -> bool {
+    let id = registered_format_id(HTML_FORMAT);
+    if unsafe { IsClipboardFormatAvailable(id) }.is_err() {
+        return false;
+    }
+    let html = unsafe { GetClipboardData(id) }.ok().and_then(|handle| GlobalLockGuard::lock(HGLOBAL(handle.0)));
+    !html.is_some_and(|data| is_html_of_text(data.as_slice(), text))
+}
+
+/// 「HTML Format」のデータが、`text` の文字だけのものか（前後の空白は見ない）。タグは `html`・`body`・`span` だけを認め、
+/// リンク・画像などのほかのタグが1つでもあれば偽。タグの属性（文字の色など）は見ない。
+fn is_html_of_text(data: &[u8], text: &str) -> bool {
+    let end = data.iter().position(|&byte| byte == 0).unwrap_or(data.len());
+    let Ok(html) = str::from_utf8(&data[..end]) else {
+        return false;
+    };
+    let mut content = String::new();
+    // 最初の `<` より前は、位置などを書いた見出し
+    for part in html.split('<').skip(1) {
+        let Some((tag, following)) = part.split_once('>') else {
+            return false;
+        };
+        let name = tag.strip_prefix('/').unwrap_or(tag).split_ascii_whitespace().next().unwrap_or("");
+        let is_plain = ["html", "body", "span", "!--StartFragment--", "!--EndFragment--"]
+            .iter()
+            .any(|plain| name.eq_ignore_ascii_case(plain));
+        if !is_plain {
+            return false;
+        }
+        content.push_str(following);
+    }
+    content.replace("&amp;", "&").trim() == text.trim()
 }
 
 /// 開いているクリップボード（`guard`）のテキストを、短いとき（`decode_short_text`）だけ読む。
@@ -2248,6 +2292,52 @@ mod tests {
         assert!(o.outcomes.recv_timeout(Duration::from_millis(700)).is_err(), "書き戻しを別に取り込んだ");
     }
 
+    /// `fragment` を中身にした「HTML Format」のデータ（ブラウザが作るものと同じ形）。
+    fn html_format(fragment: &str) -> Vec<u8> {
+        const HEADER_LEN: usize = 97;
+        const BEFORE: &str = "<html><body>\r\n<!--StartFragment-->";
+        const AFTER: &str = "<!--EndFragment-->\r\n</body>\r\n</html>";
+        let start = HEADER_LEN + BEFORE.len();
+        let end = start + fragment.len();
+        let header = format!(
+            "Version:0.9\r\nStartHTML:{HEADER_LEN:08}\r\nEndHTML:{:08}\r\nStartFragment:{start:08}\r\nEndFragment:{end:08}\r\n",
+            end + AFTER.len()
+        );
+        assert_eq!(header.len(), HEADER_LEN);
+        [&header, BEFORE, fragment, AFTER].concat().into_bytes()
+    }
+
+    /// URL の文字だけの HTML が一緒にあるコピー（X の「リンクをコピー」）は短くする。
+    #[test]
+    fn copied_url_with_html_of_same_text_is_shortened() {
+        let o = observed_cleaning(50, true);
+        let html = format!(r#"<span style="white-space: pre-wrap;">{}</span>"#, LONG_URL.replace('&', "&amp;"));
+        copy_elsewhere(vec![text(LONG_URL), mark(HTML_FORMAT, html_format(&html))]);
+        assert!(matches!(o.next_outcome(), Outcome::Captured { .. }));
+        assert_eq!(entry_text(&o.entries.try_recv().unwrap()), SHORT_URL);
+        assert_eq!(current_text(&o.watcher.port()), SHORT_URL);
+    }
+
+    #[test]
+    fn is_html_of_text_allows_only_same_text_in_plain_tags() {
+        let url = "https://x.com/a/status/1?b=c&s=20";
+        let escaped = "https://x.com/a/status/1?b=c&amp;s=20";
+        let is_same = |fragment: &str| is_html_of_text(&html_format(fragment), url);
+        assert!(is_same(escaped));
+        assert!(is_same(&format!(r#"<span style="user-select: auto;">{escaped}</span>"#)));
+        assert!(is_same(&format!("<SPAN>{escaped}</SPAN>\r\n")));
+        // 確保の単位で丸められた、NUL の後の余りは読まない
+        assert!(is_html_of_text(&[html_format(escaped), b"\0<img>".to_vec()].concat(), url));
+
+        assert!(!is_same(&format!(r#"<a href="{escaped}">{escaped}</a>"#)));
+        assert!(!is_same(&format!(r#"{escaped}<img src="a.png">"#)));
+        assert!(!is_same(&format!("題名 {escaped}")));
+        assert!(!is_same("題名"));
+        assert!(!is_same(&format!("{escaped}<span")));
+        assert!(!is_html_of_text(b"", url));
+        assert!(!is_html_of_text(&[html_format(escaped), vec![0xFF]].concat(), url), "UTF-8 ではない");
+    }
+
     /// 既定（どの括りもオフ）と、ほかの括りだけをオンにしたときは短くしない。
     #[test]
     fn copied_url_is_kept_when_its_group_is_off() {
@@ -2274,16 +2364,9 @@ mod tests {
         set_clipboard(&port, &[text(LONG_URL)]).unwrap();
         kept();
 
-        let html = concat!(
-            "Version:0.9\r\n",
-            "StartHTML:00000097\r\n",
-            "EndHTML:00000164\r\n",
-            "StartFragment:00000129\r\n",
-            "EndFragment:00000132\r\n",
-            "<html><body><!--StartFragment-->URL<!--EndFragment--></body></html>",
-        );
+        let link = format!(r#"<a href="https://example.com/">{}</a>"#, LONG_URL.replace('&', "&amp;"));
         let others = [
-            mark("HTML Format", html.as_bytes().to_vec()),
+            mark(HTML_FORMAT, html_format(&link)),
             mark("CF_HDROP", delayed_hdrop()),
             mark("CanUploadToCloudClipboard", 0u32.to_le_bytes().to_vec()),
         ];
