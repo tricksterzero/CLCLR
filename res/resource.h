@@ -78,6 +78,11 @@
 #define IDC_TX_DATE_FMT     1407
 #define IDC_TX_TIME_FMT     1408
 
+// コピーした URL を短くする（取り込みのページにある）
+#define IDC_URL_SNS         1700
+#define IDC_URL_SHOPPING    1701
+#define IDC_URL_VIDEO       1702
+
 // 形式フィルタ
 #define IDC_FMT_DEFAULT     1500
 #define IDC_FMT_LIST        1501

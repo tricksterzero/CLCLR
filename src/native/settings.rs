@@ -44,7 +44,7 @@ use crate::native::resource_ids::*;
 use crate::native::win32::{command_id_and_code, wide, window_text};
 
 /// 設定を反映するときに、その場で行うこと（`effects`）。ここに無い設定（ツールチップ・メニューの件数・
-/// 音・フィルタ・追加の間隔・操作の失敗の通知の仕方など）は、使う時点で共有の設定を読むので、反映の処理は
+/// 音・フィルタ・追加の間隔・URL を短くするか・操作の失敗の通知の仕方など）は、使う時点で共有の設定を読むので、反映の処理は
 /// 要らない。`start_hidden`・`check_folder_permissions` は起動時だけ、保存の有無（完全メモリモードとの切り替え）は
 /// 次の起動から効く。
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -327,7 +327,7 @@ struct CheckField {
     set: fn(&mut Config, bool),
 }
 
-const CHECKS: [CheckField; 16] = [
+const CHECKS: [CheckField; 19] = [
     CheckField {
         page: PAGE_CAPTURE,
         ctl: IDC_GEN_WATCH,
@@ -387,6 +387,24 @@ const CHECKS: [CheckField; 16] = [
         ctl: IDC_HIS_SOUND,
         get: |c| c.history.sound_on_add,
         set: |c, v| c.history.sound_on_add = v,
+    },
+    CheckField {
+        page: PAGE_CAPTURE,
+        ctl: IDC_URL_SNS,
+        get: |c| c.tools.url.clean_sns,
+        set: |c, v| c.tools.url.clean_sns = v,
+    },
+    CheckField {
+        page: PAGE_CAPTURE,
+        ctl: IDC_URL_SHOPPING,
+        get: |c| c.tools.url.clean_shopping,
+        set: |c, v| c.tools.url.clean_shopping = v,
+    },
+    CheckField {
+        page: PAGE_CAPTURE,
+        ctl: IDC_URL_VIDEO,
+        get: |c| c.tools.url.clean_video,
+        set: |c, v| c.tools.url.clean_video = v,
     },
     CheckField {
         page: PAGE_HOTKEY,
@@ -1994,6 +2012,9 @@ mod tests {
         c.tools.text.convert_date_on_send = true;
         c.tools.text.date_format = "yyyy年M月d日".to_string();
         c.tools.text.time_format = "H時m分".to_string();
+        c.tools.url.clean_sns = true;
+        c.tools.url.clean_shopping = true;
+        c.tools.url.clean_video = true;
         c.format_filter_default = FilterAction::Add;
         c.format_filters = vec![
             format("CF_UNICODETEXT", FilterAction::Add, true, 0),

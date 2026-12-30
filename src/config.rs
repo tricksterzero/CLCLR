@@ -96,12 +96,24 @@ impl Default for TextToolsConfig {
     }
 }
 
-/// URL を短くする処理（tools/url.rs）の設定。
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+/// コピーした URL を短くして、クリップボードへ書き戻す処理（tools/url.rs。監視がオンのときだけ働く）の設定。
+/// サイトの括りごとに、短くするかを決める。
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct UrlToolsConfig {
-    /// コピーした URL を短くして、クリップボードへ書き戻すか（監視がオンのときだけ）
-    pub clean_on_copy: bool,
+    /// SNS（X・Instagram・Threads）
+    pub clean_sns: bool,
+    /// 通販（Amazon・楽天市場・Yahoo!ショッピング・eBay）
+    pub clean_shopping: bool,
+    /// 動画（YouTube・ニコニコ・TikTok・Bilibili・Twitch）
+    pub clean_video: bool,
+}
+
+impl UrlToolsConfig {
+    /// 短くする括りが1つでもあるか。
+    pub fn cleans_any(&self) -> bool {
+        self.clean_sns || self.clean_shopping || self.clean_video
+    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -955,14 +967,24 @@ mod tests {
         assert!(!toml::from_str::<Config>(&text).unwrap().general.memory_for_speed);
     }
 
-    /// コピーした URL を短くする設定は、既定でオフ（項目の無い設定ファイルも同じ）。書き出して読み直しても値を保つ。
+    /// コピーした URL を短くする設定は、どの括りも既定でオフ（項目の無い設定ファイルも同じ）。書き出して読み直しても、括りごとの
+    /// 値を保つ。
     #[test]
-    fn clean_on_copy_defaults_to_false_and_round_trips() {
+    fn url_cleaning_defaults_to_off_and_round_trips_per_group() {
+        let values = |c: &Config| (c.tools.url.clean_sns, c.tools.url.clean_shopping, c.tools.url.clean_video);
         let older: Config = toml::from_str("[tools.text]\nword_break_width = 40\n").unwrap();
-        assert!(!older.tools.url.clean_on_copy);
-        let written: Config = toml::from_str("[tools.url]\nclean_on_copy = true\n").unwrap();
-        assert!(written.tools.url.clean_on_copy);
-        assert!(toml::from_str::<Config>(&toml_text(&written)).unwrap().tools.url.clean_on_copy);
+        assert_eq!(values(&older), (false, false, false));
+        assert!(!older.tools.url.cleans_any());
+        for (key, expected) in [
+            ("clean_sns", (true, false, false)),
+            ("clean_shopping", (false, true, false)),
+            ("clean_video", (false, false, true)),
+        ] {
+            let written: Config = toml::from_str(&format!("[tools.url]\n{key} = true\n")).unwrap();
+            assert_eq!(values(&written), expected);
+            assert!(written.tools.url.cleans_any(), "{key}");
+            assert_eq!(values(&toml::from_str(&toml_text(&written)).unwrap()), expected);
+        }
     }
 
     #[test]
@@ -1389,7 +1411,7 @@ mod tests {
         c.hotkey.menu_pinned_first = true;
         c.hotkey.tooltip.max_lines = 3;
         c.tools.text.date_format = "yyyy".to_string();
-        c.tools.url.clean_on_copy = true;
+        c.tools.url.clean_shopping = true;
         c.format_filter_default = FilterAction::Add;
         c.format_filters.push(format_filter("X", FilterAction::Ignore, false, 99));
         c.window_filters.push(filter("t", "c", true));

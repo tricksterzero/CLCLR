@@ -29,7 +29,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 use windows::core::{Error as WinError, HSTRING, PCWSTR, Result as WinResult, w};
 
-use crate::config::{Config, FilterAction};
+use crate::config::{Config, FilterAction, UrlToolsConfig};
 use crate::data::{CF_DIB_NAME, CF_HDROP_NAME, CF_UNICODETEXT_NAME, Entry, Format};
 
 // --- Error ---
@@ -500,12 +500,12 @@ const HTML_FORMAT: &str = "HTML Format";
 /// 短くするか調べるテキストの長さの上限（UTF-16 のコード単位。終端を含まない）。
 const MAX_URL_UNITS: usize = 8192;
 
-/// コピーされたテキストが対象のサイトの URL 1つなら、短くしてクリップボードへ書き戻す（`tools::url::clean`）。
+/// コピーされたテキストが、設定でオンにした括りのサイトの URL 1つなら、短くしてクリップボードへ書き戻す（`tools::url::clean`）。
 /// 書き戻しは抑止しないので、その変更の通知で、短くした URL が普通のコピーと同じく取り込まれる。
 ///
 /// 書き戻すとほかの形式は消えるので、画像・ファイル・HTML が一緒にあるコピーと、フラグの付いたコピーは変えない。CLCLR が
 /// 書いた内容（送出・テキスト変換の結果・この書き戻し）も変えない。
-fn clean_copied_url(port: &ClipboardPort) -> Result<()> {
+fn clean_copied_url(port: &ClipboardPort, config: &UrlToolsConfig) -> Result<()> {
     // 自動の貼り付けの間に開いて貼り付け先の邪魔をしないよう、自分の書き込みなら開かずにやめる
     if port.wrote_current() {
         return Ok(());
@@ -515,7 +515,7 @@ fn clean_copied_url(port: &ClipboardPort) -> Result<()> {
     if port.wrote_current() || is_marked_no_history(&guard) || has_format_lost_by_cleaning(&guard) {
         return Ok(());
     }
-    let Some(url) = read_short_text(&guard).and_then(|text| crate::tools::url::clean(&text)) else {
+    let Some(url) = read_short_text(&guard).and_then(|text| crate::tools::url::clean(&text, config)) else {
         return Ok(());
     };
     let text = Format {
@@ -848,7 +848,7 @@ fn worker_loop(
     // ウィンドウ（`ignored`）と今のウィンドウで判定する。書き戻せなければログに書くだけにする（元のコピーは、この後で取り込む）。
     // パニックは下の取り込みと同じ扱い（監視を止めるので、この後の判定は `WatchOff` になる）
     let clean_url = |changed: Changed, ignored: bool, config: &Config| {
-        if !config.tools.url.clean_on_copy
+        if !config.tools.url.cleans_any()
             || !matches!(changed, Changed::Updated { .. })
             || !switch.listening()
             || ignored
@@ -857,7 +857,7 @@ fn worker_loop(
         {
             return;
         }
-        match panic::catch_unwind(AssertUnwindSafe(|| clean_copied_url(&port))) {
+        match panic::catch_unwind(AssertUnwindSafe(|| clean_copied_url(&port, &config.tools.url))) {
             Ok(Ok(())) => {}
             Ok(Err(e)) => eprintln!("コピーした URL を短くできません: {e}"),
             Err(_) => on_problem(WatchProblem::Panicked(switch.set(false))),
@@ -2218,10 +2218,10 @@ mod tests {
     const LONG_URL: &str = "https://youtu.be/dQw4w9WgXcQ?si=clclr-test&t=43";
     const SHORT_URL: &str = "https://youtu.be/dQw4w9WgXcQ?t=43";
 
-    /// URL を短くする設定をオンにした監視。
+    /// `LONG_URL`（動画の括り）を短くする設定をオンにした監視。
     fn observed_cleaning(interval_ms: u64, watch: bool) -> Observed {
         let mut config = observed_config(interval_ms, watch);
-        config.tools.url.clean_on_copy = true;
+        config.tools.url.clean_video = true;
         observed_with(config, |_| false)
     }
 
@@ -2247,13 +2247,17 @@ mod tests {
         assert!(o.outcomes.recv_timeout(Duration::from_millis(700)).is_err(), "書き戻しを別に取り込んだ");
     }
 
-    /// 既定（オフ）では短くしない。
+    /// 既定（どの括りもオフ）と、ほかの括りだけをオンにしたときは短くしない。
     #[test]
-    fn copied_url_is_kept_when_cleaning_is_off() {
-        let o = observed(50, true);
-        copy_elsewhere(vec![text(LONG_URL)]);
-        assert!(matches!(o.next_outcome(), Outcome::Captured { .. }));
-        assert_eq!(entry_text(&o.entries.try_recv().unwrap()), LONG_URL);
+    fn copied_url_is_kept_when_its_group_is_off() {
+        let mut others_on = observed_config(50, true);
+        (others_on.tools.url.clean_sns, others_on.tools.url.clean_shopping) = (true, true);
+        for config in [observed_config(50, true), others_on] {
+            let o = observed_with(config, |_| false);
+            copy_elsewhere(vec![text(LONG_URL)]);
+            assert!(matches!(o.next_outcome(), Outcome::Captured { .. }));
+            assert_eq!(entry_text(&o.entries.try_recv().unwrap()), LONG_URL);
+        }
     }
 
     /// CLCLR が書いた内容（送出・テキスト変換の結果）と、書き戻すとほかの形式やフラグが失われるコピーは短くしない。
@@ -2298,7 +2302,7 @@ mod tests {
         drop(o);
 
         let mut config = observed_config(50, true);
-        config.tools.url.clean_on_copy = true;
+        config.tools.url.clean_video = true;
         config.format_filters.clear();
         let o = observed_with(config, |_| false);
         copy_elsewhere(vec![text(LONG_URL)]);
@@ -2308,7 +2312,7 @@ mod tests {
 
         // コピー元（クリップボードのオーナー）のウィンドウを除外する
         let mut config = observed_config(50, true);
-        config.tools.url.clean_on_copy = true;
+        config.tools.url.clean_video = true;
         config.window_filters.push(title_filter("除外テスト"));
         let o = observed_with(config, |_| false);
         let source = TitledWindow::new("CLCLR 除外テストのウィンドウ");

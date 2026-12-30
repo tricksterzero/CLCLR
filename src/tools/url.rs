@@ -3,6 +3,8 @@
 //! 対象のサイトの URL から、リンク先を決めない部分（どこから開いたか・共有したかの記録など）を取り除く。消すのは
 //! 下の表に名前を書いた項目だけで、知らない項目は残す。残す部分の文字は変えない。通信はしない（短縮 URL も展開しない）。
 
+use crate::config::UrlToolsConfig;
+
 /// 対象のサイト（Amazon は商品ページの形も変えるので `clean_amazon` で扱う）と、URL の `?` の後から消す項目。
 struct Site {
     /// ドメイン（小文字）。その名前自体と、そのサブドメインに当てる
@@ -24,13 +26,8 @@ const PLAIN: Site = Site { domains: &[], excluded_hosts: &[], excluded_paths: &[
 const COMMON_NAMES: &[&str] = &["gclid", "fbclid", "yclid"];
 const COMMON_PREFIXES: &[&str] = &["utm_"];
 
-static SITES: &[Site] = &[
-    Site {
-        domains: &["youtube.com", "youtu.be"],
-        names: &["si", "is", "pp", "feature", "kw", "ab_channel", "source_ve_path"],
-        prefixes: &["embeds_referring_"],
-        ..PLAIN
-    },
+/// SNS。
+static SNS_SITES: &[Site] = &[
     Site {
         domains: &["x.com", "twitter.com"],
         // メールなどに載る転送用の URL。署名が付くので、項目を消すと開けなくなる
@@ -40,26 +37,44 @@ static SITES: &[Site] = &[
     },
     Site { domains: &["instagram.com"], names: &["igsh", "igshid", "ig_rid"], ..PLAIN },
     Site { domains: &["threads.com", "threads.net"], names: &["xmt", "igshid"], ..PLAIN },
+];
+
+/// 通販（Amazon のほか）。
+static SHOPPING_SITES: &[Site] = &[
+    Site { domains: &["item.rakuten.co.jp"], names: &["s-id", "l-id", "iasid", "scid", "sc2id", "trflg"], ..PLAIN },
+    Site { domains: &["store.shopping.yahoo.co.jp"], names: &["sc_i"], ..PLAIN },
     Site {
-        domains: &["tiktok.com"],
-        names: &[
-            "_t",
-            "_r",
-            "_d",
-            "u_code",
-            "is_from_webapp",
-            "sender_device",
-            "web_id",
-            "sec_uid",
-            "sec_user_id",
-            "user_id",
-            "tt_from",
-            "embed_source",
-            "refer",
-            "referer_url",
-            "referer_video_id",
+        domains: &[
+            "ebay.com",
+            "ebay.at",
+            "ebay.be",
+            "ebay.ca",
+            "ebay.ch",
+            "ebay.co.uk",
+            "ebay.com.au",
+            "ebay.com.hk",
+            "ebay.com.my",
+            "ebay.com.sg",
+            "ebay.de",
+            "ebay.es",
+            "ebay.fr",
+            "ebay.ie",
+            "ebay.it",
+            "ebay.nl",
+            "ebay.ph",
+            "ebay.pl",
         ],
-        prefixes: &["share_"],
+        names: &["_trkparms", "_trksid", "_from", "_skw", "hash", "itmmeta", "itmprp"],
+        ..PLAIN
+    },
+];
+
+/// 動画。
+static VIDEO_SITES: &[Site] = &[
+    Site {
+        domains: &["youtube.com", "youtu.be"],
+        names: &["si", "is", "pp", "feature", "kw", "ab_channel", "source_ve_path"],
+        prefixes: &["embeds_referring_"],
         ..PLAIN
     },
     Site {
@@ -87,6 +102,28 @@ static SITES: &[Site] = &[
         ..PLAIN
     },
     Site {
+        domains: &["tiktok.com"],
+        names: &[
+            "_t",
+            "_r",
+            "_d",
+            "u_code",
+            "is_from_webapp",
+            "sender_device",
+            "web_id",
+            "sec_uid",
+            "sec_user_id",
+            "user_id",
+            "tt_from",
+            "embed_source",
+            "refer",
+            "referer_url",
+            "referer_video_id",
+        ],
+        prefixes: &["share_"],
+        ..PLAIN
+    },
+    Site {
         domains: &["bilibili.com"],
         excluded_hosts: &["api.bilibili.com", "space.bilibili.com"],
         names: &[
@@ -108,32 +145,6 @@ static SITES: &[Site] = &[
         ..PLAIN
     },
     Site { domains: &["twitch.tv"], names: &["tt_medium", "tt_content"], ..PLAIN },
-    Site { domains: &["item.rakuten.co.jp"], names: &["s-id", "l-id", "iasid", "scid", "sc2id", "trflg"], ..PLAIN },
-    Site { domains: &["store.shopping.yahoo.co.jp"], names: &["sc_i"], ..PLAIN },
-    Site {
-        domains: &[
-            "ebay.com",
-            "ebay.at",
-            "ebay.be",
-            "ebay.ca",
-            "ebay.ch",
-            "ebay.co.uk",
-            "ebay.com.au",
-            "ebay.com.hk",
-            "ebay.com.my",
-            "ebay.com.sg",
-            "ebay.de",
-            "ebay.es",
-            "ebay.fr",
-            "ebay.ie",
-            "ebay.it",
-            "ebay.nl",
-            "ebay.ph",
-            "ebay.pl",
-        ],
-        names: &["_trkparms", "_trksid", "_from", "_skw", "hash", "itmmeta", "itmprp"],
-        ..PLAIN
-    },
 ];
 
 /// Amazon のドメイン。この名前自体と、`www.`・`m.` を付けたものだけに当てる（ほかのサブドメインは別のサービス）。
@@ -183,16 +194,22 @@ const AMAZON_NAMES: &[&str] = &[
 ];
 const AMAZON_PREFIXES: &[&str] = &["pd_rd_", "pf_rd_", "__mk_"];
 
-/// `text` の全体（前後の空白は除く）が対象のサイトの URL 1つで、短くできるときに、短くした URL を返す。
-/// それ以外（URL の前後に文がある、対象のサイトではない、消すものが無い）は `None`。
-pub fn clean(text: &str) -> Option<String> {
+/// `text` の全体（前後の空白は除く）が、`config` でオンにした括り（SNS・通販・動画）のサイトの URL 1つで、短くできるときに、
+/// 短くした URL を返す。それ以外（URL の前後に文がある、対象のサイトではない、消すものが無い）は `None`。
+pub fn clean(text: &str, config: &UrlToolsConfig) -> Option<String> {
     let text = text.trim();
     let url = Url::parse(text)?;
     let host = url.host.to_ascii_lowercase();
-    let cleaned = if is_amazon(&host) {
+    let cleaned = if config.clean_shopping && is_amazon(&host) {
         clean_amazon(&url)
     } else {
-        let site = SITES.iter().find(|site| site.applies_to(&host, url.path))?;
+        let groups =
+            [(config.clean_sns, SNS_SITES), (config.clean_shopping, SHOPPING_SITES), (config.clean_video, VIDEO_SITES)];
+        let site = groups
+            .into_iter()
+            .filter(|(on, _)| *on)
+            .flat_map(|(_, sites)| sites)
+            .find(|site| site.applies_to(&host, url.path))?;
         url.with(url.path, url.query_without(site.names, site.prefixes))
     };
     (cleaned != text).then_some(cleaned)
@@ -329,6 +346,8 @@ fn split_at_mark(text: &str, mark: char) -> (&str, Option<&str>) {
 mod tests {
     use super::*;
 
+    const ALL_ON: UrlToolsConfig = UrlToolsConfig { clean_sns: true, clean_shopping: true, clean_video: true };
+
     /// 短くなる URL と、その結果。
     const CLEANED: &[(&str, &str)] = &[
         // YouTube: 動画・再生位置・再生リスト・コメントは残す
@@ -402,7 +421,7 @@ mod tests {
     #[test]
     fn clean_removes_only_listed_parts() {
         for (before, after) in CLEANED {
-            assert_eq!(clean(before).as_deref(), Some(*after), "{before}");
+            assert_eq!(clean(before, &ALL_ON).as_deref(), Some(*after), "{before}");
         }
     }
 
@@ -410,7 +429,7 @@ mod tests {
     #[test]
     fn clean_is_idempotent() {
         for (_, after) in CLEANED {
-            assert_eq!(clean(after), None, "{after}");
+            assert_eq!(clean(after, &ALL_ON), None, "{after}");
         }
     }
 
@@ -448,7 +467,54 @@ mod tests {
             "https://x.com/i/redirect?url=a&t=1&cn=b&sig=c",
         ];
         for text in texts {
-            assert_eq!(clean(text), None, "{text}");
+            assert_eq!(clean(text, &ALL_ON), None, "{text}");
+        }
+    }
+
+    /// オンにした括りのサイトだけを短くする。
+    #[test]
+    fn clean_applies_only_to_enabled_groups() {
+        let off = UrlToolsConfig::default();
+        let sns = UrlToolsConfig { clean_sns: true, ..off };
+        let shopping = UrlToolsConfig { clean_shopping: true, ..off };
+        let video = UrlToolsConfig { clean_video: true, ..off };
+        let groups: [(&UrlToolsConfig, &[&str]); 3] = [
+            (
+                &sns,
+                &[
+                    "https://x.com/a?s=1",
+                    "https://twitter.com/a?s=1",
+                    "https://instagram.com/a?igsh=1",
+                    "https://threads.com/a?xmt=1",
+                ],
+            ),
+            (
+                &shopping,
+                &[
+                    "https://www.amazon.co.jp/dp/B0ABCDEFGH?tag=a",
+                    "https://www.amazon.co.jp/s?k=a&qid=1",
+                    "https://item.rakuten.co.jp/a/b/?s-id=1",
+                    "https://store.shopping.yahoo.co.jp/a/b.html?sc_i=1",
+                    "https://www.ebay.com/itm/1?hash=1",
+                ],
+            ),
+            (
+                &video,
+                &[
+                    "https://youtu.be/a?si=1",
+                    "https://www.nicovideo.jp/watch/sm9?ref=1",
+                    "https://www.tiktok.com/@a/video/1?_t=1",
+                    "https://www.bilibili.com/video/BV1xx/?vd_source=1",
+                    "https://www.twitch.tv/a?tt_medium=1",
+                ],
+            ),
+        ];
+        for (owner, urls) in groups {
+            for url in urls {
+                for config in [&off, &sns, &shopping, &video] {
+                    assert_eq!(clean(url, config).is_some(), std::ptr::eq(config, owner), "{url} {config:?}");
+                }
+            }
         }
     }
 
