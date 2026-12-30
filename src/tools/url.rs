@@ -125,7 +125,7 @@ static VIDEO_SITES: &[Site] = &[
     },
     Site {
         domains: &["bilibili.com"],
-        excluded_hosts: &["api.bilibili.com", "space.bilibili.com"],
+        excluded_hosts: &["api.bilibili.com", "api.live.bilibili.com", "space.bilibili.com"],
         names: &[
             "spm_id_from",
             "vd_source",
@@ -464,6 +464,7 @@ mod tests {
             r"https://example.com\.youtube.com/watch?si=a",
             // 同じ名前の項目を別の意味で使うもの
             "https://api.bilibili.com/x/space?mid=1",
+            "https://api.live.bilibili.com/room/v1/Room/getRoomInfoOld?mid=1",
             "https://x.com/i/redirect?url=a&t=1&cn=b&sig=c",
         ];
         for text in texts {
