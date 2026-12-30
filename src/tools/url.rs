@@ -235,8 +235,8 @@ fn is_amazon(host: &str) -> bool {
     AMAZON_DOMAINS.contains(&domain)
 }
 
-/// 商品ページは `ホスト/dp/商品番号` だけにする（`http://`・`https://` は元のまま）。ほかのページは、パスの末尾の `/ref=…` と `AMAZON_NAMES` などの
-/// 項目を消す。
+/// 商品ページは `ホスト/dp/商品番号` だけにする（`http://`・`https://` は元のまま）。ほかのページは、パスの末尾の
+/// `/ref=…` と、`AMAZON_NAMES` などの項目を消す。
 fn clean_amazon(url: &Url) -> String {
     if let Some(asin) = amazon_product(url.path) {
         return [url.scheme, url.host, "/dp/", asin].concat();
